@@ -1,0 +1,386 @@
+import { z } from "zod";
+
+/**
+ * Pure, side-effect-free validation of the storefront's environment.
+ *
+ * Kept free of `server-only` and of `process.env` reads so it can be reused by
+ * the deployment check (`scripts/verify-env.mjs`), by the server accessors in
+ * `./index.ts`, and by the unit tests. Values are never included in a message:
+ * an issue names the variable and the reason only, so a bad run cannot leak a
+ * key into build logs.
+ */
+
+export type EnvMode = "development" | "production";
+
+export interface EnvIssue {
+  variable: string;
+  reason: string;
+}
+
+export class EnvironmentError extends Error {
+  readonly issues: EnvIssue[];
+
+  constructor(issues: EnvIssue[]) {
+    super(
+      `Invalid storefront environment (${issues.length} problem${issues.length === 1 ? "" : "s"}):\n` +
+        issues.map((issue) => `  - ${issue.variable}: ${issue.reason}`).join("\n"),
+    );
+    this.name = "EnvironmentError";
+    this.issues = issues;
+  }
+}
+
+export interface DeploymentEnv {
+  medusa: { backendUrl: string; publishableKey: string } | null;
+  site: { siteUrl: string; assetBaseUrl: string };
+  currency: { rate: number | null; rateDate: string | null };
+  chat: { whatsappPhone: string | null; messengerPage: string | null };
+  search: { meilisearchHost: string | null };
+  publicStripeKey: string | null;
+}
+
+export interface PublicEnv {
+  medusaUrl: string | null;
+  medusaPublishableKey: string | null;
+  siteUrl: string | null;
+  assetBaseUrl: string | null;
+  stripePublishableKey: string | null;
+}
+
+export const PUBLIC_ENV_ALLOWLIST = [
+  "NEXT_PUBLIC_MEDUSA_URL",
+  "NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY",
+  "NEXT_PUBLIC_SITE_URL",
+  "NEXT_PUBLIC_ASSET_BASE_URL",
+  "NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY",
+] as const;
+
+const LOOPBACK_FALLBACK = "http://localhost:3000";
+
+const PLACEHOLDER_PATTERN =
+  /(replace[-_ ]?me|changeme|change[-_ ]me|dummy|placeholder|your[-_ ]?(?:key|url|domain|number)|example\.(?:com|org|net))/i;
+
+/** Names that must never be published to the browser, whatever their value. */
+const MIS_SCOPED_PUBLIC_PATTERN =
+  /(SECRET|PRIVATE|SERVICE_ROLE|PASSWORD|PASSWD|TOKEN|CREDENTIAL|ADMIN_KEY)/i;
+
+const optionalText = z
+  .string()
+  .trim()
+  .transform((value) => (value === "" ? undefined : value))
+  .optional();
+
+const shape = z.strictObject({
+  MEDUSA_BACKEND_URL: optionalText,
+  MEDUSA_PUBLISHABLE_KEY: optionalText,
+  NEXT_PUBLIC_MEDUSA_URL: optionalText,
+  NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY: optionalText,
+  NEXT_PUBLIC_SITE_URL: optionalText,
+  NEXT_PUBLIC_ASSET_BASE_URL: optionalText,
+  NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: optionalText,
+  EUR_TO_RON_DISPLAY_RATE: optionalText,
+  EUR_TO_RON_DISPLAY_RATE_DATE: optionalText,
+  WHATSAPP_BUSINESS_PHONE: optionalText,
+  MESSENGER_PAGE_USERNAME: optionalText,
+  MEILISEARCH_HOST: optionalText,
+});
+
+type EnvShape = z.infer<typeof shape>;
+
+const parseAbsoluteUrl = (value: string): URL | null => {
+  try {
+    return new URL(value);
+  } catch {
+    return null;
+  }
+};
+
+const isLoopback = (url: URL) =>
+  url.hostname === "localhost" ||
+  url.hostname === "127.0.0.1" ||
+  url.hostname === "[::1]" ||
+  url.hostname === "::1" ||
+  url.hostname.endsWith(".localhost");
+
+const hasPath = (url: URL) => url.pathname !== "/" || url.search !== "" || url.hash !== "";
+
+const isIsoDate = (value: string) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+};
+
+const daysBetween = (from: Date, to: Date) =>
+  Math.floor((to.getTime() - from.getTime()) / 86_400_000);
+
+/**
+ * Normalises a human-entered phone number and requires E.164 shape, matching
+ * the values the product-page chat CTA will accept.
+ */
+const normalisePhone = (value: string | undefined): string | null => {
+  if (!value) return null;
+  const digits = value.replace(/\D/g, "");
+  return /^[1-9]\d{7,14}$/.test(digits) ? digits : null;
+};
+
+const normaliseMessengerPage = (value: string | undefined): string | null => {
+  if (!value) return null;
+  return /^[A-Za-z0-9.]{5,80}$/.test(value) ? value : null;
+};
+
+export interface ParseOptions {
+  mode: EnvMode;
+  /** Treat missing Medusa credentials as an error (deployment checks). */
+  requireMedusa?: boolean;
+  /**
+   * Reference date for the EUR-rate freshness rules. Deliberately optional:
+   * Next.js forbids reading the clock while prerendering, so the render path
+   * omits it and only the deployment gate (`verify:env`, `assertDeploymentConfig`)
+   * enforces recency. Date format/validity is checked either way.
+   */
+  now?: Date;
+}
+
+/**
+ * Validates the full server-side deployment configuration.
+ *
+ * Development tolerates loopback HTTP and missing values so a clean checkout can
+ * still build and render its fallbacks. Production requires HTTPS absolute
+ * origins, real (non-placeholder) credentials, and a recent EUR display rate.
+ */
+export function parseDeploymentEnv(
+  raw: Record<string, string | undefined>,
+  options: ParseOptions,
+): DeploymentEnv {
+  const { mode, requireMedusa = false, now = null } = options;
+  const production = mode === "production";
+
+  const picked = Object.fromEntries(
+    Object.keys(shape.shape).map((key) => [key, raw[key]]),
+  ) as Record<keyof EnvShape, string | undefined>;
+
+  const issues: EnvIssue[] = [];
+  const addIssue = (variable: string, reason: string) =>
+    issues.push({ variable, reason });
+
+  // Mis-scoped public variables are wrong in every mode.
+  for (const key of Object.keys(raw)) {
+    if (!key.startsWith("NEXT_PUBLIC_")) continue;
+    if (MIS_SCOPED_PUBLIC_PATTERN.test(key)) {
+      addIssue(key, "looks like a secret and must not be exposed to the browser");
+    } else if (production && !(PUBLIC_ENV_ALLOWLIST as readonly string[]).includes(key)) {
+      addIssue(key, "unknown public variable; add it to PUBLIC_ENV_ALLOWLIST deliberately");
+    }
+  }
+
+  const parsed = shape.safeParse(picked);
+  if (!parsed.success) {
+    for (const issue of parsed.error.issues) {
+      addIssue(String(issue.path[0] ?? "environment"), issue.message);
+    }
+    throw new EnvironmentError(issues);
+  }
+
+  const env = parsed.data;
+
+  const validateOrigin = (
+    key: keyof EnvShape,
+    value: string | undefined,
+    { required, httpsOnly }: { required: boolean; httpsOnly: boolean },
+  ): URL | null => {
+    if (!value) {
+      if (required) addIssue(key, "is required");
+      return null;
+    }
+    if (PLACEHOLDER_PATTERN.test(value)) {
+      addIssue(key, "still holds a placeholder value");
+      return null;
+    }
+    const url = parseAbsoluteUrl(value);
+    if (!url || (url.protocol !== "http:" && url.protocol !== "https:")) {
+      addIssue(key, "must be an absolute http(s) URL");
+      return null;
+    }
+    if (hasPath(url)) {
+      addIssue(key, "must be an origin with no path, query, or fragment");
+      return null;
+    }
+    if (httpsOnly && url.protocol !== "https:") {
+      addIssue(key, "must use https in production");
+      return null;
+    }
+    if (httpsOnly && isLoopback(url)) {
+      addIssue(key, "must not point at localhost in production");
+      return null;
+    }
+    return url;
+  };
+
+  const backendUrl = validateOrigin("MEDUSA_BACKEND_URL", env.MEDUSA_BACKEND_URL, {
+    required: production || requireMedusa,
+    httpsOnly: production,
+  });
+
+  const publishableKey = env.MEDUSA_PUBLISHABLE_KEY;
+  if (!publishableKey) {
+    if (production || requireMedusa) addIssue("MEDUSA_PUBLISHABLE_KEY", "is required");
+  } else if (PLACEHOLDER_PATTERN.test(publishableKey)) {
+    addIssue("MEDUSA_PUBLISHABLE_KEY", "still holds a placeholder value");
+  } else if (production && !publishableKey.startsWith("pk_")) {
+    addIssue("MEDUSA_PUBLISHABLE_KEY", "must be a Medusa publishable key (pk_...)");
+  }
+
+  const publicMedusaUrl = env.NEXT_PUBLIC_MEDUSA_URL;
+  if (publicMedusaUrl) {
+    const url = validateOrigin("NEXT_PUBLIC_MEDUSA_URL", publicMedusaUrl, {
+      required: false,
+      httpsOnly: production,
+    });
+    if (url && backendUrl && url.origin !== backendUrl.origin) {
+      addIssue(
+        "NEXT_PUBLIC_MEDUSA_URL",
+        "must match the MEDUSA_BACKEND_URL origin so the browser and server talk to one backend",
+      );
+    }
+  }
+
+  const publicPublishableKey = env.NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY;
+  if (publicPublishableKey) {
+    if (PLACEHOLDER_PATTERN.test(publicPublishableKey)) {
+      addIssue("NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY", "still holds a placeholder value");
+    } else if (production && !publicPublishableKey.startsWith("pk_")) {
+      addIssue(
+        "NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY",
+        "must be a Medusa publishable key (pk_...)",
+      );
+    }
+    if (publishableKey && publicPublishableKey !== publishableKey) {
+      addIssue(
+        "NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY",
+        "must match MEDUSA_PUBLISHABLE_KEY so both clients use one key",
+      );
+    }
+  }
+
+  const siteUrlUrl = validateOrigin("NEXT_PUBLIC_SITE_URL", env.NEXT_PUBLIC_SITE_URL, {
+    required: production,
+    httpsOnly: production,
+  });
+  const siteUrl = siteUrlUrl ? siteUrlUrl.origin : LOOPBACK_FALLBACK;
+
+  const assetUrl = validateOrigin("NEXT_PUBLIC_ASSET_BASE_URL", env.NEXT_PUBLIC_ASSET_BASE_URL, {
+    required: false,
+    httpsOnly: production,
+  });
+  const assetBaseUrl = assetUrl ? assetUrl.origin : siteUrl;
+
+  let rate: number | null = null;
+  const rawRate = env.EUR_TO_RON_DISPLAY_RATE;
+  if (rawRate) {
+    if (PLACEHOLDER_PATTERN.test(rawRate)) {
+      if (production) addIssue("EUR_TO_RON_DISPLAY_RATE", "still holds a placeholder value");
+    } else {
+      const value = Number(rawRate.replace(",", "."));
+      if (!Number.isFinite(value) || value < 1 || value > 50) {
+        addIssue("EUR_TO_RON_DISPLAY_RATE", "must be a number between 1 and 50 (RON per EUR)");
+      } else {
+        rate = value;
+      }
+    }
+  }
+
+  let rateDate: string | null = null;
+  const rawRateDate = env.EUR_TO_RON_DISPLAY_RATE_DATE;
+  if (rate !== null && rawRateDate === undefined) {
+    addIssue("EUR_TO_RON_DISPLAY_RATE_DATE", "is required when a display rate is set");
+  } else if (rawRateDate !== undefined) {
+    if (!isIsoDate(rawRateDate)) {
+      addIssue("EUR_TO_RON_DISPLAY_RATE_DATE", "must be a valid YYYY-MM-DD date");
+    } else if (production && now) {
+      const date = new Date(`${rawRateDate}T00:00:00Z`);
+      const ageDays = daysBetween(date, now);
+      if (ageDays < 0) {
+        addIssue("EUR_TO_RON_DISPLAY_RATE_DATE", "must not be in the future");
+      } else if (ageDays > 365) {
+        addIssue(
+          "EUR_TO_RON_DISPLAY_RATE_DATE",
+          "is more than a year old; refresh the indicative EUR rate",
+        );
+      } else {
+        rateDate = rawRateDate;
+      }
+    } else {
+      rateDate = rawRateDate;
+    }
+  }
+
+  if (production && rate !== null && rateDate === null) {
+    // Never display an indicative conversion without an accepted rate date.
+    rate = null;
+  }
+
+  const whatsappPhone = normalisePhone(env.WHATSAPP_BUSINESS_PHONE);
+  if (env.WHATSAPP_BUSINESS_PHONE && !whatsappPhone && production) {
+    addIssue("WHATSAPP_BUSINESS_PHONE", "must be an E.164 phone number (e.g. +40712345678)");
+  }
+
+  const messengerPage = normaliseMessengerPage(env.MESSENGER_PAGE_USERNAME);
+  if (env.MESSENGER_PAGE_USERNAME && !messengerPage && production) {
+    addIssue(
+      "MESSENGER_PAGE_USERNAME",
+      "must be a Facebook page username (letters, digits, dots; 5-80 characters)",
+    );
+  }
+
+  const meiliUrl = validateOrigin("MEILISEARCH_HOST", env.MEILISEARCH_HOST, {
+    required: false,
+    httpsOnly: production,
+  });
+
+  const stripeKey = env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY;
+  if (stripeKey) {
+    if (PLACEHOLDER_PATTERN.test(stripeKey)) {
+      addIssue("NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY", "still holds a placeholder value");
+    } else if (!stripeKey.startsWith("pk_")) {
+      addIssue(
+        "NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY",
+        "must be a publishable key (pk_...); secret keys never belong in the browser",
+      );
+    }
+  }
+
+  if (issues.length > 0) {
+    throw new EnvironmentError(issues);
+  }
+
+  return {
+    medusa:
+      backendUrl && publishableKey
+        ? { backendUrl: backendUrl.origin, publishableKey }
+        : null,
+    site: { siteUrl, assetBaseUrl },
+    currency: { rate, rateDate },
+    chat: { whatsappPhone, messengerPage },
+    search: { meilisearchHost: meiliUrl ? meiliUrl.origin : null },
+    publicStripeKey: stripeKey ?? null,
+  };
+}
+
+/**
+ * Browser-safe subset. Only values that are safe to ship in the client bundle;
+ * nothing here is required, so a build without configuration still compiles.
+ */
+export function parsePublicEnv(
+  raw: Record<string, string | undefined>,
+  options: { mode: EnvMode },
+): PublicEnv {
+  const deployment = parseDeploymentEnv(raw, options);
+
+  return {
+    medusaUrl: deployment.medusa?.backendUrl ?? null,
+    medusaPublishableKey: deployment.medusa?.publishableKey ?? null,
+    siteUrl: deployment.site.siteUrl,
+    assetBaseUrl: deployment.site.assetBaseUrl,
+    stripePublishableKey: deployment.publicStripeKey,
+  };
+}

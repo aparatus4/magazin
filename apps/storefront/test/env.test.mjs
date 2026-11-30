@@ -1,0 +1,273 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  EnvironmentError,
+  parseDeploymentEnv,
+  parsePublicEnv,
+} from "../src/lib/env/schema.ts";
+
+const NOW = new Date("2026-11-30T12:00:00Z");
+
+const validProduction = {
+  NODE_ENV: "production",
+  MEDUSA_BACKEND_URL: "https://api.forma.example",
+  MEDUSA_PUBLISHABLE_KEY: "pk_0123456789abcdef",
+  NEXT_PUBLIC_MEDUSA_URL: "https://api.forma.example",
+  NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY: "pk_0123456789abcdef",
+  NEXT_PUBLIC_SITE_URL: "https://forma.example",
+  NEXT_PUBLIC_ASSET_BASE_URL: "https://assets.forma.example",
+  EUR_TO_RON_DISPLAY_RATE: "4.6",
+  EUR_TO_RON_DISPLAY_RATE_DATE: "2026-11-01",
+  WHATSAPP_BUSINESS_PHONE: "+40712345678",
+  MESSENGER_PAGE_USERNAME: "forma.studio",
+  MEILISEARCH_HOST: "https://search.forma.example",
+  NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: "pk_test_0123456789",
+};
+
+const parse = (env, options = {}) =>
+  parseDeploymentEnv(env, { mode: "production", now: NOW, ...options });
+
+/** Drop keys so a case can assert on their absence without unused bindings. */
+const omit = (env, ...keys) =>
+  Object.fromEntries(Object.entries(env).filter(([key]) => !keys.includes(key)));
+
+const expectIssues = (env, variable, options) => {
+  try {
+    parse(env, options);
+  } catch (error) {
+    assert.ok(error instanceof EnvironmentError, "expected EnvironmentError");
+    const variables = error.issues.map((issue) => issue.variable);
+    assert.ok(
+      variables.includes(variable),
+      `expected an issue for ${variable}, got ${JSON.stringify(variables)}`,
+    );
+    return error;
+  }
+  assert.fail(`expected ${variable} to be rejected`);
+};
+
+test("accepts a complete production configuration", () => {
+  const env = parse(validProduction);
+
+  assert.deepEqual(env.medusa, {
+    backendUrl: "https://api.forma.example",
+    publishableKey: "pk_0123456789abcdef",
+  });
+  assert.equal(env.site.siteUrl, "https://forma.example");
+  assert.equal(env.site.assetBaseUrl, "https://assets.forma.example");
+  assert.deepEqual(env.currency, { rate: 4.6, rateDate: "2026-11-01" });
+  assert.deepEqual(env.chat, {
+    whatsappPhone: "40712345678",
+    messengerPage: "forma.studio",
+  });
+  assert.equal(env.search.meilisearchHost, "https://search.forma.example");
+  assert.equal(env.publicStripeKey, "pk_test_0123456789");
+});
+
+test("development tolerates an empty environment and keeps local fallbacks", () => {
+  const env = parse({}, { mode: "development" });
+
+  assert.equal(env.medusa, null);
+  assert.equal(env.site.siteUrl, "http://localhost:3000");
+  assert.equal(env.site.assetBaseUrl, "http://localhost:3000");
+  assert.deepEqual(env.currency, { rate: null, rateDate: null });
+  assert.deepEqual(env.chat, { whatsappPhone: null, messengerPage: null });
+});
+
+test("development accepts loopback HTTP origins", () => {
+  const env = parse(
+    {
+      MEDUSA_BACKEND_URL: "http://localhost:9000",
+      MEDUSA_PUBLISHABLE_KEY: "pk_localdev1234",
+      NEXT_PUBLIC_SITE_URL: "http://localhost:3000",
+    },
+    { mode: "development" },
+  );
+
+  assert.equal(env.medusa.backendUrl, "http://localhost:9000");
+});
+
+test("production requires a site origin", () => {
+  expectIssues(omit(validProduction, "NEXT_PUBLIC_SITE_URL"), "NEXT_PUBLIC_SITE_URL");
+});
+
+test("production requires Medusa credentials", () => {
+  const env = omit(
+    validProduction,
+    "MEDUSA_BACKEND_URL",
+    "MEDUSA_PUBLISHABLE_KEY",
+    "NEXT_PUBLIC_MEDUSA_URL",
+    "NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY",
+  );
+
+  expectIssues(env, "MEDUSA_BACKEND_URL");
+  expectIssues(env, "MEDUSA_PUBLISHABLE_KEY");
+});
+
+test("production rejects HTTP and localhost backend origins", () => {
+  expectIssues(
+    { ...validProduction, MEDUSA_BACKEND_URL: "http://api.forma.example", NEXT_PUBLIC_MEDUSA_URL: undefined },
+    "MEDUSA_BACKEND_URL",
+  );
+  expectIssues(
+    { ...validProduction, MEDUSA_BACKEND_URL: "https://localhost:9000", NEXT_PUBLIC_MEDUSA_URL: undefined },
+    "MEDUSA_BACKEND_URL",
+  );
+});
+
+test("origins must not carry a path", () => {
+  expectIssues(
+    { ...validProduction, NEXT_PUBLIC_SITE_URL: "https://forma.example/ro" },
+    "NEXT_PUBLIC_SITE_URL",
+  );
+});
+
+test("rejects placeholder values", () => {
+  expectIssues(
+    { ...validProduction, MEDUSA_PUBLISHABLE_KEY: "pk_replace_me", NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY: "pk_replace_me" },
+    "MEDUSA_PUBLISHABLE_KEY",
+  );
+  expectIssues(
+    { ...validProduction, NEXT_PUBLIC_SITE_URL: "https://example.com" },
+    "NEXT_PUBLIC_SITE_URL",
+  );
+});
+
+test("browser Medusa config must match the server config", () => {
+  expectIssues(
+    { ...validProduction, NEXT_PUBLIC_MEDUSA_URL: "https://other.forma.example" },
+    "NEXT_PUBLIC_MEDUSA_URL",
+  );
+  expectIssues(
+    { ...validProduction, NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY: "pk_ffffffffffffffff" },
+    "NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY",
+  );
+});
+
+test("rejects NEXT_PUBLIC variables that look like secrets", () => {
+  const error = expectIssues(
+    { ...validProduction, NEXT_PUBLIC_STRIPE_SECRET_KEY: "sk_live_should_never_ship" },
+    "NEXT_PUBLIC_STRIPE_SECRET_KEY",
+  );
+  assert.ok(
+    !error.message.includes("sk_live_should_never_ship"),
+    "the error message must not echo the value",
+  );
+});
+
+test("production rejects unknown public variables, development does not", () => {
+  expectIssues({ ...validProduction, NEXT_PUBLIC_ANALYTICS_ID: "abc" }, "NEXT_PUBLIC_ANALYTICS_ID");
+  assert.doesNotThrow(() =>
+    parse({ NEXT_PUBLIC_ANALYTICS_ID: "abc" }, { mode: "development" }),
+  );
+});
+
+test("Stripe must be a publishable key", () => {
+  expectIssues(
+    { ...validProduction, NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: "sk_test_0123456789" },
+    "NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY",
+  );
+});
+
+test("a display rate needs a valid, recent date", () => {
+  expectIssues(
+    omit(validProduction, "EUR_TO_RON_DISPLAY_RATE_DATE"),
+    "EUR_TO_RON_DISPLAY_RATE_DATE",
+  );
+
+  expectIssues(
+    { ...validProduction, EUR_TO_RON_DISPLAY_RATE_DATE: "2025-01-01" },
+    "EUR_TO_RON_DISPLAY_RATE_DATE",
+  );
+  expectIssues(
+    { ...validProduction, EUR_TO_RON_DISPLAY_RATE_DATE: "2027-01-01" },
+    "EUR_TO_RON_DISPLAY_RATE_DATE",
+  );
+  expectIssues(
+    { ...validProduction, EUR_TO_RON_DISPLAY_RATE_DATE: "01-11-2026" },
+    "EUR_TO_RON_DISPLAY_RATE_DATE",
+  );
+});
+
+test("without a reference date the format is checked but recency is not", () => {
+  // Render paths must not read the clock (Next.js blocks it during prerender),
+  // so they omit `now`; only the deployment gate enforces staleness.
+  const env = parseDeploymentEnv(
+    { ...validProduction, EUR_TO_RON_DISPLAY_RATE_DATE: "2025-01-01" },
+    { mode: "production" },
+  );
+
+  assert.deepEqual(env.currency, { rate: 4.6, rateDate: "2025-01-01" });
+
+  assert.throws(
+    () =>
+      parseDeploymentEnv(
+        { ...validProduction, EUR_TO_RON_DISPLAY_RATE_DATE: "not-a-date" },
+        { mode: "production" },
+      ),
+    EnvironmentError,
+  );
+});
+
+test("a malformed rate is rejected instead of silently dropped", () => {
+  expectIssues(
+    { ...validProduction, EUR_TO_RON_DISPLAY_RATE: "abc" },
+    "EUR_TO_RON_DISPLAY_RATE",
+  );
+  expectIssues(
+    { ...validProduction, EUR_TO_RON_DISPLAY_RATE: "0" },
+    "EUR_TO_RON_DISPLAY_RATE",
+  );
+});
+
+test("chat destinations must be well formed in production", () => {
+  expectIssues(
+    { ...validProduction, WHATSAPP_BUSINESS_PHONE: "0712 345 678" },
+    "WHATSAPP_BUSINESS_PHONE",
+  );
+  expectIssues(
+    { ...validProduction, MESSENGER_PAGE_USERNAME: "https://m.me/forma" },
+    "MESSENGER_PAGE_USERNAME",
+  );
+});
+
+test("development hides malformed chat destinations instead of failing", () => {
+  const env = parse(
+    { WHATSAPP_BUSINESS_PHONE: "not-a-number", MESSENGER_PAGE_USERNAME: "x!" },
+    { mode: "development" },
+  );
+
+  assert.deepEqual(env.chat, { whatsappPhone: null, messengerPage: null });
+});
+
+test("requireMedusa enforces credentials even in development", () => {
+  const base = { NEXT_PUBLIC_SITE_URL: "http://localhost:3000" };
+
+  assert.equal(parseDeploymentEnv(base, { mode: "development" }).medusa, null);
+
+  assert.throws(
+    () => parseDeploymentEnv(base, { mode: "development", requireMedusa: true }),
+    EnvironmentError,
+  );
+});
+
+test("errors aggregate every problem instead of failing on the first", () => {
+  try {
+    parse({
+      MEDUSA_BACKEND_URL: "http://api.forma.example",
+      MEDUSA_PUBLISHABLE_KEY: "pk_replace_me",
+    });
+    assert.fail("expected an EnvironmentError");
+  } catch (error) {
+    assert.ok(error instanceof EnvironmentError);
+    assert.ok(error.issues.length >= 3, `expected several issues, got ${error.issues.length}`);
+  }
+});
+
+test("the public subset exposes only browser-safe values", () => {
+  const publicEnv = parsePublicEnv(validProduction, { mode: "production" });
+
+  assert.equal(publicEnv.medusaPublishableKey, "pk_0123456789abcdef");
+  assert.equal(publicEnv.siteUrl, "https://forma.example");
+  assert.equal("whatsappPhone" in publicEnv, false);
+});

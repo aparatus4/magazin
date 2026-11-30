@@ -24,11 +24,46 @@ pnpm --filter @forma/storefront dev
 pnpm --filter @forma/storefront build
 pnpm --filter @forma/storefront typecheck
 pnpm --filter @forma/storefront lint
+pnpm --filter @forma/storefront test
+pnpm --filter @forma/storefront verify:env
 ```
 
 `build` succeeds without a running Medusa instance: catalogue reads are
 request-time data behind `<Suspense>`, so the static shell prerenders and the
 catalogue streams in at request time.
+
+`verify:env` is the deployment gate. It validates the production environment and
+exits non-zero on a missing or placeholder Medusa credential, a non-HTTPS or
+loopback origin, an indicative EUR rate older than a year, a malformed chat
+destination, or any `NEXT_PUBLIC_*` variable that looks like a secret. Values are
+never printed — only variable names and reasons. Set
+`VERIFY_ENV_MODE=development` to check a local file instead.
+
+`test` runs the environment-validator suite (`node --test test/`), which imports
+the schema directly — it needs no browser, server, or credentials.
+
+## Environment
+
+`src/lib/env/schema.ts` is the single source of truth for configuration:
+Zod shapes plus the deployment policy. `src/lib/env/index.ts` exposes the
+server-only accessors (`getMedusaEnv`, `getSiteUrl`, `getChatDestinations`,
+`getCurrencyDisplay`) and never leaks a value into an error message.
+
+- Development tolerates missing values, loopback HTTP, and unknown
+  `NEXT_PUBLIC_*` names so a clean checkout builds and renders its fallbacks.
+- Production requires HTTPS absolute origins with no path, a `pk_` publishable
+  key that matches its `NEXT_PUBLIC_` counterpart, and a valid, recent
+  `EUR_TO_RON_DISPLAY_RATE`/`_DATE` pair.
+- Anything named like a secret (`*_SECRET`, `*_PRIVATE*`, `*_TOKEN`,
+  `*_PASSWORD`, `*_CREDENTIAL`, `*_ADMIN_KEY`) fails in every mode if published
+  as `NEXT_PUBLIC_*`.
+- Browser Medusa settings must match the server ones, so both clients use one
+  backend origin and one key.
+
+Render paths never read the clock: Next.js blocks `new Date()` during
+prerendering, so the EUR-rate freshness rule is enforced only by `verify:env`
+and `assertDeploymentConfig()`. Call those from a deployment script, never from
+a component.
 
 ## Structure
 

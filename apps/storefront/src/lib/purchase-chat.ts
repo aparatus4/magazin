@@ -1,25 +1,11 @@
 import "server-only";
+import { getChatDestinations } from "@/lib/env";
 
 export type PurchaseChatChannel = "whatsapp" | "messenger";
 
 export interface PurchaseChatLink {
   channel: PurchaseChatChannel;
   href: string;
-}
-
-function readWhatsAppPhone(value: string | undefined): string | null {
-  const digits = value?.replace(/\D/g, "") ?? "";
-
-  // E.164 permits a maximum of 15 digits and cannot start with zero.
-  return /^[1-9]\d{7,14}$/.test(digits) ? digits : null;
-}
-
-function readMessengerPage(value: string | undefined): string | null {
-  const page = value?.trim() ?? "";
-
-  // A page username is deliberately narrower than a URL: the destination is
-  // always m.me, never an arbitrary environment-supplied origin.
-  return /^[A-Za-z0-9.]{5,80}$/.test(page) ? page : null;
 }
 
 export function getPurchaseChatLinks({
@@ -32,8 +18,9 @@ export function getPurchaseChatLinks({
   title: string;
 }): PurchaseChatLink[] {
   const links: PurchaseChatLink[] = [];
-  const phone = readWhatsAppPhone(process.env.WHATSAPP_BUSINESS_PHONE);
-  const messengerPage = readMessengerPage(process.env.MESSENGER_PAGE_USERNAME);
+  // The env boundary already normalised and rejected malformed or placeholder
+  // destinations; an invalid value simply hides the button.
+  const { whatsappPhone: phone, messengerPage } = getChatDestinations();
   const productPath = `/${encodeURIComponent(locale)}/products/${encodeURIComponent(handle)}`;
 
   if (phone) {

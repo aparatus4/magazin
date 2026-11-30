@@ -1,0 +1,115 @@
+import "server-only";
+import {
+  EnvironmentError,
+  parseDeploymentEnv,
+  type DeploymentEnv,
+  type EnvMode,
+} from "./schema";
+
+export { EnvironmentError } from "./schema";
+
+export class MissingMedusaConfigError extends Error {
+  constructor() {
+    super(
+      "MEDUSA_BACKEND_URL and MEDUSA_PUBLISHABLE_KEY must be set to read the catalogue.",
+    );
+    this.name = "MissingMedusaConfigError";
+  }
+}
+
+export interface MedusaEnv {
+  baseUrl: string;
+  publishableKey: string;
+}
+
+const getMode = (): EnvMode =>
+  process.env.NODE_ENV === "production" ? "production" : "development";
+
+/**
+ * `next build` runs with NODE_ENV=production but has no deployment
+ * configuration. Request-time policy stays strict while a build keeps the
+ * documented fallbacks; `pnpm verify:env` is the deployment gate that rejects
+ * a real production environment missing required values.
+ */
+const isBuildPhase = () => process.env.NEXT_PHASE === "phase-production-build";
+
+const parseCurrentEnv = (overrides: { requireMedusa?: boolean; now?: Date } = {}) =>
+  parseDeploymentEnv(process.env as Record<string, string | undefined>, {
+    mode: getMode(),
+    requireMedusa: overrides.requireMedusa ?? false,
+    now: overrides.now,
+  });
+
+export function getMedusaEnv(): MedusaEnv {
+  // Catalogue reads fail closed: without credentials the caller renders its
+  // fallback instead of hitting a half-configured backend.
+  let env: DeploymentEnv;
+  try {
+    env = parseCurrentEnv();
+  } catch (error) {
+    if (error instanceof EnvironmentError) {
+      throw new MissingMedusaConfigError();
+    }
+    throw error;
+  }
+
+  if (!env.medusa) {
+    throw new MissingMedusaConfigError();
+  }
+
+  return { baseUrl: env.medusa.backendUrl, publishableKey: env.medusa.publishableKey };
+}
+
+export function getSiteUrl(): string {
+  const production = getMode() === "production";
+
+  try {
+    return parseCurrentEnv().site.siteUrl;
+  } catch (error) {
+    if (!production || isBuildPhase()) {
+      return "http://localhost:3000";
+    }
+    throw error;
+  }
+}
+
+export function getChatDestinations(): {
+  whatsappPhone: string | null;
+  messengerPage: string | null;
+} {
+  const production = getMode() === "production";
+
+  try {
+    return parseCurrentEnv().chat;
+  } catch (error) {
+    // An invalid chat configuration must never take the store down; the CTA is
+    // optional and hidden, and `pnpm verify:env` fails the deployment instead.
+    if (error instanceof EnvironmentError) {
+      return { whatsappPhone: null, messengerPage: null };
+    }
+    if (!production) return { whatsappPhone: null, messengerPage: null };
+    throw error;
+  }
+}
+
+export function getCurrencyDisplay(): { rate: number | null; rateDate: string | null } {
+  try {
+    return parseCurrentEnv().currency;
+  } catch (error) {
+    if (error instanceof EnvironmentError) {
+      return { rate: null, rateDate: null };
+    }
+    throw error;
+  }
+}
+
+/**
+ * Strict deployment check: every production requirement is enforced, including
+ * the Medusa credentials and the age of the indicative EUR rate.
+ *
+ * Call this from a deployment script, not from a render path: it reads the
+ * clock, which Next.js forbids during prerendering.
+ */
+export function assertDeploymentConfig(): DeploymentEnv {
+  return parseCurrentEnv({ requireMedusa: true, now: new Date() });
+}

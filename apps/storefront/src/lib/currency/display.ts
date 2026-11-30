@@ -1,4 +1,5 @@
 import "server-only";
+import { getCurrencyDisplay } from "@/lib/env";
 
 export function formatRon(minor: number | null, locale: string): string | null {
   if (minor === null) return null;
@@ -17,11 +18,10 @@ export function formatIndicativeEur(
 ): string | null {
   if (minor === null) return null;
 
-  const raw = process.env.EUR_TO_RON_DISPLAY_RATE?.trim();
-  if (!raw || /replace|example/i.test(raw)) return null;
-
-  const rate = Number(raw);
-  if (!Number.isFinite(rate) || rate <= 0) return null;
+  // The rate is validated once at the env boundary: a placeholder, a malformed
+  // number, or an expired rate date yields null here instead of a bad price.
+  const { rate } = getCurrencyDisplay();
+  if (rate === null) return null;
 
   const eur = Math.round((minor / 100 / rate) * 100) / 100;
 
