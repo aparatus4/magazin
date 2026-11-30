@@ -1,7 +1,24 @@
 import "server-only";
 import type { HttpTypes } from "@medusajs/types";
-import { cache } from "react";
+import { cacheLife, cacheTag } from "next/cache";
 import { getMedusaClient } from "../sdk.server";
+import {
+  CATALOG_TAG,
+  REGION_TAG,
+  categoryTags,
+  productTags,
+} from "../cache-tags";
+
+/**
+ * Catalogue reads are cached with `use cache` and tagged so only the
+ * signature-verified `/api/revalidate` webhook can invalidate them. Every read
+ * is a Server Component read: nothing here may be imported by a Client
+ * Component.
+ *
+ * Lifetimes are a freshness ceiling, not the primary invalidation path — a
+ * Medusa product/product-category change should call the webhook. The profile
+ * only bounds how stale a catalogue can get if a webhook is missed.
+ */
 
 const PRODUCT_FIELDS = [
   "id",
@@ -19,49 +36,57 @@ const PRODUCT_FIELDS = [
 
 const CATEGORY_FIELDS = "id,name,handle,description,parent_category_id,rank";
 
-export const getRomaniaRegion = cache(
-  async (): Promise<HttpTypes.StoreRegion | null> => {
-    const sdk = getMedusaClient();
-    const { regions } = await sdk.store.region.list();
+export async function getRomaniaRegion(): Promise<HttpTypes.StoreRegion | null> {
+  "use cache";
+  cacheLife("days");
+  cacheTag(REGION_TAG);
 
-    return (
-      regions.find(
-        (region) =>
-          region.currency_code === "ron" &&
-          region.countries?.some((country) => country.iso_2 === "ro"),
-      ) ??
-      regions.find((region) => region.currency_code === "ron") ??
-      null
-    );
-  },
-);
+  const sdk = getMedusaClient();
+  const { regions } = await sdk.store.region.list();
 
-export const listTopLevelCategories = cache(
-  async (): Promise<HttpTypes.StoreProductCategory[]> => {
-    const sdk = getMedusaClient();
-    const { product_categories } = await sdk.store.category.list({
-      limit: 100,
-      fields: CATEGORY_FIELDS,
-    });
+  return (
+    regions.find(
+      (region) =>
+        region.currency_code === "ron" &&
+        region.countries?.some((country) => country.iso_2 === "ro"),
+    ) ??
+    regions.find((region) => region.currency_code === "ron") ??
+    null
+  );
+}
 
-    return product_categories
-      .filter((category) => !category.parent_category_id)
-      .sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0));
-  },
-);
+export async function listTopLevelCategories(): Promise<HttpTypes.StoreProductCategory[]> {
+  "use cache";
+  cacheLife("hours");
+  cacheTag(CATALOG_TAG);
 
-export const getCategoryByHandle = cache(
-  async (handle: string): Promise<HttpTypes.StoreProductCategory | null> => {
-    const sdk = getMedusaClient();
-    const { product_categories } = await sdk.store.category.list({
-      handle,
-      limit: 1,
-      fields: CATEGORY_FIELDS,
-    });
+  const sdk = getMedusaClient();
+  const { product_categories } = await sdk.store.category.list({
+    limit: 100,
+    fields: CATEGORY_FIELDS,
+  });
 
-    return product_categories[0] ?? null;
-  },
-);
+  return product_categories
+    .filter((category) => !category.parent_category_id)
+    .sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0));
+}
+
+export async function getCategoryByHandle(
+  handle: string,
+): Promise<HttpTypes.StoreProductCategory | null> {
+  "use cache";
+  cacheLife("hours");
+  cacheTag(...categoryTags(handle));
+
+  const sdk = getMedusaClient();
+  const { product_categories } = await sdk.store.category.list({
+    handle,
+    limit: 1,
+    fields: CATEGORY_FIELDS,
+  });
+
+  return product_categories[0] ?? null;
+}
 
 export interface ProductListOptions {
   regionId: string;
@@ -71,40 +96,44 @@ export interface ProductListOptions {
   categoryId?: string;
 }
 
-export const listProducts = cache(
-  async ({
-    regionId,
-    limit = 12,
-    offset = 0,
-    query,
-    categoryId,
-  }: ProductListOptions): Promise<HttpTypes.StoreProductListResponse> => {
-    const sdk = getMedusaClient();
+export async function listProducts({
+  regionId,
+  limit = 12,
+  offset = 0,
+  query,
+  categoryId,
+}: ProductListOptions): Promise<HttpTypes.StoreProductListResponse> {
+  "use cache";
+  cacheLife("hours");
+  cacheTag(CATALOG_TAG);
 
-    return sdk.store.product.list({
-      region_id: regionId,
-      limit,
-      offset,
-      fields: PRODUCT_FIELDS,
-      ...(query ? { q: query } : {}),
-      ...(categoryId ? { category_id: [categoryId] } : {}),
-    });
-  },
-);
+  const sdk = getMedusaClient();
 
-export const getProductByHandle = cache(
-  async (
-    handle: string,
-    regionId: string,
-  ): Promise<HttpTypes.StoreProduct | null> => {
-    const sdk = getMedusaClient();
-    const { products } = await sdk.store.product.list({
-      handle,
-      region_id: regionId,
-      limit: 1,
-      fields: PRODUCT_FIELDS,
-    });
+  return sdk.store.product.list({
+    region_id: regionId,
+    limit,
+    offset,
+    fields: PRODUCT_FIELDS,
+    ...(query ? { q: query } : {}),
+    ...(categoryId ? { category_id: [categoryId] } : {}),
+  });
+}
 
-    return products[0] ?? null;
-  },
-);
+export async function getProductByHandle(
+  handle: string,
+  regionId: string,
+): Promise<HttpTypes.StoreProduct | null> {
+  "use cache";
+  cacheLife("hours");
+  cacheTag(...productTags(handle));
+
+  const sdk = getMedusaClient();
+  const { products } = await sdk.store.product.list({
+    handle,
+    region_id: regionId,
+    limit: 1,
+    fields: PRODUCT_FIELDS,
+  });
+
+  return products[0] ?? null;
+}

@@ -42,6 +42,40 @@ never printed — only variable names and reasons. Set
 `test` runs the environment-validator suite (`node --test test/`), which imports
 the schema directly — it needs no browser, server, or credentials.
 
+## Catalogue caching and invalidation
+
+`src/lib/medusa/queries/catalog.ts` marks every catalogue read `use cache` with
+an explicit `cacheLife` ceiling and `cacheTag` tags from
+`src/lib/medusa/cache-tags.ts`:
+
+| Tag | Covers | Cleared by |
+| --- | --- | --- |
+| `medusa:catalog` | product lists, category lists, product reads | any catalogue change |
+| `medusa:product:<handle>` | one product | that product |
+| `medusa:category:<handle>` | one category page | that category |
+| `medusa:region` | the Romania region | region/tax changes |
+
+Handles are validated as lowercase slugs before they become tags, so a bad
+handle fails loudly instead of producing an untaggable cache entry.
+
+Only `POST /api/revalidate` clears them, and only with a valid
+`x-forma-signature: sha256=<hex>` HMAC-SHA256 over the exact request body using
+`REVALIDATE_SECRET`. It fails closed: no secret configured → `503`; bad or
+missing signature → `401`; unknown keys or an empty action → `400`; body over
+8 KB → `413`. Revalidation uses the `max` profile, so the next request is served
+stale content while the refresh runs rather than a cold blocking miss.
+
+```bash
+BODY='{"catalog":true,"productHandles":["arch-bust"]}'
+SIG=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$REVALIDATE_SECRET" -hex | awk '{print $NF}')
+curl -X POST https://forma.example/api/revalidate \
+  -H "x-forma-signature: sha256=$SIG" -d "$BODY"
+```
+
+Catalogue data must never be fetched by a Client Component, and cart, customer,
+checkout, quote, and commission reads must not use `use cache` at all — they are
+per-customer and must stay uncached.
+
 ## Environment
 
 `src/lib/env/schema.ts` is the single source of truth for configuration:

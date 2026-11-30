@@ -70,6 +70,18 @@ const optionalText = z
   .transform((value) => (value === "" ? undefined : value))
   .optional();
 
+export const MIN_REVALIDATE_SECRET_LENGTH = 32;
+
+/**
+ * Why a `REVALIDATE_SECRET` value is unusable, or null when it is fine.
+ * Exported so the accessor and the route apply exactly the same rule.
+ */
+export function revalidateSecretProblem(value: string): "placeholder" | "short" | null {
+  if (PLACEHOLDER_PATTERN.test(value)) return "placeholder";
+  if (value.length < MIN_REVALIDATE_SECRET_LENGTH) return "short";
+  return null;
+}
+
 const shape = z.strictObject({
   MEDUSA_BACKEND_URL: optionalText,
   MEDUSA_PUBLISHABLE_KEY: optionalText,
@@ -83,6 +95,7 @@ const shape = z.strictObject({
   WHATSAPP_BUSINESS_PHONE: optionalText,
   MESSENGER_PAGE_USERNAME: optionalText,
   MEILISEARCH_HOST: optionalText,
+  REVALIDATE_SECRET: optionalText,
 });
 
 type EnvShape = z.infer<typeof shape>;
@@ -336,6 +349,21 @@ export function parseDeploymentEnv(
     required: false,
     httpsOnly: production,
   });
+
+  // Server-only webhook signing key. Not returned from this function: it must
+  // never reach a public DTO or a client bundle.
+  const revalidateSecret = env.REVALIDATE_SECRET;
+  if (revalidateSecret) {
+    const problem = revalidateSecretProblem(revalidateSecret);
+    if (problem === "placeholder") {
+      addIssue("REVALIDATE_SECRET", "still holds a placeholder value");
+    } else if (problem === "short") {
+      addIssue(
+        "REVALIDATE_SECRET",
+        `must be at least ${MIN_REVALIDATE_SECRET_LENGTH} characters of HMAC key material`,
+      );
+    }
+  }
 
   const stripeKey = env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY;
   if (stripeKey) {

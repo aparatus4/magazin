@@ -2,6 +2,7 @@ import "server-only";
 import {
   EnvironmentError,
   parseDeploymentEnv,
+  revalidateSecretProblem,
   type DeploymentEnv,
   type EnvMode,
 } from "./schema";
@@ -101,6 +102,19 @@ export function getCurrencyDisplay(): { rate: number | null; rateDate: string | 
     }
     throw error;
   }
+}
+
+/**
+ * HMAC key for `/api/revalidate`. Returns null when unset or invalid so the
+ * route fails closed instead of accepting unsigned requests.
+ */
+export function getRevalidateSecret(): string | null {
+  const raw = process.env.REVALIDATE_SECRET?.trim();
+  if (!raw) return null;
+
+  // Only this variable is judged here: an unrelated environment problem must
+  // not silently disable (or enable) webhook authentication.
+  return revalidateSecretProblem(raw) === null ? raw : null;
 }
 
 /**
