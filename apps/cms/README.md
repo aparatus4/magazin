@@ -1,6 +1,6 @@
 # @forma/cms
 
-Payload 3 CMS for FORMA, running on Neon Postgres. Pinned to Payload `3.92.1`.
+Payload 3 CMS for FORMA, running on Neon Postgres. Pinned to Payload `3.94.2` and Next.js `16.4.6`.
 
 ## Local setup
 

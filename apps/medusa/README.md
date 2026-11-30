@@ -1,6 +1,6 @@
 # @forma/medusa
 
-Medusa v2 backend for FORMA. Pinned to Medusa `2.22.1`.
+Medusa v2 backend for FORMA. Pinned to Medusa `2.23.1`.
 
 ## Local setup
 
@@ -34,6 +34,15 @@ pnpm --filter @forma/medusa verify:payment-truth
 pnpm --filter @forma/medusa verify:files
 pnpm --filter @forma/medusa verify:notifications
 ```
+
+### After changing the pinned Medusa release
+
+Every `@medusajs/*` package must move together to one exact version. After a
+version bump, run `pnpm install`, then
+`pnpm --filter @forma/medusa exec medusa db:migrate` against the target database
+*before* restarting the server, and re-run `seed`, `verify:catalog`,
+`verify:notifications`, and `verify:files`. The Admin SPA peers track the
+release too: Medusa `2.23.x` expects React `19.3.1` and `@medusajs/ui` `4.3.1`.
 
 `seed` is idempotent: it looks up sales channels, regions, tax regions, stock
 locations, shipping options, categories, collections, products, and inventory

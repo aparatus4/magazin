@@ -1,7 +1,7 @@
 # @forma/storefront
 
-Next.js App Router storefront for FORMA. Pinned to Next.js `16.4.3`, React
-`19.3.1`, and Medusa JS SDK `2.22.1`.
+Next.js App Router storefront for FORMA. Pinned to Next.js `16.4.6`, React
+`19.3.1`, and Medusa JS SDK `2.23.1`.
 
 ## Local setup
 

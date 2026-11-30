@@ -7,7 +7,7 @@ You can extend the Medusa Admin to add widgets and new pages. Your customization
 - `widgets/provisional-data-warning.tsx` — product-detail sidebar warning. It is
   shown only when the product's `metadata.data_status` is `provisional`, which
   the seed sets on every catalogue product until launch prices are approved.
-  The widget uses `@medusajs/ui` (pinned `4.2.8`).
+  The widget uses `@medusajs/ui` (pinned `4.3.1`).
 - `i18n/index.ts` — empty namespace map; add Admin translations here when a
   custom string needs one.
 - Build with `pnpm --filter @forma/medusa admin:build`. The output is

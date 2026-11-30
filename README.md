@@ -23,12 +23,12 @@ unfinished routes as production-ready.
 | pnpm | 11.25.0 (`packageManager`) |
 | TypeScript | 5.9.3 |
 | Zod | 4.6.7 |
-| Medusa | 2.22.1 (target; see `PLAN.md`) |
-| Next.js | 16.4.3 (target; see `PLAN.md`) |
+| Medusa | 2.23.1 (target; see `PLAN.md`) |
+| Next.js | 16.4.6 (target; see `PLAN.md`) |
 | React | 19.3.1 (target; see `PLAN.md`) |
-| Payload CMS | 3.92.1 (target; see `PLAN.md`) |
+| Payload CMS | 3.94.2 (target; see `PLAN.md`) |
 
-Medusa requires Node `>=22.22.0`; Payload 3.92 requires Node `^22.23.4` or
+Medusa requires Node `>=22.22.0`; Payload 3.94 requires Node `^22.23.4` or
 `>=24.22.1`. The workspace pins Node 24.22.2 so both are supported. The
 repository uses Nodist locally; `.node-version` makes the requirement explicit
 for other version managers.
