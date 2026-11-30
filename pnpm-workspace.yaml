@@ -8,6 +8,7 @@ allowBuilds:
   '@swc/core': true
   esbuild: true
   msgpackr-extract: true
+  '@parcel/watcher': false
   protobufjs: true
   sharp: false
   unrs-resolver: false

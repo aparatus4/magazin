@@ -1,0 +1,147 @@
+import type { HttpTypes } from "@medusajs/types";
+import { ProductMetaV1Schema, type ProductMetaV1 } from "@forma/contracts/product";
+
+export interface CatalogVariant {
+  id: string;
+  title: string | null;
+  sku: string | null;
+  priceMinor: number | null;
+}
+
+export interface CatalogProduct {
+  id: string;
+  handle: string;
+  title: string;
+  subtitle: string | null;
+  description: string | null;
+  thumbnail: string | null;
+  imageAlt: string | null;
+  categoryHandle: string | null;
+  categoryName: string | null;
+  availability: ProductMetaV1["availability"];
+  /** Legacy single-language label; `leadTimeLabels` is preferred. */
+  leadTimeLabel: string | null;
+  leadTimeLabels: { ro: string; en: string } | null;
+  materials: string[];
+  finishes: string[];
+  dimensions: ProductMetaV1["dimensions"];
+  weightGrams: number;
+  care: string | null;
+  edition: string | null;
+  designerNote: string | null;
+  priceMinor: number | null;
+  priceVaries: boolean;
+  isProvisional: boolean;
+  meta: ProductMetaV1;
+  variants: CatalogVariant[];
+}
+
+function readMetadata(product: HttpTypes.StoreProduct) {
+  return (product.metadata ?? {}) as Record<string, unknown>;
+}
+
+function imageAlt(product: HttpTypes.StoreProduct): string | null {
+  const alt = product.images?.[0]?.metadata?.alt;
+  return typeof alt === "string" && alt.trim() ? alt : null;
+}
+
+export function mapStoreProduct(
+  product: HttpTypes.StoreProduct,
+): CatalogProduct | null {
+  const metadata = readMetadata(product);
+  const parsed = ProductMetaV1Schema.safeParse(metadata.forma);
+
+  if (!parsed.success) {
+    console.warn(
+      `[catalog] Skipping product ${product.handle ?? product.id}: invalid metadata.forma.`,
+    );
+    return null;
+  }
+
+  const meta = parsed.data;
+  const variants: CatalogVariant[] = (product.variants ?? []).map((variant) => ({
+    id: variant.id,
+    title: variant.title ?? null,
+    sku: variant.sku ?? null,
+    priceMinor: variant.calculated_price?.calculated_amount ?? null,
+  }));
+
+  const prices = variants
+    .map((variant) => variant.priceMinor)
+    .filter((price): price is number => typeof price === "number");
+
+  const category = product.categories?.[0] ?? null;
+
+  return {
+    id: product.id,
+    handle: product.handle,
+    title: product.title,
+    subtitle: product.subtitle ?? null,
+    description: product.description ?? null,
+    thumbnail: product.thumbnail ?? null,
+    imageAlt: imageAlt(product),
+    categoryHandle: category?.handle ?? null,
+    categoryName: category?.name ?? null,
+    availability: meta.availability,
+    leadTimeLabel: meta.lead_time_label ?? null,
+    leadTimeLabels: meta.lead_time_labels ?? null,
+    materials: meta.materials,
+    finishes: meta.finishes,
+    dimensions: meta.dimensions,
+    weightGrams: meta.weight_grams,
+    care: meta.care ?? null,
+    edition: meta.edition ?? null,
+    designerNote: meta.designer_note ?? null,
+    priceMinor: prices.length ? Math.min(...prices) : null,
+    priceVaries: new Set(prices).size > 1,
+    isProvisional: metadata.data_status === "provisional",
+    meta,
+    variants,
+  };
+}
+
+export function mapStoreProducts(
+  products: HttpTypes.StoreProduct[],
+): CatalogProduct[] {
+  return products
+    .map(mapStoreProduct)
+    .filter((product): product is CatalogProduct => product !== null);
+}
+
+/**
+ * Lead-time copy is authored per locale in product metadata so Romanian pages
+ * never fall back to English. Older records may only carry the legacy English
+ * label; Romanian is the primary market, so it is the safe default.
+ */
+export function resolveLeadTimeLabel(
+  product: CatalogProduct,
+  locale: string,
+): string | null {
+  if (product.leadTimeLabels) {
+    return locale === "en"
+      ? product.leadTimeLabels.en
+      : product.leadTimeLabels.ro;
+  }
+
+  return product.leadTimeLabel;
+}
+
+export function resolveImageSrc(url: string | null): string | null {
+  if (!url) return null;
+
+  try {
+    const parsed = new URL(url);
+    const site = process.env.NEXT_PUBLIC_SITE_URL;
+
+    if (site) {
+      const siteUrl = new URL(site);
+      if (parsed.origin === siteUrl.origin) {
+        return `${parsed.pathname}${parsed.search}`;
+      }
+    }
+
+    return url;
+  } catch {
+    return url;
+  }
+}

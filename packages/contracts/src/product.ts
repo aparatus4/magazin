@@ -11,7 +11,15 @@ export const ProductMetaV1Schema = z
     availability: z.enum(["ready", "made_to_order", "custom"]),
     processes: z.array(z.enum(["FDM", "SLA", "SLS", "MJF"])).max(4),
     lead_time_days: z.number().int().nonnegative(),
+    /** Legacy single-language label; prefer `lead_time_labels`. */
     lead_time_label: z.string().trim().min(1).max(80).optional(),
+    lead_time_labels: z
+      .object({
+        ro: z.string().trim().min(1).max(80),
+        en: z.string().trim().min(1).max(80),
+      })
+      .strict()
+      .optional(),
     materials: z.array(z.string().trim().min(1).max(48)).max(16),
     finishes: z.array(z.string().trim().min(1).max(48)).max(16),
     dimensions: z

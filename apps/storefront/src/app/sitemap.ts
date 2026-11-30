@@ -1,0 +1,110 @@
+import type { MetadataRoute } from "next";
+import { connection } from "next/server";
+import { getSiteUrl } from "@/lib/env";
+import { routing } from "@/i18n/routing";
+import { CATEGORY_HANDLES } from "@/lib/catalog/categories";
+import {
+  getRomaniaRegion,
+  listProducts,
+  listTopLevelCategories,
+} from "@/lib/medusa/queries/catalog";
+
+const STATIC_PATHS = [
+  { path: "", changeFrequency: "weekly", priority: 1 },
+  { path: "/shop", changeFrequency: "daily", priority: 0.9 },
+  { path: "/portrait-studio", changeFrequency: "monthly", priority: 0.8 },
+  { path: "/custom-printing", changeFrequency: "monthly", priority: 0.8 },
+  { path: "/projects", changeFrequency: "monthly", priority: 0.6 },
+  { path: "/materials", changeFrequency: "monthly", priority: 0.6 },
+  { path: "/reviews", changeFrequency: "monthly", priority: 0.5 },
+  { path: "/about", changeFrequency: "monthly", priority: 0.5 },
+] as const satisfies ReadonlyArray<{
+  path: string;
+  changeFrequency: MetadataRoute.Sitemap[number]["changeFrequency"];
+  priority: number;
+}>;
+
+function localizedEntries(
+  siteUrl: string,
+  path: string,
+  options: {
+    changeFrequency: MetadataRoute.Sitemap[number]["changeFrequency"];
+    priority: number;
+    lastModified?: Date;
+  },
+): MetadataRoute.Sitemap {
+  return routing.locales.map((locale) => ({
+    url: `${siteUrl}/${locale}${path}`,
+    lastModified: options.lastModified,
+    changeFrequency: options.changeFrequency,
+    priority: options.priority,
+    alternates: {
+      languages: Object.fromEntries(
+        routing.locales.map((alternate) => [
+          alternate,
+          `${siteUrl}/${alternate}${path}`,
+        ]),
+      ),
+    },
+  }));
+}
+
+export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+  // Catalogue reads happen per request so new products and categories are
+  // discoverable without a redeploy.
+  await connection();
+
+  const siteUrl = getSiteUrl();
+  const entries: MetadataRoute.Sitemap = STATIC_PATHS.flatMap((item) =>
+    localizedEntries(siteUrl, item.path, {
+      changeFrequency: item.changeFrequency,
+      priority: item.priority,
+    }),
+  );
+
+  try {
+    const categories = await listTopLevelCategories();
+    const handles = categories.length
+      ? categories.map((category) => category.handle)
+      : [...CATEGORY_HANDLES];
+
+    for (const handle of handles) {
+      entries.push(
+        ...localizedEntries(siteUrl, `/shop/${handle}`, {
+          changeFrequency: "weekly",
+          priority: 0.7,
+        }),
+      );
+    }
+  } catch (cause) {
+    console.error("[storefront] Sitemap categories unavailable.", cause);
+  }
+
+  try {
+    const region = await getRomaniaRegion();
+    if (region) {
+      const { products } = await listProducts({
+        regionId: region.id,
+        limit: 200,
+      });
+
+      for (const product of products) {
+        const lastModified = product.updated_at
+          ? new Date(product.updated_at)
+          : undefined;
+
+        entries.push(
+          ...localizedEntries(siteUrl, `/products/${product.handle}`, {
+            changeFrequency: "weekly",
+            priority: 0.8,
+            lastModified,
+          }),
+        );
+      }
+    }
+  } catch (cause) {
+    console.error("[storefront] Sitemap products unavailable.", cause);
+  }
+
+  return entries;
+}

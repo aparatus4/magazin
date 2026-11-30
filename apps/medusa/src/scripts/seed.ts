@@ -52,6 +52,26 @@ const ASSET_BASE_URL = (process.env.PUBLIC_ASSET_BASE_URL ?? "http://localhost:3
 
 const assetUrl = (path: string) => `${ASSET_BASE_URL}${path}`
 
+/**
+ * JSONB round-trips do not preserve key order, so compare metadata
+ * canonically before writing it back.
+ */
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map(canonicalJson).join(",")}]`
+  }
+
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>
+    const entries = Object.keys(record)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`)
+    return `{${entries.join(",")}}`
+  }
+
+  return JSON.stringify(value)
+}
+
 export default async function seedFormaData({ container }: ExecArgs) {
   const logger = container.resolve(ContainerRegistrationKeys.LOGGER)
   const query = container.resolve(ContainerRegistrationKeys.QUERY)
@@ -427,11 +447,27 @@ export default async function seedFormaData({ container }: ExecArgs) {
   // --- Products ------------------------------------------------------------
   const existingProducts = await productService.listProducts(
     { handle: seed.products.map((product) => product.handle) },
-    { select: ["id", "handle"] },
+    { select: ["id", "handle", "metadata"] },
   )
   const existingProductHandles = new Set(
     existingProducts.map((product) => product.handle),
   )
+
+  // Copy fixes to `metadata.forma` (such as bilingual lead-time labels) must
+  // reach products that already exist, so sync the seeded metadata in place.
+  for (const existing of existingProducts) {
+    const seeded = seed.products.find(
+      (product) => product.handle === existing.handle,
+    )
+    if (!seeded) continue
+
+    const current = (existing.metadata ?? {}) as Record<string, unknown>
+    const next = { ...current, forma: seeded.metadata.forma }
+    if (canonicalJson(current) === canonicalJson(next)) continue
+
+    await productService.updateProducts(existing.id, { metadata: next })
+    logger.info(`FORMA seed: refreshed metadata for ${existing.handle}.`)
+  }
 
   const productsToCreate = seed.products
     .filter((product) => !existingProductHandles.has(product.handle))
