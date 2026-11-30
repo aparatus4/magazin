@@ -12,6 +12,7 @@ const validProduction = {
   NODE_ENV: "production",
   MEDUSA_BACKEND_URL: "https://api.forma.example",
   MEDUSA_PUBLISHABLE_KEY: "pk_0123456789abcdef",
+  MEDUSA_SALES_CHANNEL_ID: "sc_01FORMASTOREFRONT000000",
   NEXT_PUBLIC_MEDUSA_URL: "https://api.forma.example",
   NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY: "pk_0123456789abcdef",
   NEXT_PUBLIC_SITE_URL: "https://forma.example",
@@ -52,6 +53,7 @@ test("accepts a complete production configuration", () => {
   assert.deepEqual(env.medusa, {
     backendUrl: "https://api.forma.example",
     publishableKey: "pk_0123456789abcdef",
+    salesChannelId: "sc_01FORMASTOREFRONT000000",
   });
   assert.equal(env.site.siteUrl, "https://forma.example");
   assert.equal(env.site.assetBaseUrl, "https://assets.forma.example");
@@ -102,6 +104,23 @@ test("production requires Medusa credentials", () => {
 
   expectIssues(env, "MEDUSA_BACKEND_URL");
   expectIssues(env, "MEDUSA_PUBLISHABLE_KEY");
+});
+
+test("the sales channel id is optional but must be a Medusa id when set", () => {
+  const without = omit(validProduction, "MEDUSA_SALES_CHANNEL_ID");
+  const parsed = parse(without);
+
+  assert.ok(parsed.medusa);
+  assert.equal(parsed.medusa.salesChannelId, null);
+
+  expectIssues(
+    { ...validProduction, MEDUSA_SALES_CHANNEL_ID: "storefront" },
+    "MEDUSA_SALES_CHANNEL_ID",
+  );
+  expectIssues(
+    { ...validProduction, MEDUSA_SALES_CHANNEL_ID: "sc_short" },
+    "MEDUSA_SALES_CHANNEL_ID",
+  );
 });
 
 test("production rejects HTTP and localhost backend origins", () => {

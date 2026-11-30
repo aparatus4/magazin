@@ -21,6 +21,8 @@ export class MissingMedusaConfigError extends Error {
 export interface MedusaEnv {
   baseUrl: string;
   publishableKey: string;
+  /** Optional storefront sales channel enforced by the cart guard. */
+  salesChannelId: string | null;
 }
 
 const getMode = (): EnvMode =>
@@ -58,7 +60,11 @@ export function getMedusaEnv(): MedusaEnv {
     throw new MissingMedusaConfigError();
   }
 
-  return { baseUrl: env.medusa.backendUrl, publishableKey: env.medusa.publishableKey };
+  return {
+    baseUrl: env.medusa.backendUrl,
+    publishableKey: env.medusa.publishableKey,
+    salesChannelId: env.medusa.salesChannelId,
+  };
 }
 
 export function getSiteUrl(): string {

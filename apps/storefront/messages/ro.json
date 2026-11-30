@@ -206,7 +206,10 @@
     "provisionalNote": "Prețul și specificațiile sunt provizorii până la confirmarea lansării.",
     "indicativeEur": "≈ {amount} indicativ",
     "notFoundTitle": "Produsul nu există",
-    "notFoundCopy": "Linkul poate fi vechi sau produsul nu mai este publicat."
+    "notFoundCopy": "Linkul poate fi vechi sau produsul nu mai este publicat.",
+    "addToBag": "Adaugă în coș",
+    "adding": "Se adaugă…",
+    "variantLabel": "Alege varianta"
   },
   "PortraitPage": {
     "label": "Studioul de portrete",
@@ -302,7 +305,25 @@
     "title": "Coșul <em>tău</em>.",
     "intro": "Aici vor apărea obiectele alese, cu prețurile în RON.",
     "emptyTitle": "Coșul este gol.",
-    "emptyCopy": "Comenzile online se activează la lansare. Până atunci, poți explora colecția.",
-    "cta": "Vezi obiectele"
+    "emptyCopy": "Alege obiectele care îți plac din colecție.",
+    "cta": "Vezi obiectele",
+    "itemCount": "Articole în coș: {count}",
+    "each": "buc.",
+    "remove": "Elimină",
+    "increase": "Crește cantitatea",
+    "decrease": "Micșorează cantitatea",
+    "summary": "Sumar",
+    "subtotal": "Subtotal",
+    "vatIncluded": "din care TVA",
+    "shipping": "Livrare",
+    "shippingNote": "Calculată la finalizare",
+    "total": "Total",
+    "indicativeEur": "≈ {amount} orientativ",
+    "checkoutNote": "Finalizarea comenzii se activează la lansare. Până atunci, coșul rămâne salvat pe acest dispozitiv.",
+    "errorUnavailable": "Produsul nu poate fi comandat online momentan.",
+    "errorQuantity": "Cantitatea nu este validă.",
+    "errorLimit": "Coșul a atins limita.",
+    "errorStale": "Coșul s-a schimbat. Verifică-l și încearcă din nou.",
+    "errorGeneric": "Nu am putut actualiza coșul. Încearcă din nou."
   }
 }

@@ -2,6 +2,7 @@ import { ArrowUpRight } from "lucide-react";
 import Image from "next/image";
 import { connection } from "next/server";
 import { getTranslations } from "next-intl/server";
+import { AddToCartForm } from "@/components/cart/add-to-cart-form";
 import { Link } from "@/i18n/navigation";
 import {
   formatDimensions,
@@ -30,6 +31,7 @@ export async function ProductDetail({
 }) {
   const t = await getTranslations("ProductPage");
   const tProduct = await getTranslations("Product");
+  const tCart = await getTranslations("Cart");
   const tAvailability = await getTranslations("Availability");
   const tCommon = await getTranslations("Common");
   const tCategories = await getTranslations("Categories");
@@ -93,6 +95,18 @@ export async function ProductDetail({
     title: product.title,
   });
 
+  // Only variants Medusa priced in this region can be sold online. A product
+  // with no priced variant keeps the honest "ordering opens at launch" note.
+  const purchasableVariants = product.variants
+    .filter(
+      (variant): variant is typeof variant & { priceMinor: number } =>
+        typeof variant.priceMinor === "number" && variant.priceMinor > 0,
+    )
+    .map((variant) => ({
+      id: variant.id,
+      label: `${variant.title ?? variant.sku ?? "—"} — ${formatRon(variant.priceMinor, locale) ?? ""}`,
+    }));
+
   return (
     <section className="section">
       <div className="container product-detail">
@@ -145,21 +159,42 @@ export async function ProductDetail({
             {leadTime ? ` · ${leadTime}` : ""}
           </p>
 
-          {product.variants.length ? (
-            <ul className="variant-list" aria-label={t("variants")}>
-              {product.variants.map((variant, index) => (
-                <li
-                  key={variant.id}
-                  className="variant"
-                  data-selected={index === 0 ? "true" : "false"}
-                >
-                  {variant.title ?? variant.sku ?? "—"}
-                </li>
-              ))}
-            </ul>
-          ) : null}
+          {purchasableVariants.length > 0 ? (
+            <AddToCartForm
+              locale={locale}
+              variants={purchasableVariants}
+              labels={{
+                add: t("addToBag"),
+                adding: t("adding"),
+                variant: t("variantLabel"),
+                errors: {
+                  errorUnavailable: tCart("errorUnavailable"),
+                  errorQuantity: tCart("errorQuantity"),
+                  errorLimit: tCart("errorLimit"),
+                  errorStale: tCart("errorStale"),
+                  errorGeneric: tCart("errorGeneric"),
+                },
+              }}
+            />
+          ) : (
+            <>
+              {product.variants.length ? (
+                <ul className="variant-list" aria-label={t("variants")}>
+                  {product.variants.map((variant, index) => (
+                    <li
+                      key={variant.id}
+                      className="variant"
+                      data-selected={index === 0 ? "true" : "false"}
+                    >
+                      {variant.title ?? variant.sku ?? "—"}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
 
-          <p className="purchase-note">{t("purchaseNote")}</p>
+              <p className="purchase-note">{t("purchaseNote")}</p>
+            </>
+          )}
 
           {purchaseChatLinks.length ? (
             <aside className="purchase-chat" aria-labelledby="purchase-chat-title">

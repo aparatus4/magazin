@@ -206,7 +206,10 @@
     "provisionalNote": "Price and specifications are provisional until launch is confirmed.",
     "indicativeEur": "≈ {amount} indicative",
     "notFoundTitle": "This product does not exist",
-    "notFoundCopy": "The link may be old, or the product is no longer published."
+    "notFoundCopy": "The link may be old, or the product is no longer published.",
+    "addToBag": "Add to bag",
+    "adding": "Adding…",
+    "variantLabel": "Choose a variant"
   },
   "PortraitPage": {
     "label": "The Portrait Studio",
@@ -302,7 +305,25 @@
     "title": "Your <em>bag</em>.",
     "intro": "The objects you choose will appear here, priced in RON.",
     "emptyTitle": "Your bag is empty.",
-    "emptyCopy": "Online ordering opens at launch. Until then, you can explore the collection.",
-    "cta": "View the objects"
+    "emptyCopy": "Choose the objects you love from the collection.",
+    "cta": "View the objects",
+    "itemCount": "Items in bag: {count}",
+    "each": "each",
+    "remove": "Remove",
+    "increase": "Increase quantity",
+    "decrease": "Decrease quantity",
+    "summary": "Summary",
+    "subtotal": "Subtotal",
+    "vatIncluded": "VAT included",
+    "shipping": "Shipping",
+    "shippingNote": "Calculated at checkout",
+    "total": "Total",
+    "indicativeEur": "≈ {amount} indicative",
+    "checkoutNote": "Checkout opens at launch. Until then, this bag is saved on this device.",
+    "errorUnavailable": "This product is not available for online ordering right now.",
+    "errorQuantity": "That quantity is not valid.",
+    "errorLimit": "This bag has reached its limit.",
+    "errorStale": "Your bag changed. Please review it and try again.",
+    "errorGeneric": "We could not update your bag. Please try again."
   }
 }

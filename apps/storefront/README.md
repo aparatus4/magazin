@@ -42,6 +42,35 @@ never printed — only variable names and reasons. Set
 `test` runs the environment-validator suite (`node --test test/`), which imports
 the schema directly — it needs no browser, server, or credentials.
 
+## Cart data layer
+
+`src/lib/cart/` is the only place a cart id or a cart mutation is handled:
+
+| File | Responsibility |
+| --- | --- |
+| `policy.ts` | Pure contract: cookie flags, id/quantity validation, the cart guard, the cart summary DTO, and quantity intents. Importable by tests. |
+| `cookie.ts` | `HttpOnly`, `Secure` in production, `SameSite=Lax` cart cookie (`forma_cart`, 30 days). |
+| `get-cart.ts` | Uncached, server-only cart read with an explicit field list, then the guard. |
+| `create-cart.ts` | Creates the Romania RON cart, verifies it, stores the cookie. |
+| `mutate-cart.ts` | Add/update/remove, re-verifying region, sales channel, customer binding, line eligibility, and server totals before and after every mutation. |
+
+Rules the layer enforces:
+
+- The client sends only ids and intents — never a price, quantity target,
+  discount, or owner. Quantity buttons derive the next value from the cart Medusa
+  returned.
+- Every read checks the region, the RON currency, the sales channel (when
+  `MEDUSA_SALES_CHANNEL_ID` is set), the customer binding, the line ids, and the
+  stored totals against the line totals.
+- Availability is checked against the Store API catalogue, which the publishable
+  key scopes to the storefront sales channel, so a variant from another channel
+  or a product without a positive calculated price cannot be added.
+- Cart reads never use `use cache`; catalogue caching stays in
+  `src/lib/medusa/queries`.
+
+Cookie writes only work from a Server Action or Route Handler, so
+`createCart`/`writeCartId` must never run during a Server Component render.
+
 ## Catalogue caching and invalidation
 
 `src/lib/medusa/queries/catalog.ts` marks every catalogue read `use cache` with
@@ -118,14 +147,14 @@ a component.
 | `/[locale]` | Home: hero, trust strip, portrait feature, studio picks, disciplines, custom printing, projects, proof bands |
 | `/[locale]/shop` | Full catalogue with `?q=` search |
 | `/[locale]/shop/[category]` | Ten seeded disciplines, prerendered |
-| `/[locale]/products/[handle]` | Product detail with specs, variants, provisional and indicative EUR notes |
+| `/[locale]/products/[handle]` | Product detail with specs, variants, add-to-bag for priced variants, provisional and indicative EUR notes |
 | `/[locale]/portrait-studio` | Process, sizes, pricing on request |
 | `/[locale]/custom-printing` | Capabilities and quote policy |
 | `/[locale]/projects` | Case-study index, designed empty state until real projects exist |
 | `/[locale]/materials` | Resin, filament, nylon, care |
 | `/[locale]/reviews` | Verified-reviews policy, designed empty state |
 | `/[locale]/about` | Studio positioning |
-| `/[locale]/cart` | Empty-bag state; online ordering is labelled as opening at launch |
+| `/[locale]/cart` | Server-rendered bag: lines, quantity intents, RON totals with indicative EUR, checkout labelled as opening at launch |
 
 `app/sitemap.ts` and `app/robots.ts` emit localized URLs; the sitemap reads the
 live catalogue per request.

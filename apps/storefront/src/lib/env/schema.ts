@@ -31,7 +31,12 @@ export class EnvironmentError extends Error {
 }
 
 export interface DeploymentEnv {
-  medusa: { backendUrl: string; publishableKey: string } | null;
+  medusa: {
+    backendUrl: string;
+    publishableKey: string;
+    /** Optional: the storefront sales channel the cart guard must see. */
+    salesChannelId: string | null;
+  } | null;
   site: { siteUrl: string; assetBaseUrl: string };
   currency: { rate: number | null; rateDate: string | null };
   chat: { whatsappPhone: string | null; messengerPage: string | null };
@@ -85,6 +90,7 @@ export function revalidateSecretProblem(value: string): "placeholder" | "short" 
 const shape = z.strictObject({
   MEDUSA_BACKEND_URL: optionalText,
   MEDUSA_PUBLISHABLE_KEY: optionalText,
+  MEDUSA_SALES_CHANNEL_ID: optionalText,
   NEXT_PUBLIC_MEDUSA_URL: optionalText,
   NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY: optionalText,
   NEXT_PUBLIC_SITE_URL: optionalText,
@@ -243,6 +249,21 @@ export function parseDeploymentEnv(
     addIssue("MEDUSA_PUBLISHABLE_KEY", "must be a Medusa publishable key (pk_...)");
   }
 
+  // Optional: when set, the cart guard requires every cart to belong to this
+  // sales channel. Without it the publishable key's own channel scoping is the
+  // control, so a clean development checkout still works.
+  let salesChannelId: string | null = null;
+  const rawSalesChannelId = env.MEDUSA_SALES_CHANNEL_ID;
+  if (rawSalesChannelId) {
+    if (PLACEHOLDER_PATTERN.test(rawSalesChannelId)) {
+      if (production) addIssue("MEDUSA_SALES_CHANNEL_ID", "still holds a placeholder value");
+    } else if (!/^sc_[0-9A-Za-z]{6,64}$/.test(rawSalesChannelId)) {
+      addIssue("MEDUSA_SALES_CHANNEL_ID", "must be a Medusa sales channel id (sc_...)");
+    } else {
+      salesChannelId = rawSalesChannelId;
+    }
+  }
+
   const publicMedusaUrl = env.NEXT_PUBLIC_MEDUSA_URL;
   if (publicMedusaUrl) {
     const url = validateOrigin("NEXT_PUBLIC_MEDUSA_URL", publicMedusaUrl, {
@@ -384,7 +405,7 @@ export function parseDeploymentEnv(
   return {
     medusa:
       backendUrl && publishableKey
-        ? { backendUrl: backendUrl.origin, publishableKey }
+        ? { backendUrl: backendUrl.origin, publishableKey, salesChannelId }
         : null,
     site: { siteUrl, assetBaseUrl },
     currency: { rate, rateDate },
