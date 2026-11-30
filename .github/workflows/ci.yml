@@ -33,21 +33,39 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        # Pinned to a reviewed commit (v4.4.0); never float a major tag.
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 
       - name: Install pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
         with:
           run_install: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .node-version
           cache: pnpm
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      # Fails on critical/high production advisories unless the advisory is
+      # listed with a reason and expiry in scripts/security/audit-exceptions.json.
+      # Moderate and low findings are reported, not blocking.
+      - name: Production dependency audit
+        run: pnpm security:audit
+
+      - name: Generate SBOM (CycloneDX)
+        run: pnpm sbom --sbom-format cyclonedx --lockfile-only --out sbom.cdx.json
+
+      - name: Upload SBOM
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sbom-cyclonedx
+          path: sbom.cdx.json
+          retention-days: 30
+          if-no-files-found: error
 
       - name: Lint
         run: pnpm lint

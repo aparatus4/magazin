@@ -56,6 +56,7 @@ pnpm baseline:capture  # writes shots/baseline/ from the legacy dev server
 pnpm contracts:build
 pnpm typecheck
 pnpm security:headers  # staging storefront/Admin/private-asset response headers
+pnpm security:audit    # fails on unapproved critical/high production advisories
 ```
 
 `pnpm security:headers` checks the deployed response headers and needs at least
