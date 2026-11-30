@@ -34,7 +34,9 @@ export type CheckoutErrorCode =
   | "no_shipping_options"
   | "invalid_shipping_option"
   | "shipping_failed"
-  | "payment_unavailable";
+  | "payment_unavailable"
+  | "payment_failed"
+  | "order_failed";
 
 export class CheckoutError extends Error {
   readonly code: CheckoutErrorCode;
@@ -210,6 +212,37 @@ export interface PaymentProviderLike {
 }
 
 /**
+ * Stripe client secrets are returned by the provider, never computed here.
+ * Both the PaymentIntent (`pi_..._secret_...`) and SetupIntent (`seti_...`)
+ * shapes are accepted; anything else is refused before it reaches Stripe.js.
+ */
+const PAYMENT_CLIENT_SECRET_PATTERN = /^(?:pi|seti)_[A-Za-z0-9]+_secret_[A-Za-z0-9]+$/;
+
+export const isPaymentClientSecret = (value: unknown): value is string =>
+  typeof value === "string" &&
+  value.length <= 200 &&
+  PAYMENT_CLIENT_SECRET_PATTERN.test(value);
+
+/**
+ * Picks the client secret for one provider out of a payment collection's
+ * sessions. Sessions for other providers are ignored; a session without a
+ * usable secret makes the payment step unavailable rather than silently
+ * mounting Elements against the wrong intent.
+ */
+export function findPaymentClientSecret(
+  sessions: readonly {
+    provider_id?: string | null;
+    data?: Record<string, unknown> | null;
+  }[],
+  providerId: string,
+): string | null {
+  const session = sessions.find((candidate) => candidate.provider_id === providerId);
+  const secret = session?.data?.client_secret;
+
+  return isPaymentClientSecret(secret) ? secret : null;
+}
+
+/**
  * Card payment only for now. The Stripe provider id is `pp_stripe_stripe`;
  * any other registered provider (including the system/manual provider) is
  * deliberately invisible until its decision is recorded.
@@ -283,6 +316,7 @@ export function checkoutErrorKey(code: string): string {
     case "shipping_failed":
       return "errorShipping";
     case "payment_unavailable":
+    case "payment_failed":
       return "errorPayment";
     case "missing_cart":
     case "empty_cart":

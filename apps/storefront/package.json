@@ -16,6 +16,7 @@
     "@forma/contracts": "workspace:*",
     "@medusajs/js-sdk": "2.23.1",
     "@medusajs/types": "2.23.1",
+    "@stripe/stripe-js": "^10.4.0",
     "lucide-react": "0.552.0",
     "next": "16.4.6",
     "next-intl": "4.14.9",

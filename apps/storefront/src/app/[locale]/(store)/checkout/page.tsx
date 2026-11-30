@@ -4,9 +4,11 @@ import { getTranslations } from "next-intl/server";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { PageHero } from "@/components/ui/page-hero";
+import { StripePayment } from "@/components/checkout/stripe-payment";
 import { Link } from "@/i18n/navigation";
 import { getCheckoutView } from "@/lib/checkout/get-checkout";
 import { CHECKOUT_QUERY_KEY, checkoutErrorKey } from "@/lib/checkout/policy";
+import { getStripePublishableKey } from "@/lib/env";
 import { formatIndicativeEur, formatRon } from "@/lib/currency/display";
 import {
   saveCheckoutAddressAction,
@@ -64,6 +66,7 @@ async function CheckoutRoute({
   await connection();
 
   const view = await getCheckoutView();
+  const publishableKey = getStripePublishableKey();
   const noticeCode = query[CHECKOUT_QUERY_KEY];
 
   const noticeKey =
@@ -306,13 +309,31 @@ async function CheckoutRoute({
                     </div>
                   ) : null}
 
-                  <p className="checkout-step__copy">
-                    {view.cardProviders.length > 0
-                      ? view.readiness.ready
-                        ? t("paymentPending")
-                        : t("paymentLocked")
-                      : t("paymentUnavailable")}
-                  </p>
+                  {view.cardProviders.length > 0 &&
+                  publishableKey &&
+                  view.readiness.ready ? (
+                    <StripePayment
+                      locale={locale}
+                      providerId={view.cardProviders[0].id}
+                      publishableKey={publishableKey}
+                      labels={{
+                        start: t("startPayment"),
+                        starting: t("startingPayment"),
+                        pay: t("payNow"),
+                        paying: t("payingNow"),
+                        error: t("errorPayment"),
+                        secure: t("securePayment"),
+                      }}
+                    />
+                  ) : (
+                    <p className="checkout-step__copy">
+                      {view.cardProviders.length > 0 && view.readiness.ready
+                        ? t("paymentUnavailable")
+                        : view.cardProviders.length > 0
+                          ? t("paymentLocked")
+                          : t("paymentUnavailable")}
+                    </p>
+                  )}
                 </section>
               </div>
 

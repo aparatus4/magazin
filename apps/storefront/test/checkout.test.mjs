@@ -5,7 +5,9 @@ import {
   CheckoutAddressSchema,
   checkoutErrorKey,
   checkoutReadiness,
+  findPaymentClientSecret,
   findShippingOption,
+  isPaymentClientSecret,
   isPaymentProviderId,
   isShippingOptionId,
   normalizeRoPhone,
@@ -229,4 +231,34 @@ test("checkoutErrorKey maps failures to translation keys without leaking detail"
   assert.equal(checkoutErrorKey("cart_rejected"), "errorStale");
   assert.equal(checkoutErrorKey("checkout_failed"), "errorGeneric");
   assert.equal(checkoutErrorKey("something_else"), "errorGeneric");
+});
+
+/* Payment session secrets ------------------------------------------------- */
+
+test("isPaymentClientSecret accepts Stripe PaymentIntent and SetupIntent secrets only", () => {
+  assert.equal(isPaymentClientSecret("pi_3Nabc123_secret_xyz789"), true);
+  assert.equal(isPaymentClientSecret("seti_3Nabc123_secret_xyz789"), true);
+  assert.equal(isPaymentClientSecret("pi_3Nabc123"), false);
+  assert.equal(isPaymentClientSecret("sk_test_abc"), false);
+  assert.equal(isPaymentClientSecret("pi_3Nabc123_secret_" + "x".repeat(220)), false);
+  assert.equal(isPaymentClientSecret(null), false);
+});
+
+test("findPaymentClientSecret matches the chosen provider and ignores the rest", () => {
+  const sessions = [
+    { provider_id: "pp_system_default", data: { client_secret: "pi_sys_secret_abc" } },
+    { provider_id: "pp_stripe_stripe", data: { client_secret: "pi_3Nabc_secret_xyz" } },
+    { provider_id: "pp_stripe_stripe", data: { client_secret: "not-a-secret" } },
+  ];
+
+  assert.equal(
+    findPaymentClientSecret(sessions, "pp_stripe_stripe"),
+    "pi_3Nabc_secret_xyz",
+  );
+  assert.equal(findPaymentClientSecret(sessions, "pp_other_provider"), null);
+  assert.equal(findPaymentClientSecret([], "pp_stripe_stripe"), null);
+  assert.equal(
+    findPaymentClientSecret([{ provider_id: "pp_stripe_stripe", data: {} }], "pp_stripe_stripe"),
+    null,
+  );
 });

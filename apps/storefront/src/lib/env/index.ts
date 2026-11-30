@@ -99,6 +99,20 @@ export function getChatDestinations(): {
   }
 }
 
+/**
+ * The Stripe publishable key, or null when card payment is not configured.
+ * Publishable keys are browser-safe by design; the secret key stays in the
+ * Medusa backend and never enters this bundle.
+ */
+export function getStripePublishableKey(): string | null {
+  try {
+    return parseCurrentEnv().publicStripeKey;
+  } catch (error) {
+    if (error instanceof EnvironmentError) return null;
+    throw error;
+  }
+}
+
 export function getCurrencyDisplay(): { rate: number | null; rateDate: string | null } {
   try {
     return parseCurrentEnv().currency;

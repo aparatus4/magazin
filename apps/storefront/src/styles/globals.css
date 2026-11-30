@@ -1539,6 +1539,25 @@ ol {
   font-size: 0.9rem;
 }
 
+.stripe-start,
+.stripe-form {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.stripe-form {
+  width: 100%;
+}
+
+.checkout-order-ref {
+  font-size: 1.05rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
+}
+
 @media (max-width: 900px) {
   .cart-layout,
   .checkout-layout {

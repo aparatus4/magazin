@@ -9,8 +9,11 @@ import {
   CHECKOUT_QUERY_KEY,
   CheckoutAddressSchema,
   CheckoutError,
+  checkoutErrorKey,
+  isPaymentProviderId,
   isShippingOptionId,
 } from "@/lib/checkout/policy";
+import { completeCheckout, startCardPayment } from "@/lib/checkout/payment";
 import { saveCheckoutAddress } from "@/lib/checkout/save-address";
 import { selectCheckoutShippingOption } from "@/lib/checkout/shipping";
 
@@ -97,4 +100,60 @@ export async function selectShippingOptionAction(formData: FormData): Promise<vo
 
   revalidatePath(`/${locale}/checkout`);
   redirect(backToCheckout(locale));
+}
+
+export type StartPaymentState =
+  | { status: "ready"; clientSecret: string }
+  | { status: "error"; key: string };
+
+/**
+ * Creates or reuses the Medusa Payment Session for the card provider and hands
+ * the Stripe client secret to the browser. The amount and provider eligibility
+ * are decided server-side; only the secret crosses the wire.
+ */
+export async function startCardPaymentAction(
+  providerId: string,
+  locale: string,
+): Promise<StartPaymentState> {
+  if (!hasLocale(routing.locales, locale) || !isPaymentProviderId(providerId)) {
+    return { status: "error", key: "errorPayment" };
+  }
+
+  try {
+    const session = await startCardPayment(providerId);
+    return { status: "ready", clientSecret: session.clientSecret };
+  } catch (error) {
+    if (!(error instanceof CheckoutError)) {
+      console.error(
+        "[checkout] Payment session failed.",
+        error instanceof Error ? error.name : "unknown",
+      );
+    }
+    return { status: "error", key: checkoutErrorKey(failureCode(error)) };
+  }
+}
+
+/**
+ * Called after Stripe confirms the payment. Completion is idempotent and runs
+ * server-side through Medusa; the browser cannot declare an order paid.
+ */
+export async function completeCheckoutAction(
+  locale: string,
+): Promise<{ status: "error"; key: string }> {
+  const resolvedLocale = hasLocale(routing.locales, locale) ? locale : "ro";
+
+  try {
+    await completeCheckout();
+  } catch (error) {
+    if (!(error instanceof CheckoutError)) {
+      console.error(
+        "[checkout] Order completion failed.",
+        error instanceof Error ? error.name : "unknown",
+      );
+    }
+    return { status: "error", key: checkoutErrorKey(failureCode(error)) };
+  }
+
+  revalidatePath(`/${resolvedLocale}/cart`);
+  redirect(`/${resolvedLocale}/checkout/confirmation`);
 }
