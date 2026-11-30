@@ -1993,7 +1993,7 @@ Section 11 is the sole source of truth for decision status, owner, and gate. Res
 
 | Phase | Name | Status | Est. effort |
 | --- | --- | --- | --- |
-| 0 | Foundation & decisions | **Completed with a launch-blocking security-CI follow-up still tracked below** — scaffold, managed services, baseline CI, worker placeholder, visual baseline, and decisions recorded | 0.5–1 day |
+| 0 | Foundation & decisions | **Complete except the invariants/hostile-fixture CI extension (blocked on the Phase 3/4 scripts), the clean VM handoff, and user-assisted account provisioning** — scaffold, managed services, baseline CI, supply-chain pinning, audit gate + SBOM, worker placeholder, visual baseline, and decisions recorded | 0.5–1 day |
 | 1 | Medusa foundation | **In progress — Neon/Upstash, config, seed, catalogue, publishable key, payment truth, email adapter, standalone Admin build, and private-bucket file verification done; Stripe/public-asset URL checks and Admin deployment next** | 3–5 days |
 | 2 | Next.js storefront spine | In progress — local uncommitted route/catalogue work requires clean-build verification and review before acceptance | 5–8 days |
 | 3 | Portrait Studio flow | Not started | 5–8 days |
