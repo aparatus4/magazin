@@ -6,6 +6,7 @@ export default function robots(): MetadataRoute.Robots {
   const siteUrl = getSiteUrl();
   const privatePaths = routing.locales.flatMap((locale) => [
     `/${locale}/cart`,
+    `/${locale}/checkout`,
     `/${locale}/account`,
   ]);
 

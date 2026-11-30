@@ -1,0 +1,378 @@
+import type { Metadata } from "next";
+import { ArrowUpRight, Lock } from "lucide-react";
+import { getTranslations } from "next-intl/server";
+import { connection } from "next/server";
+import { Suspense } from "react";
+import { PageHero } from "@/components/ui/page-hero";
+import { Link } from "@/i18n/navigation";
+import { getCheckoutView } from "@/lib/checkout/get-checkout";
+import { CHECKOUT_QUERY_KEY, checkoutErrorKey } from "@/lib/checkout/policy";
+import { formatIndicativeEur, formatRon } from "@/lib/currency/display";
+import {
+  saveCheckoutAddressAction,
+  selectShippingOptionAction,
+} from "../actions/checkout";
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ locale: string }>;
+}): Promise<Metadata> {
+  const { locale } = await params;
+  const t = await getTranslations({ locale, namespace: "Checkout" });
+
+  return {
+    title: t("label"),
+    description: t("intro"),
+    alternates: {
+      canonical: `/${locale}/checkout`,
+      languages: { ro: "/ro/checkout", en: "/en/checkout" },
+    },
+    robots: { index: false, follow: false },
+  };
+}
+
+export default function CheckoutPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ locale: string }>;
+  searchParams: Promise<{ checkout?: string | string[] }>;
+}) {
+  return (
+    <Suspense fallback={<CheckoutFallback />}>
+      <CheckoutRoute params={params} searchParams={searchParams} />
+    </Suspense>
+  );
+}
+
+/**
+ * Checkout is request-scoped (cookie cart, live totals), so it renders inside a
+ * Suspense boundary while the route shell stays prerenderable.
+ */
+async function CheckoutRoute({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ locale: string }>;
+  searchParams: Promise<{ checkout?: string | string[] }>;
+}) {
+  const { locale } = await params;
+  const query = await searchParams;
+  const t = await getTranslations("Checkout");
+
+  await connection();
+
+  const view = await getCheckoutView();
+  const noticeCode = query[CHECKOUT_QUERY_KEY];
+
+  const noticeKey =
+    typeof noticeCode === "string" ? checkoutErrorKey(noticeCode) : null;
+  const notice = noticeKey
+    ? t.has(noticeKey)
+      ? t(noticeKey)
+      : t("errorGeneric")
+    : null;
+
+  const indicativeEur = view
+    ? formatIndicativeEur(view.summary.totals.total, locale)
+    : null;
+
+  return (
+    <>
+      <PageHero
+        label={t("label")}
+        title={t.rich("title", {
+          em: (chunks) => <em className="serif">{chunks}</em>,
+        })}
+        intro={t("intro")}
+      />
+
+      <section className="section section--flush">
+        <div className="container">
+          {notice ? (
+            <p className="cart-notice" role="alert">
+              {notice}
+            </p>
+          ) : null}
+
+          {!view || view.summary.lines.length === 0 ? (
+            <div className="empty-band">
+              <h2>{t("emptyTitle")}</h2>
+              <p>{t("emptyCopy")}</p>
+              <Link className="link-arrow" href="/shop">
+                {t("emptyCta")}
+                <ArrowUpRight size={13} strokeWidth={1.7} aria-hidden="true" />
+              </Link>
+            </div>
+          ) : (
+            <div className="checkout-layout">
+              <div className="checkout-steps">
+                <section
+                  className="checkout-step"
+                  aria-labelledby="checkout-address-title"
+                >
+                  <p className="section-label">{t("stepOne")}</p>
+                  <h2 id="checkout-address-title" className="checkout-step__title">
+                    {t("addressTitle")}
+                  </h2>
+                  <p className="checkout-step__copy">{t("addressCopy")}</p>
+
+                  <form action={saveCheckoutAddressAction} className="checkout-form">
+                    <input type="hidden" name="locale" value={locale} />
+
+                    <div className="checkout-field">
+                      <label htmlFor="checkout-first-name">{t("firstName")}</label>
+                      <input
+                        id="checkout-first-name"
+                        name="firstName"
+                        autoComplete="given-name"
+                        required
+                        maxLength={60}
+                        defaultValue={view.address?.firstName ?? ""}
+                      />
+                    </div>
+
+                    <div className="checkout-field">
+                      <label htmlFor="checkout-last-name">{t("lastName")}</label>
+                      <input
+                        id="checkout-last-name"
+                        name="lastName"
+                        autoComplete="family-name"
+                        required
+                        maxLength={60}
+                        defaultValue={view.address?.lastName ?? ""}
+                      />
+                    </div>
+
+                    <div className="checkout-field">
+                      <label htmlFor="checkout-email">{t("email")}</label>
+                      <input
+                        id="checkout-email"
+                        name="email"
+                        type="email"
+                        inputMode="email"
+                        autoComplete="email"
+                        required
+                        maxLength={254}
+                        defaultValue={view.address?.email ?? ""}
+                      />
+                    </div>
+
+                    <div className="checkout-field">
+                      <label htmlFor="checkout-phone">{t("phone")}</label>
+                      <input
+                        id="checkout-phone"
+                        name="phone"
+                        type="tel"
+                        inputMode="tel"
+                        autoComplete="tel"
+                        required
+                        maxLength={32}
+                        placeholder="+40 7xx xxx xxx"
+                        defaultValue={view.address?.phone ?? ""}
+                      />
+                    </div>
+
+                    <div className="checkout-field checkout-field--wide">
+                      <label htmlFor="checkout-address1">{t("address1")}</label>
+                      <input
+                        id="checkout-address1"
+                        name="address1"
+                        autoComplete="address-line1"
+                        required
+                        minLength={4}
+                        maxLength={120}
+                        defaultValue={view.address?.address1 ?? ""}
+                      />
+                    </div>
+
+                    <div className="checkout-field checkout-field--wide">
+                      <label htmlFor="checkout-address2">{t("address2")}</label>
+                      <input
+                        id="checkout-address2"
+                        name="address2"
+                        autoComplete="address-line2"
+                        maxLength={120}
+                        defaultValue={view.address?.address2 ?? ""}
+                      />
+                    </div>
+
+                    <div className="checkout-field">
+                      <label htmlFor="checkout-city">{t("city")}</label>
+                      <input
+                        id="checkout-city"
+                        name="city"
+                        autoComplete="address-level2"
+                        required
+                        maxLength={80}
+                        defaultValue={view.address?.city ?? ""}
+                      />
+                    </div>
+
+                    <div className="checkout-field">
+                      <label htmlFor="checkout-province">{t("province")}</label>
+                      <input
+                        id="checkout-province"
+                        name="province"
+                        autoComplete="address-level1"
+                        maxLength={80}
+                        defaultValue={view.address?.province ?? ""}
+                      />
+                    </div>
+
+                    <div className="checkout-field">
+                      <label htmlFor="checkout-postal-code">{t("postalCode")}</label>
+                      <input
+                        id="checkout-postal-code"
+                        name="postalCode"
+                        inputMode="numeric"
+                        autoComplete="postal-code"
+                        required
+                        pattern="[0-9]{6}"
+                        maxLength={6}
+                        defaultValue={view.address?.postalCode ?? ""}
+                      />
+                    </div>
+
+                    <div className="checkout-field checkout-field--wide">
+                      <p className="checkout-field__static">{t("countryFixed")}</p>
+                    </div>
+
+                    <button className="btn btn--dark btn--small" type="submit">
+                      {view.address ? t("updateAddress") : t("saveAddress")}
+                    </button>
+                  </form>
+                </section>
+
+                <section
+                  className="checkout-step"
+                  aria-labelledby="checkout-shipping-title"
+                >
+                  <p className="section-label">{t("stepTwo")}</p>
+                  <h2 id="checkout-shipping-title" className="checkout-step__title">
+                    {t("shippingTitle")}
+                  </h2>
+
+                  {!view.address ? (
+                    <p className="checkout-step__copy">{t("shippingNeedsAddress")}</p>
+                  ) : view.shippingOptions.length === 0 ? (
+                    <p className="cart-notice" role="status">
+                      {t("noShippingOptions")}
+                    </p>
+                  ) : (
+                    <form action={selectShippingOptionAction}>
+                      <input type="hidden" name="locale" value={locale} />
+                      <fieldset className="checkout-options">
+                        <legend className="visually-hidden">{t("shippingTitle")}</legend>
+                        {view.shippingOptions.map((option) => (
+                          <label key={option.id} className="checkout-option">
+                            <input
+                              type="radio"
+                              name="optionId"
+                              value={option.id}
+                              defaultChecked={
+                                option.id === view.selectedShippingOptionId
+                              }
+                              required
+                            />
+                            <span className="checkout-option__name">{option.name}</span>
+                            <span className="checkout-option__price">
+                              {formatRon(option.amount, locale)}
+                            </span>
+                          </label>
+                        ))}
+                      </fieldset>
+                      <button className="btn btn--light btn--small" type="submit">
+                        {t("chooseShipping")}
+                      </button>
+                    </form>
+                  )}
+                </section>
+
+                <section
+                  className="checkout-step"
+                  aria-labelledby="checkout-payment-title"
+                >
+                  <p className="section-label">{t("stepThree")}</p>
+                  <h2 id="checkout-payment-title" className="checkout-step__title">
+                    {t("paymentTitle")}
+                  </h2>
+
+                  {view.cardProviders.length > 0 ? (
+                    <div className="checkout-payment">
+                      <Lock size={15} strokeWidth={1.7} aria-hidden="true" />
+                      <span>{t("cardLabel")}</span>
+                    </div>
+                  ) : null}
+
+                  <p className="checkout-step__copy">
+                    {view.cardProviders.length > 0
+                      ? view.readiness.ready
+                        ? t("paymentPending")
+                        : t("paymentLocked")
+                      : t("paymentUnavailable")}
+                  </p>
+                </section>
+              </div>
+
+              <aside className="cart-totals" aria-labelledby="checkout-summary-title">
+                <h2 id="checkout-summary-title" className="spec__label">
+                  {t("summary")}
+                </h2>
+                <dl className="cart-totals__rows">
+                  <div>
+                    <dt>{t("items", { count: view.summary.itemCount })}</dt>
+                    <dd>{formatRon(view.summary.totals.itemTotal, locale)}</dd>
+                  </div>
+                  <div>
+                    <dt>{t("vatIncluded")}</dt>
+                    <dd>{formatRon(view.summary.totals.taxTotal, locale)}</dd>
+                  </div>
+                  <div>
+                    <dt>{t("shipping")}</dt>
+                    <dd>
+                      {view.summary.totals.shippingTotal > 0
+                        ? formatRon(view.summary.totals.shippingTotal, locale)
+                        : t("shippingPending")}
+                    </dd>
+                  </div>
+                  <div className="cart-totals__total">
+                    <dt>{t("total")}</dt>
+                    <dd>{formatRon(view.summary.totals.total, locale)}</dd>
+                  </div>
+                </dl>
+
+                {indicativeEur ? (
+                  <p className="cart-totals__eur">
+                    {t("indicativeEur", { amount: indicativeEur })}
+                  </p>
+                ) : null}
+
+                <p className="cart-totals__note">{t("ronNote")}</p>
+
+                <Link className="link-arrow" href="/cart">
+                  {t("backToBag")}
+                  <ArrowUpRight size={13} strokeWidth={1.7} aria-hidden="true" />
+                </Link>
+              </aside>
+            </div>
+          )}
+        </div>
+      </section>
+    </>
+  );
+}
+
+function CheckoutFallback() {
+  return (
+    <section className="section" aria-busy="true">
+      <div className="container">
+        <div className="empty-band" aria-hidden="true">
+          <h2>&nbsp;</h2>
+          <p>&nbsp;</p>
+        </div>
+      </div>
+    </section>
+  );
+}

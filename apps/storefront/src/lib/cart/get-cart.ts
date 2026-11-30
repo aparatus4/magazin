@@ -31,6 +31,7 @@ export const CART_FIELDS = [
   "sales_channel_id",
   "currency_code",
   "completed_at",
+  "email",
   "item_total",
   "item_subtotal",
   "item_tax_total",
@@ -46,6 +47,10 @@ export const CART_FIELDS = [
   "*items.subtotal",
   "*items.item_total",
   "*items.item_subtotal",
+  // Checkout needs the saved address and the chosen method; neither is used by
+  // the cart guard, and both are request-scoped with the rest of the cart.
+  "*shipping_address",
+  "*shipping_methods",
 ].join(",");
 
 export interface LoadedCart {
