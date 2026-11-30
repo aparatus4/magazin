@@ -6,9 +6,11 @@ import { fileURLToPath } from "url"
 
 import { Media } from "./collections/Media"
 import { Users } from "./collections/Users"
+import { cmsEnv } from "./lib/env"
 
 const filename = fileURLToPath(import.meta.url)
 const dirname = path.dirname(filename)
+const env = cmsEnv()
 
 export default buildConfig({
   admin: {
@@ -18,14 +20,17 @@ export default buildConfig({
     },
   },
   collections: [Users, Media],
+  cors: [env.CMS_PUBLIC_URL],
+  csrf: [env.CMS_PUBLIC_URL],
   editor: lexicalEditor(),
-  secret: process.env.PAYLOAD_SECRET || "",
+  secret: env.PAYLOAD_SECRET,
+  serverURL: env.CMS_PUBLIC_URL,
   typescript: {
     outputFile: path.resolve(dirname, "payload-types.ts"),
   },
   db: postgresAdapter({
     pool: {
-      connectionString: process.env.DATABASE_URL || "",
+      connectionString: env.DATABASE_URL,
     },
   }),
   localization: {

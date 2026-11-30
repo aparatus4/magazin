@@ -20,7 +20,10 @@ env:
   # Dummy build-time values only. Never add real secrets to this workflow.
   DATABASE_URL: postgres://ci:ci@127.0.0.1:5432/forma_ci
   PAYLOAD_SECRET: ci-only-secret-ci-only-secret-000000
+  CMS_PUBLIC_URL: http://localhost:3001
   NEXT_PUBLIC_CMS_URL: http://localhost:3001
+  # CI-build only: permits dummy values. Never set this in deployment.
+  CMS_ALLOW_INSECURE_ENV: "1"
 
 jobs:
   verify:
