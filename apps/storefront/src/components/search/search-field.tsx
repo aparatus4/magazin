@@ -48,11 +48,16 @@ export function SearchField({
   placeholder,
   label,
   cta,
+  inputId = "search-q",
+  autoFocus = false,
 }: {
   defaultValue: string;
   placeholder: string;
   label: string;
   cta: string;
+  /** Unique per page: the header overlay and the /search form can coexist. */
+  inputId?: string;
+  autoFocus?: boolean;
 }) {
   const router = useRouter();
   const t = useTranslations("Search");
@@ -62,6 +67,14 @@ export function SearchField({
   const [results, setResults] = useState<SuggestionState>({ query: "", items: [] });
   const [dismissed, setDismissed] = useState(false);
   const [active, setActive] = useState(-1);
+
+  useEffect(() => {
+    if (!autoFocus) return;
+    // A ref is attached before effects run, so this is safe without a frame
+    // callback — and rAF is throttled in background tabs, where a dialog that
+    // opens without focus is a keyboard trap.
+    inputRef.current?.focus();
+  }, [autoFocus]);
 
   useEffect(() => {
     const query = term.trim();
@@ -128,12 +141,12 @@ export function SearchField({
 
   return (
     <div className="search-field">
-      <label className="visually-hidden" htmlFor="search-q">
+      <label className="visually-hidden" htmlFor={inputId}>
         {label}
       </label>
       <input
         ref={inputRef}
-        id="search-q"
+        id={inputId}
         name="q"
         type="search"
         value={term}

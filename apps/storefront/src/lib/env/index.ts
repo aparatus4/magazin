@@ -25,16 +25,23 @@ export interface MedusaEnv {
   salesChannelId: string | null;
 }
 
-const getMode = (): EnvMode =>
-  process.env.NODE_ENV === "production" ? "production" : "development";
-
 /**
  * `next build` runs with NODE_ENV=production but has no deployment
  * configuration. Request-time policy stays strict while a build keeps the
  * documented fallbacks; `pnpm verify:env` is the deployment gate that rejects
  * a real production environment missing required values.
+ *
+ * The build phase is checked before NODE_ENV: without it `next build` demands
+ * HTTPS origins and a real publishable key, so a local build with the loopback
+ * backend could never render the catalogue. Runtime (`next start`) has
+ * NODE_ENV=production and no NEXT_PHASE, so it stays strict.
  */
 const isBuildPhase = () => process.env.NEXT_PHASE === "phase-production-build";
+
+const getMode = (): EnvMode =>
+  process.env.NODE_ENV === "production" && !isBuildPhase()
+    ? "production"
+    : "development";
 
 const parseCurrentEnv = (overrides: { requireMedusa?: boolean; now?: Date } = {}) =>
   parseDeploymentEnv(process.env as Record<string, string | undefined>, {

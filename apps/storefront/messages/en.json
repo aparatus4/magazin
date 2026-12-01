@@ -18,7 +18,15 @@
     "openMenu": "Open menu",
     "closeMenu": "Close menu",
     "mainNavigation": "Main navigation",
-    "shopMenu": "Shop menu"
+    "shopMenu": "Shop menu",
+    "openSearch": "Open search",
+    "closeSearch": "Close search",
+    "categoriesLabel": "Disciplines",
+    "categoryCount": "{count, plural, =0 {No objects yet} one {One object} other {# objects}}",
+    "collections": "Edits",
+    "explore": "Explore {name}",
+    "menu": "Menu",
+    "moreNavigation": "More pages"
   },
   "Header": {
     "home": "FORMA — home",

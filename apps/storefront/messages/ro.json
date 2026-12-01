@@ -18,7 +18,15 @@
     "openMenu": "Deschide meniul",
     "closeMenu": "Închide meniul",
     "mainNavigation": "Navigare principală",
-    "shopMenu": "Meniu magazin"
+    "shopMenu": "Meniu magazin",
+    "openSearch": "Deschide căutarea",
+    "closeSearch": "Închide căutarea",
+    "categoriesLabel": "Discipline",
+    "categoryCount": "{count, plural, =0 {Niciun obiect încă} one {Un obiect} few {# obiecte} other {# obiecte}}",
+    "collections": "Selecții",
+    "explore": "Vezi {name}",
+    "menu": "Meniu",
+    "moreNavigation": "Alte pagini"
   },
   "Header": {
     "home": "FORMA — acasă",
