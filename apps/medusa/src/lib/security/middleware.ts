@@ -1,0 +1,327 @@
+import type {
+  MedusaNextFunction,
+  MedusaRequest,
+  MedusaResponse,
+} from "@medusajs/framework/http"
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+
+import {
+  COMMISSION_RATE_LIMITS,
+  IDEMPOTENCY_INFLIGHT_TTL_MS,
+  checkOrigin,
+  idempotencyAppliesTo,
+  idempotencyFingerprint,
+  isIdempotencyKey,
+  rateBucketFor,
+  rateLimitKeys,
+} from "./policy"
+import {
+  claimIdempotency,
+  completeIdempotency,
+  releaseIdempotency,
+  takeTokens,
+} from "./store"
+
+/**
+ * The three request guards behind `authenticate("customer")` on the commission
+ * Store API family.
+ *
+ * Order matters and is fixed in `src/api/middlewares.ts`: authenticate, then
+ * origin, then rate limit, then idempotency. Authentication first means the
+ * per-customer budget has an identity, and means an unauthenticated flood is
+ * refused before it can spend another customer's quota.
+ *
+ * Bodies are rejected with the same `{ type, code, message }` shape the route
+ * handlers use, so the storefront has one error contract for this family.
+ */
+
+const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"])
+
+/** `MedusaRequest` does not declare these; Express and the session middleware set them. */
+type HardenedRequest = MedusaRequest & {
+  auth_context?: { actor_id?: unknown; actor_type?: unknown }
+  session?: { auth_context?: { actor_id?: unknown; actor_type?: unknown } }
+  ip?: string
+  originalUrl?: string
+}
+
+type CodedResponse = MedusaResponse & { json: (body: unknown) => MedusaResponse }
+
+function sendRefusal(
+  res: MedusaResponse,
+  status: number,
+  type: string,
+  code: string,
+  message: string,
+): void {
+  res.status(status).json({ type, code, message })
+}
+
+/** The authenticated customer, or null. `authenticate` runs before these guards. */
+function customerActorId(req: HardenedRequest): string | null {
+  const auth = req.auth_context
+  if (!auth || auth.actor_type !== "customer") return null
+  return typeof auth.actor_id === "string" && auth.actor_id.length > 0 ? auth.actor_id : null
+}
+
+/**
+ * True when this request authenticated from the Medusa session cookie — the
+ * only CSRF-capable shape. `authenticate` prefers the session over the bearer
+ * header, so a matching actor in `req.session.auth_context` is the signal.
+ */
+function cookieAuthenticated(req: HardenedRequest): boolean {
+  const actorId = customerActorId(req)
+  const sessionActor = req.session?.auth_context?.actor_id
+  return actorId !== null && sessionActor === actorId
+}
+
+/**
+ * `app.set("trust proxy", 1)` is set by Medusa, so `req.ip` is the client hop.
+ *
+ * No length limit here on purpose: this value is attacker-controlled when the
+ * instance is directly reachable, and dropping an over-long value would drop the
+ * address bucket with it. `clientAddressKey` hashes whatever arrives, so any
+ * shape still shares one budget under `ip:unknown` at worst.
+ */
+function clientAddress(req: HardenedRequest): string | null {
+  const ip = req.ip
+  if (typeof ip !== "string" || ip.length === 0) return null
+  return ip
+}
+
+/** The exact origins from the validated `STORE_CORS` (`projectConfig.http.storeCors`). */
+function storeOriginAllowlist(req: MedusaRequest): string[] {
+  try {
+    const configModule = req.scope.resolve(ContainerRegistrationKeys.CONFIG_MODULE)
+    const value: unknown = configModule?.projectConfig?.http?.storeCors
+    if (typeof value === "string") {
+      return value
+        .split(",")
+        .map((origin) => origin.trim())
+        .filter((origin) => origin.length > 0)
+    }
+    if (Array.isArray(value)) return value.filter((entry): entry is string => typeof entry === "string")
+  } catch {
+    // A missing config module is not a reason to skip the check: an empty
+    // allowlist makes every browser origin foreign.
+  }
+  return []
+}
+
+/**
+ * Exact-origin check for unsafe requests.
+ *
+ * A server-to-server caller (no `Origin`, no session cookie) passes: it holds no
+ * ambient credential. A browser request must carry an allowlisted `Origin`;
+ * the opaque `null` origin, a foreign origin, and a cookie-authenticated request
+ * with no origin at all are all refused.
+ */
+export async function commissionOriginGuard(
+  req: HardenedRequest,
+  res: MedusaResponse,
+  next: MedusaNextFunction,
+): Promise<void> {
+  if (!UNSAFE_METHODS.has(req.method.toUpperCase())) {
+    next()
+    return
+  }
+
+  const verdict = checkOrigin({
+    origin: typeof req.headers.origin === "string" ? req.headers.origin : null,
+    allowlist: storeOriginAllowlist(req),
+    cookieAuthenticated: cookieAuthenticated(req),
+    allowLoopback: process.env.NODE_ENV !== "production",
+  })
+
+  if (verdict === "allow") {
+    next()
+    return
+  }
+
+  if (verdict === "missing") {
+    sendRefusal(
+      res,
+      403,
+      "forbidden",
+      "ORIGIN_REQUIRED",
+      "A browser mutation must carry an Origin header",
+    )
+    return
+  }
+
+  sendRefusal(res, 403, "forbidden", "ORIGIN_NOT_ALLOWED", "Origin is not allowed")
+}
+
+/**
+ * Per-customer and per-address token buckets (§8.7.3 I).
+ *
+ * Both budgets are charged for one request. Over-limit answers 429 with
+ * `Retry-After` (seconds) and the stable `RATE_LIMITED` code; the address budget
+ * is what stops a script that registers a fresh customer per attempt.
+ */
+export async function commissionRateLimitGuard(
+  req: HardenedRequest,
+  res: MedusaResponse,
+  next: MedusaNextFunction,
+): Promise<void> {
+  const bucket = rateBucketFor(req.method, req.originalUrl ?? req.path)
+  if (bucket === null) {
+    next()
+    return
+  }
+
+  const customerId = customerActorId(req)
+  if (customerId === null) {
+    // Unauthenticated: `authenticate` has already answered 401. Do not spend
+    // any budget on behalf of an unknown actor.
+    next()
+    return
+  }
+
+  const rule = COMMISSION_RATE_LIMITS[bucket]
+  const requests = rateLimitKeys(bucket, customerId, clientAddress(req)).map((entry) => ({
+    key: entry.key,
+    allowance: entry.allowance,
+    windowMs: rule.windowMs,
+    capacity: rule.burst,
+  }))
+
+  const result = await takeTokens(requests)
+  if (result.allowed) {
+    next()
+    return
+  }
+
+  const retryAfterSeconds = Math.max(1, Math.ceil(result.retryAfterMs / 1000))
+  res.setHeader("Retry-After", String(retryAfterSeconds))
+  sendRefusal(
+    res,
+    429,
+    "rate_limited",
+    "RATE_LIMITED",
+    `Too many requests for this commission action; retry in ${retryAfterSeconds}s`,
+  )
+}
+
+/**
+ * Idempotency for create/upload/checkout (§8.7.3 I and §9.6).
+ *
+ * The header is optional so existing clients keep working, but when it is
+ * present it is honoured for the whole family:
+ *  - first sight claims the key and runs the handler;
+ *  - a concurrent duplicate is `IDEMPOTENCY_REQUEST_IN_PROGRESS` (409);
+ *  - a completed duplicate replays the stored status and body, marked with
+ *    `Idempotent-Replayed: true`;
+ *  - the same key with a different body is `IDEMPOTENCY_KEY_REUSED` (409), so a
+ *    key cannot be used to replay one create onto another;
+ *  - a non-2xx outcome releases the key, so a corrected retry is not answered
+ *    from a stored refusal.
+ */
+export async function commissionIdempotencyGuard(
+  req: HardenedRequest,
+  res: MedusaResponse,
+  next: MedusaNextFunction,
+): Promise<void> {
+  const raw = req.get("idempotency-key")
+  if (raw === undefined || raw === null || raw === "") {
+    next()
+    return
+  }
+
+  // Reads and the checkout routes are deliberately outside the replay surface
+  // (see `idempotencyAppliesTo`): a GET answered from a stored snapshot is
+  // stale, and a stored checkout body would keep a payment `client_secret`.
+  if (!idempotencyAppliesTo(req.method, req.originalUrl ?? req.path)) {
+    next()
+    return
+  }
+
+  const customerId = customerActorId(req)
+  if (customerId === null) {
+    next()
+    return
+  }
+
+  if (!isIdempotencyKey(raw)) {
+    sendRefusal(
+      res,
+      400,
+      "invalid_data",
+      "IDEMPOTENCY_KEY_INVALID",
+      "Idempotency-Key must be 16-64 characters of [A-Za-z0-9_-]",
+    )
+    return
+  }
+
+  const fingerprint = idempotencyFingerprint(
+    req.method,
+    req.originalUrl ?? req.path,
+    req.body,
+  )
+
+  const outcome = await claimIdempotency({ customerId, key: raw, fingerprint })
+
+  switch (outcome.outcome) {
+    case "replay": {
+      res.setHeader("Idempotent-Replayed", "true")
+      res.status(outcome.status).json(outcome.body)
+      return
+    }
+    case "reused": {
+      sendRefusal(
+        res,
+        409,
+        "conflict",
+        "IDEMPOTENCY_KEY_REUSED",
+        "This Idempotency-Key was already used for a different request",
+      )
+      return
+    }
+    case "inflight": {
+      res.setHeader("Retry-After", String(Math.ceil(IDEMPOTENCY_INFLIGHT_TTL_MS / 60000) * 60))
+      sendRefusal(
+        res,
+        409,
+        "conflict",
+        "IDEMPOTENCY_REQUEST_IN_PROGRESS",
+        "An identical request is still being processed",
+      )
+      return
+    }
+    case "fresh": {
+      const { nonce } = outcome
+      const response = res as CodedResponse
+      const send = response.json.bind(res)
+
+      // Both writes are conditional on this claim's nonce, so a handler that
+      // outlives the pending TTL cannot overwrite or delete a record a later
+      // request legitimately completed.
+      response.json = (body: unknown) => {
+        const status = res.statusCode
+
+        if (status >= 200 && status < 300) {
+          void completeIdempotency({
+            customerId,
+            key: raw,
+            fingerprint,
+            nonce,
+            status,
+            body,
+          }).catch(() => undefined)
+        } else {
+          void releaseIdempotency({ customerId, key: raw, nonce }).catch(() => undefined)
+        }
+
+        return send(body) as MedusaResponse
+      }
+
+      next()
+      return
+    }
+    default: {
+      // Exhaustive by construction; a future outcome must not fall through and
+      // leave the request with neither a response nor `next()`.
+      sendRefusal(res, 500, "internal_error", "IDEMPOTENCY_UNAVAILABLE", "An unexpected error occurred")
+    }
+  }
+}
