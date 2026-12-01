@@ -6,6 +6,7 @@ import { CATEGORY_HANDLES } from "@/lib/catalog/categories";
 import {
   getRomaniaRegion,
   listCollections,
+  listEligibleLeafCategories,
   listProducts,
   listTopLevelCategories,
 } from "@/lib/medusa/queries/catalog";
@@ -80,6 +81,23 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     }
   } catch (cause) {
     console.error("[storefront] Sitemap categories unavailable.", cause);
+  }
+
+  // Leaf categories are published only when they clear the assortment and copy
+  // rule, so a thin subcategory never reaches a crawler (PLAN.md §9.5).
+  try {
+    const leaves = await listEligibleLeafCategories();
+
+    for (const leaf of leaves) {
+      entries.push(
+        ...localizedEntries(siteUrl, `/shop/${leaf.parentHandle}/${leaf.handle}`, {
+          changeFrequency: "weekly",
+          priority: 0.6,
+        }),
+      );
+    }
+  } catch (cause) {
+    console.error("[storefront] Sitemap subcategories unavailable.", cause);
   }
 
   try {

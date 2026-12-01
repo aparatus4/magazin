@@ -7,8 +7,16 @@ import {
   REGION_TAG,
   categoryTags,
   collectionTags,
+  isSafeHandle,
   productTags,
 } from "../cache-tags";
+import {
+  countProductsByCategoryId,
+  selectEligibleLeaves,
+  type CategoryMembership,
+  type CategoryNode,
+  type EligibleLeaf,
+} from "../../catalog/leaf-categories";
 
 /**
  * Catalogue reads are cached with `use cache` and tagged so only the
@@ -77,6 +85,18 @@ export async function listTopLevelCategories(): Promise<HttpTypes.StoreProductCa
 export async function getCategoryByHandle(
   handle: string,
 ): Promise<HttpTypes.StoreProductCategory | null> {
+  if (!isSafeHandle(handle)) return null;
+  return readCategoryByHandle(handle);
+}
+
+/**
+ * The handle arrives from a URL segment, and an unsafe handle would throw while
+ * building the cache tag — which surfaces as a 500. Validate outside the cached
+ * function so a malformed URL is a not-found instead.
+ */
+async function readCategoryByHandle(
+  handle: string,
+): Promise<HttpTypes.StoreProductCategory | null> {
   "use cache";
   cacheLife("hours");
   cacheTag(...categoryTags(handle));
@@ -89,6 +109,108 @@ export async function getCategoryByHandle(
   });
 
   return product_categories[0] ?? null;
+}
+
+/**
+ * Resolve a leaf category together with its parent. Both segments come from the
+ * URL, so the relationship is verified here: `/shop/art/home-lighting` must not
+ * serve the same page as `/shop/home/home-lighting`.
+ */
+export async function getSubcategory(
+  parentHandle: string,
+  leafHandle: string,
+): Promise<{
+  parent: HttpTypes.StoreProductCategory;
+  leaf: HttpTypes.StoreProductCategory;
+} | null> {
+  if (!isSafeHandle(parentHandle) || !isSafeHandle(leafHandle)) return null;
+  if (parentHandle === leafHandle) return null;
+  return readSubcategory(parentHandle, leafHandle);
+}
+
+async function readSubcategory(
+  parentHandle: string,
+  leafHandle: string,
+): Promise<{
+  parent: HttpTypes.StoreProductCategory;
+  leaf: HttpTypes.StoreProductCategory;
+} | null> {
+  "use cache";
+  cacheLife("hours");
+  cacheTag(...categoryTags(parentHandle), ...categoryTags(leafHandle));
+
+  const sdk = getMedusaClient();
+  const { product_categories } = await sdk.store.category.list({
+    handle: [parentHandle, leafHandle],
+    limit: 2,
+    fields: CATEGORY_FIELDS,
+  });
+
+  const parent = product_categories.find(
+    (category) => category.handle === parentHandle && !category.parent_category_id,
+  );
+  const leaf = product_categories.find(
+    (category) => category.handle === leafHandle && Boolean(category.parent_category_id),
+  );
+
+  if (!parent || !leaf || leaf.parent_category_id !== parent.id) return null;
+
+  return { parent, leaf };
+}
+
+/**
+ * All categories in one read, so the sitemap can select publishable leaves
+ * without a request per leaf.
+ */
+export async function listCategories(): Promise<HttpTypes.StoreProductCategory[]> {
+  "use cache";
+  cacheLife("hours");
+  cacheTag(CATALOG_TAG);
+
+  const sdk = getMedusaClient();
+  const { product_categories } = await sdk.store.category.list({
+    limit: 500,
+    fields: CATEGORY_FIELDS,
+  });
+
+  return product_categories;
+}
+
+/**
+ * Products per category id, from one product read. Used by the leaf rule and
+ * the sitemap; the catalogue is small (tens of products), so a single request
+ * is cheaper than a count query per category.
+ */
+export async function getCategoryProductCounts(): Promise<Record<string, number>> {
+  "use cache";
+  cacheLife("hours");
+  cacheTag(CATALOG_TAG);
+
+  const sdk = getMedusaClient();
+  const { products } = await sdk.store.product.list({
+    limit: 500,
+    fields: "id,*categories",
+  });
+
+  const counts = countProductsByCategoryId(products as CategoryMembership[]);
+
+  return Object.fromEntries(counts);
+}
+
+/**
+ * Leaves that may have a public page, i.e. the only subcategory URLs the
+ * sitemap is allowed to publish.
+ */
+export async function listEligibleLeafCategories(): Promise<EligibleLeaf[]> {
+  const [categories, counts] = await Promise.all([
+    listCategories(),
+    getCategoryProductCounts(),
+  ]);
+
+  return selectEligibleLeaves(
+    categories as CategoryNode[],
+    new Map(Object.entries(counts)),
+  );
 }
 
 export async function listCollections(): Promise<HttpTypes.StoreCollection[]> {

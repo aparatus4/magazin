@@ -183,7 +183,8 @@
     "clear": "Clear search",
     "empty": "No products match your search.",
     "error": "The shop could not be loaded right now.",
-    "results": "{count, plural, =0 {No products} one {One product} other {# products}}"
+    "results": "{count, plural, =0 {No products} one {One product} other {# products}}",
+    "backToCategory": "Back to {category}"
   },
   "Collections": {
     "label": "Collections",
