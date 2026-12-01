@@ -173,6 +173,29 @@ test("a cart owned by a customer cannot be read as a guest or by another custome
   );
 });
 
+test("an adopted cart is bound through its metadata marker", () => {
+  const CUSTOMER = "cus_01HXCUSTOMER00000000";
+  const marked = cart({ metadata: { forma_customer_id: CUSTOMER } });
+
+  // A guest must not read a cart adopted by a customer.
+  assert.ok(violations(marked).includes("customer_mismatch"));
+
+  // Another customer cannot read it either.
+  assert.ok(
+    violations(marked, { ...EXPECTATIONS, customerId: "cus_01HXSOMEONEELSE00" }).includes(
+      "customer_mismatch",
+    ),
+  );
+
+  // The owning customer can.
+  assert.deepEqual(violations(marked, { ...EXPECTATIONS, customerId: CUSTOMER }), []);
+
+  // A signed-in customer with an unmarked guest cart is rejected.
+  assert.ok(
+    violations(cart(), { ...EXPECTATIONS, customerId: CUSTOMER }).includes("customer_mismatch"),
+  );
+});
+
 test("malformed line items are rejected", () => {
   assert.ok(violations(cartWithLine({ id: "item_01HXPORCELAIN000001" })).includes("invalid_line_item"));
   assert.ok(violations(cartWithLine({ variant_id: "sku-123" })).includes("invalid_line_item"));

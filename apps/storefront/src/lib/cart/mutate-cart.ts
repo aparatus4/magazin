@@ -6,7 +6,7 @@ import { getMedusaClient } from "../medusa/sdk.server";
 import { ensureCart } from "./create-cart";
 import {
   acceptCart,
-  cartExpectations,
+  cartExpectationsForRegion,
   CART_FIELDS,
   getCart,
   loadCart,
@@ -71,7 +71,7 @@ async function findPurchasableVariant(
 async function expectationsForCurrentRegion() {
   const region = await getRomaniaRegion();
   if (!region) throw new CartError("region_unavailable");
-  return cartExpectations(region.id);
+  return cartExpectationsForRegion(region.id);
 }
 
 export interface AddLineItemInput {

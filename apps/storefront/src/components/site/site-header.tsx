@@ -1,7 +1,7 @@
 "use client";
 
 import { Suspense, useEffect, useRef, useState } from "react";
-import { Menu, Search, ShoppingBag, X } from "lucide-react";
+import { Menu, Search, ShoppingBag, User, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { Link } from "@/i18n/navigation";
 import { BrandMark } from "./brand-mark";
@@ -58,6 +58,9 @@ export function SiteHeader() {
           </Suspense>
           <Link className="header-action" href="/shop" aria-label={tHeader("search")}>
             <Search size={18} strokeWidth={1.6} />
+          </Link>
+          <Link className="header-action" href="/account" aria-label={tHeader("account")}>
+            <User size={18} strokeWidth={1.6} />
           </Link>
           <Link
             className="header-action header-action--bag"

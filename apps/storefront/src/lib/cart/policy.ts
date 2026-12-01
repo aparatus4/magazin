@@ -19,6 +19,12 @@ export const MAX_CART_LINES = 25;
 /** Checkout is RON-only at launch; EUR is display-only. */
 export const CART_CURRENCY = "ron";
 
+/**
+ * The Store API omits a cart's `customer_id`, so adoption stamps the owning
+ * customer id into cart metadata and the guard reads it from there.
+ */
+export const CART_CUSTOMER_METADATA_KEY = "forma_customer_id";
+
 const CART_ID_PATTERN = /^cart_[0-9A-Za-z]{6,64}$/;
 const VARIANT_ID_PATTERN = /^variant_[0-9A-Za-z]{6,64}$/;
 /** Medusa's cart line-item model uses the `cali` prefix, not `item`. */
@@ -78,6 +84,7 @@ export interface CartLike {
   region_id?: string | null;
   customer_id?: string | null;
   sales_channel_id?: string | null;
+  metadata?: Record<string, unknown> | null;
   currency_code?: string | null;
   completed_at?: string | Date | null;
   items?: CartLineLike[] | null;
@@ -197,6 +204,21 @@ const lineSubtotal = (line: CartLineLike): number | null => {
 };
 
 /**
+ * The customer a cart is bound to, or null for a guest cart. `customer_id` is
+ * used when Medusa returns it; the adoption marker is the binding the Store API
+ * actually makes available.
+ */
+export function cartBoundCustomerId(cart: CartLike): string | null {
+  if (typeof cart.customer_id === "string" && cart.customer_id.length > 0) {
+    return cart.customer_id;
+  }
+
+  const marker = cart.metadata?.[CART_CUSTOMER_METADATA_KEY];
+
+  return typeof marker === "string" && marker.length > 0 ? marker : null;
+}
+
+/**
  * Every rule the cart layer applies before a mutation and again on the
  * response. Returns violation codes (never values) so callers can log safely
  * and tests can assert precisely.
@@ -229,10 +251,8 @@ export function verifyCart(
 
   // A guest cart has no customer. A cart that belongs to someone must belong to
   // the signed-in customer; once attached, it must never be re-read as a guest.
-  if (cart.customer_id && cart.customer_id !== (expectations.customerId ?? null)) {
-    violations.add("customer_mismatch");
-  }
-  if (expectations.customerId && cart.customer_id !== expectations.customerId) {
+  // The Store API omits `customer_id`, so the adoption marker is the binding.
+  if (cartBoundCustomerId(cart) !== (expectations.customerId ?? null)) {
     violations.add("customer_mismatch");
   }
 

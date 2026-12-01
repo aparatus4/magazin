@@ -2,8 +2,16 @@ import "server-only";
 import { getMedusaEnv } from "../env";
 import { getRomaniaRegion } from "../medusa/queries/catalog";
 import { getMedusaClient } from "../medusa/sdk.server";
+import { getCustomerSession } from "../auth/session";
 import { writeCartId } from "./cookie";
-import { acceptCart, cartExpectations, CART_FIELDS, getCart, type LoadedCart } from "./get-cart";
+import { claimCart } from "./claim";
+import {
+  acceptCart,
+  cartExpectations,
+  CART_FIELDS,
+  getCart,
+  type LoadedCart,
+} from "./get-cart";
 import { CartError } from "./policy";
 
 /**
@@ -12,8 +20,9 @@ import { CartError } from "./policy";
  * `app/[locale]/(store)/actions/`, never from a Server Component render.
  *
  * A first add from two concurrent tabs can create two carts; the last cookie
- * write wins and the other cart expires on its own. Merging would require the
- * customer-auth flow that lands with the account work.
+ * write wins and the other cart expires on its own. A signed-in customer's cart
+ * is bound to them with `transferCart` before it is accepted, so the cart guard
+ * never sees a guest cart in an authenticated session.
  */
 
 export async function createCart(): Promise<LoadedCart> {
@@ -21,6 +30,7 @@ export async function createCart(): Promise<LoadedCart> {
   if (!region) throw new CartError("region_unavailable");
 
   const { salesChannelId } = getMedusaEnv();
+  const session = await getCustomerSession();
 
   const { cart } = await getMedusaClient().store.cart.create(
     {
@@ -32,7 +42,18 @@ export async function createCart(): Promise<LoadedCart> {
     { fields: CART_FIELDS },
   );
 
-  const loaded = acceptCart(cart, cartExpectations(region.id));
+  let bound = cart;
+  if (session) {
+    const claimed = await claimCart(cart.id, session.token, session.customer.id);
+    // A failed claim leaves the cart unbound; the guard below rejects it and the
+    // action returns a generic failure instead of serving a guest cart.
+    if (claimed) bound = claimed;
+  }
+
+  const loaded = acceptCart(
+    bound,
+    cartExpectations(region.id, session?.customer.id ?? null),
+  );
   await writeCartId(loaded.cart.id);
 
   return loaded;

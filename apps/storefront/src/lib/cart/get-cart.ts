@@ -3,6 +3,7 @@ import type { HttpTypes } from "@medusajs/types";
 import { getMedusaEnv } from "../env";
 import { getRomaniaRegion } from "../medusa/queries/catalog";
 import { getMedusaClient } from "../medusa/sdk.server";
+import { getCustomerSession } from "../auth/session";
 import { readCartId } from "./cookie";
 import {
   CartError,
@@ -31,6 +32,7 @@ export const CART_FIELDS = [
   "sales_channel_id",
   "currency_code",
   "completed_at",
+  "metadata",
   "email",
   "item_total",
   "item_subtotal",
@@ -62,13 +64,25 @@ export interface LoadedCart {
  * What every read and mutation must agree on. Sales channel is enforced only
  * when configured: the publishable key already scopes Store API carts to the
  * storefront channel, and `MEDUSA_SALES_CHANNEL_ID` makes that explicit.
- * Customer binding stays null until customer auth lands (Phase 2 account work).
+ *
+ * Customer binding is resolved from the session: a guest cart must have no
+ * customer, and a signed-in customer's cart must belong to exactly that
+ * customer id. A guest cart read after sign-in is rejected, which is why the
+ * sign-in action adopts the cart before the session cookie is written.
  */
 export function cartExpectations(
   regionId: string,
   customerId: string | null = null,
 ): CartExpectations {
   return { regionId, salesChannelId: getMedusaEnv().salesChannelId, customerId };
+}
+
+/** Region + the current session's customer, for the read, create, and mutate paths. */
+export async function cartExpectationsForRegion(
+  regionId: string,
+): Promise<CartExpectations> {
+  const session = await getCustomerSession();
+  return cartExpectations(regionId, session?.customer.id ?? null);
 }
 
 /**
@@ -105,7 +119,7 @@ export async function loadCart(cartId: string): Promise<LoadedCart | null> {
   const region = await getRomaniaRegion();
   if (!region) return null;
 
-  const expectations = cartExpectations(region.id);
+  const expectations = await cartExpectationsForRegion(region.id);
 
   let cart: HttpTypes.StoreCart;
   try {
