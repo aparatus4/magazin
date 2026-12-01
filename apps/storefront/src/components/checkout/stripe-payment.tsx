@@ -7,6 +7,7 @@ import {
   completeCheckoutAction,
   startCardPaymentAction,
 } from "@/app/[locale]/(store)/actions/checkout";
+import { Link } from "@/i18n/navigation";
 
 /**
  * Stripe Payment Element, mounted against a Medusa-created Payment Session.
@@ -27,6 +28,9 @@ export interface StripePaymentLabels {
   paying: string;
   error: string;
   secure: string;
+  retry: string;
+  recovery: string;
+  recoveryCta: string;
 }
 
 export interface StripeBillingDefaults {
@@ -56,7 +60,7 @@ interface StripePaymentProps {
   billing?: StripeBillingDefaults;
 }
 
-type Phase = "idle" | "starting" | "mounted" | "error";
+type Phase = "idle" | "starting" | "mounted" | "error" | "recovery";
 
 const stripeCache = new Map<string, Promise<Stripe | null>>();
 
@@ -179,16 +183,44 @@ export function StripePayment({
 
     const result = await completeCheckoutAction(locale);
     if (result.status === "error") {
-      setError(labels.error);
+      // Stripe confirmed the payment but Medusa did not close the order. Paying
+      // again would risk a second charge, so this is a distinct state: point the
+      // customer at the order history instead of re-enabling the pay button.
+      setPhase("recovery");
       setSubmitting(false);
     }
   };
 
+  const reset = () => {
+    setClientSecret(null);
+    setError(null);
+    setPhase("idle");
+  };
+
+  if (phase === "recovery") {
+    return (
+      <div className="stripe-start">
+        <p className="cart-notice" role="alert">
+          {labels.recovery}
+        </p>
+        <Link className="btn btn--light btn--small" href="/account">
+          {labels.recoveryCta}
+        </Link>
+      </div>
+    );
+  }
+
   if (phase === "error") {
     return (
-      <p className="cart-notice" role="alert">
-        {error ?? labels.error}
-      </p>
+      <div className="stripe-start">
+        <p className="cart-notice" role="alert">
+          {error ?? labels.error}
+        </p>
+        <button className="btn btn--dark btn--small" type="button" onClick={reset}>
+          <Lock size={15} strokeWidth={1.8} aria-hidden="true" />
+          {labels.retry}
+        </button>
+      </div>
     );
   }
 

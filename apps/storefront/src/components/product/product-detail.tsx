@@ -187,6 +187,9 @@ export async function ProductDetail({
                       data-selected={index === 0 ? "true" : "false"}
                     >
                       {variant.title ?? variant.sku ?? "—"}
+                      {variant.priceMinor === null ? (
+                        <span className="variant__note">{t("variantUnavailable")}</span>
+                      ) : null}
                     </li>
                   ))}
                 </ul>

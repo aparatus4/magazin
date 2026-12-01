@@ -241,7 +241,8 @@
     "notFoundCopy": "Linkul poate fi vechi sau produsul nu mai este publicat.",
     "addToBag": "Adaugă în coș",
     "adding": "Se adaugă…",
-    "variantLabel": "Alege varianta"
+    "variantLabel": "Alege varianta",
+    "variantUnavailable": "Indisponibil online"
   },
   "PortraitPage": {
     "label": "Studioul de portrete",
@@ -332,6 +333,14 @@
     "copy": "Linkul poate fi vechi sau pagina a fost mutată.",
     "cta": "Înapoi acasă"
   },
+  "Errors": {
+    "label": "Eroare",
+    "title": "Ceva nu a mers bine.",
+    "copy": "Încearcă din nou. Dacă problema persistă, scrie-ne și menționează codul de referință.",
+    "retry": "Încearcă din nou",
+    "home": "Înapoi acasă",
+    "reference": "Cod de referință: {digest}"
+  },
   "Cart": {
     "label": "Coș",
     "title": "Coșul <em>tău</em>.",
@@ -416,7 +425,10 @@
     "errorShipping": "Opțiunea de livrare nu mai este disponibilă. Reîncarcă pagina.",
     "errorPayment": "Plata nu este disponibilă momentan.",
     "errorStale": "Coșul s-a schimbat. Reîncarcă și încearcă din nou.",
-    "errorGeneric": "Ceva nu a funcționat. Încearcă din nou."
+    "errorGeneric": "Ceva nu a funcționat. Încearcă din nou.",
+    "paymentRetry": "Reîncearcă plata",
+    "paymentRecovery": "Plata a fost confirmată, dar comanda nu s-a închis pe site. Nu plăti din nou: verifică întâi comenzile din cont sau scrie-ne.",
+    "paymentRecoveryCta": "Vezi comenzile"
   },
   "Account": {
     "label": "Cont",

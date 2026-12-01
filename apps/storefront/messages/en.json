@@ -241,7 +241,8 @@
     "notFoundCopy": "The link may be old, or the product is no longer published.",
     "addToBag": "Add to bag",
     "adding": "Adding…",
-    "variantLabel": "Choose a variant"
+    "variantLabel": "Choose a variant",
+    "variantUnavailable": "Not available online"
   },
   "PortraitPage": {
     "label": "The Portrait Studio",
@@ -332,6 +333,14 @@
     "copy": "The link may be old, or the page has moved.",
     "cta": "Back home"
   },
+  "Errors": {
+    "label": "Error",
+    "title": "Something went wrong.",
+    "copy": "Try again. If it keeps happening, write to us and quote the reference below.",
+    "retry": "Try again",
+    "home": "Back home",
+    "reference": "Reference: {digest}"
+  },
   "Cart": {
     "label": "Bag",
     "title": "Your <em>bag</em>.",
@@ -416,7 +425,10 @@
     "errorShipping": "That delivery option is no longer available. Reload the page.",
     "errorPayment": "Payment is not available right now.",
     "errorStale": "Your bag changed. Reload and try again.",
-    "errorGeneric": "Something went wrong. Please try again."
+    "errorGeneric": "Something went wrong. Please try again.",
+    "paymentRetry": "Try the payment again",
+    "paymentRecovery": "The payment went through, but the order did not finish on the site. Do not pay again: check your account orders first, or write to us.",
+    "paymentRecoveryCta": "See your orders"
   },
   "Account": {
     "label": "Account",

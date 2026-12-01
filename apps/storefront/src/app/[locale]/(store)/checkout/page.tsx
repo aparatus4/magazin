@@ -345,6 +345,9 @@ async function CheckoutRoute({
                         paying: t("payingNow"),
                         error: t("errorPayment"),
                         secure: t("securePayment"),
+                        retry: t("paymentRetry"),
+                        recovery: t("paymentRecovery"),
+                        recoveryCta: t("paymentRecoveryCta"),
                       }}
                     />
                   ) : (
