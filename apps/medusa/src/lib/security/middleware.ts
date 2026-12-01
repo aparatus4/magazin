@@ -18,6 +18,7 @@ import {
 import {
   claimIdempotency,
   completeIdempotency,
+  extendIdempotency,
   releaseIdempotency,
   takeTokens,
 } from "./store"
@@ -36,6 +37,23 @@ import {
  */
 
 const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"])
+
+/**
+ * Loopback origins are trusted outside production so a local storefront on
+ * another port can call the API. That trust is keyed on `NODE_ENV`, which a
+ * deployment can forget to set — so say once, loudly, that it is active in a
+ * non-development environment.
+ */
+let loopbackTrustWarned = false
+
+function warnLoopbackTrust() {
+  if (loopbackTrustWarned) return
+  loopbackTrustWarned = true
+  console.warn(
+    `[security] Loopback origins are trusted because NODE_ENV=${process.env.NODE_ENV ?? "unset"}. ` +
+      "Set NODE_ENV=production on any public deployment.",
+  )
+}
 
 /** `MedusaRequest` does not declare these; Express and the session middleware set them. */
 type HardenedRequest = MedusaRequest & {
@@ -126,11 +144,14 @@ export async function commissionOriginGuard(
     return
   }
 
+  const allowLoopback = process.env.NODE_ENV !== "production"
+  if (allowLoopback && process.env.NODE_ENV !== "development") warnLoopbackTrust()
+
   const verdict = checkOrigin({
     origin: typeof req.headers.origin === "string" ? req.headers.origin : null,
     allowlist: storeOriginAllowlist(req),
     cookieAuthenticated: cookieAuthenticated(req),
-    allowLoopback: process.env.NODE_ENV !== "production",
+    allowLoopback,
   })
 
   if (verdict === "allow") {
@@ -306,28 +327,61 @@ export async function commissionIdempotencyGuard(
       const { nonce } = outcome
       const response = res as CodedResponse
       const send = response.json.bind(res)
+      let settled = false
 
-      // Both writes are conditional on this claim's nonce, so a handler that
-      // outlives the pending TTL cannot overwrite or delete a record a later
-      // request legitimately completed.
+      /**
+       * A 2xx is not sent until its replay record is durable. Sending first and
+       * writing afterwards left the pending claim on a 60-second TTL, so a
+       * completion write that failed turned the 24-hour replay guarantee into a
+       * 60-second one — and a retry just after it re-ran the create. The wait is
+       * bounded by `runWrite`'s retries (~75 ms).
+       *
+       * Every write is conditional on this claim's nonce, so a handler that
+       * outlives the pending TTL cannot overwrite or delete a record a later
+       * request legitimately completed.
+       */
       response.json = (body: unknown) => {
         const status = res.statusCode
 
-        if (status >= 200 && status < 300) {
-          void completeIdempotency({
-            customerId,
-            key: raw,
-            fingerprint,
-            nonce,
-            status,
-            body,
-          }).catch(() => undefined)
-        } else {
+        if (status < 200 || status >= 300) {
+          settled = true
           void releaseIdempotency({ customerId, key: raw, nonce }).catch(() => undefined)
+          return send(body) as MedusaResponse
         }
 
-        return send(body) as MedusaResponse
+        void completeIdempotency({
+          customerId,
+          key: raw,
+          fingerprint,
+          nonce,
+          status,
+          body,
+        })
+          .then((written) => {
+            // Could not record the result: keep the claim alive for the full
+            // TTL so a retry is refused as in-flight rather than re-executing.
+            if (!written) return extendIdempotency({ customerId, key: raw, nonce })
+            return true
+          })
+          .catch(() => undefined)
+          .finally(() => {
+            settled = true
+            send(body)
+          })
+
+        return res as MedusaResponse
       }
+
+      /**
+       * A response that never reaches `res.json` — Express's own 404/405/415 for
+       * an unknown child or a wrong verb — would otherwise leave the claim held
+       * for its 60 s TTL, so the corrected retry answers 409. Release it.
+       */
+      res.once("finish", () => {
+        if (settled) return
+        settled = true
+        void releaseIdempotency({ customerId, key: raw, nonce }).catch(() => undefined)
+      })
 
       next()
       return

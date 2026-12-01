@@ -78,6 +78,8 @@ interface Store {
   complete(key: string, nonce: string, value: string, ttlMs: number): Promise<boolean>
   /** Deletes only when the stored value still belongs to `nonce`. */
   remove(key: string, nonce: string): Promise<boolean>
+  /** Extends the TTL only when the stored value still belongs to `nonce`. */
+  extend(key: string, nonce: string, ttlMs: number): Promise<boolean>
   close(): Promise<void>
 }
 
@@ -140,6 +142,15 @@ redis.call("SET", KEYS[1], ARGV[2], "PX", ARGV[3])
 return 1
 `
 
+/** Compare-and-expire on the claim nonce. */
+const EXTEND_IF_MATCH_SCRIPT = `
+local current = redis.call("GET", KEYS[1])
+if not current then return 0 end
+if string.sub(current, 1, string.len(ARGV[1])) ~= ARGV[1] then return 0 end
+redis.call("PEXPIRE", KEYS[1], ARGV[2])
+return 1
+`
+
 /** Compare-and-delete on the claim nonce. */
 const REMOVE_IF_MATCH_SCRIPT = `
 local current = redis.call("GET", KEYS[1])
@@ -164,7 +175,20 @@ const memoryValues = new Map<string, { value: string; expiresAt: number }>()
  * under the cap. Pruning only when nothing was expired let a burst of distinct
  * keys grow either map without bound.
  */
+let lastPruneAt = 0
+const PRUNE_INTERVAL_MS = 30_000
+
+/**
+ * Pruning is throttled: it walks both maps, and doing that on every token or
+ * claim in the degraded path costs up to ~20 k iterations per request for no
+ * benefit — an expired entry that lingers 30 s is still treated as expired by
+ * `readMemoryValue` and by `consumeToken`'s own freshness logic.
+ */
 function pruneMemory(now: number) {
+  if (now - lastPruneAt < PRUNE_INTERVAL_MS && memoryValues.size <= MAX_MEMORY_ENTRIES && memoryTokens.size <= MAX_MEMORY_ENTRIES) {
+    return
+  }
+  lastPruneAt = now
   for (const [key, entry] of memoryValues) {
     if (entry.expiresAt <= now) memoryValues.delete(key)
   }
@@ -254,6 +278,14 @@ const memoryStore: Store = {
     return true
   },
 
+  async extend(key, nonce, ttlMs) {
+    const entry = memoryValues.get(key)
+    if (!entry || entry.expiresAt <= Date.now()) return false
+    if (!ownsClaim(entry.value, nonce)) return false
+    entry.expiresAt = Date.now() + ttlMs
+    return true
+  },
+
   async close() {
     memoryValues.clear()
     memoryTokens.clear()
@@ -329,6 +361,17 @@ function createRedisStore(redisUrl: string): Store {
 
     async remove(key, nonce) {
       const result = await client.eval(REMOVE_IF_MATCH_SCRIPT, 1, key, `${nonce}|`)
+      return Number(result) === 1
+    },
+
+    async extend(key, nonce, ttlMs) {
+      const result = await client.eval(
+        EXTEND_IF_MATCH_SCRIPT,
+        1,
+        key,
+        `${nonce}|`,
+        String(ttlMs),
+      )
       return Number(result) === 1
     },
 
@@ -519,6 +562,28 @@ export async function releaseIdempotency(input: {
     target.remove(idempotencyStorageKey(input.customerId, input.key), input.nonce),
   )
   return removed === true
+}
+
+/**
+ * Last resort when the completion write cannot be made: keep the pending record
+ * alive for the full result TTL so a later retry is answered 409
+ * `IDEMPOTENCY_REQUEST_IN_PROGRESS` instead of silently re-running the mutation.
+ * The client cannot recover the original response, but it can see the resource —
+ * a duplicate commission is worse than an unclear one.
+ */
+export async function extendIdempotency(input: {
+  customerId: string
+  key: string
+  nonce: string
+}): Promise<boolean> {
+  const extended = await runWrite((target) =>
+    target.extend(
+      idempotencyStorageKey(input.customerId, input.key),
+      input.nonce,
+      IDEMPOTENCY_RESULT_TTL_MS,
+    ),
+  )
+  return extended === true
 }
 
 function encode(nonce: string, record: IdempotencyRecord): string {

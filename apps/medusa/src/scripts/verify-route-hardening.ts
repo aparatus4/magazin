@@ -21,6 +21,7 @@ import { COMMISSION_BODY_PARSER_ROUTES, COMMISSION_STORE_ROUTE_MATCHER } from ".
 import {
   claimIdempotency,
   completeIdempotency,
+  extendIdempotency,
   releaseIdempotency,
   takeTokens,
 } from "../lib/security/store"
@@ -356,8 +357,13 @@ export default async function verifyRouteHardening({ container }: ExecArgs) {
     true,
   )
   assertEqual(
-    "an upload intent may be replayed",
+    "an upload intent is not stored (its body is a presigned URL)",
     idempotencyAppliesTo("POST", "/store/custom/commissions/com_1/assets/upload-intents"),
+    false,
+  )
+  assertEqual(
+    "a finalize may still be replayed",
+    idempotencyAppliesTo("POST", "/store/custom/commissions/com_1/assets/asset_1/finalize"),
     true,
   )
   assertEqual(
@@ -467,6 +473,20 @@ export default async function verifyRouteHardening({ container }: ExecArgs) {
       "the completed record replays",
       replayed.outcome === "replay" && replayed.status === 201,
     )
+
+    const foreignExtend = await extendIdempotency({
+      customerId: nonceCustomer,
+      key: nonceKey,
+      nonce: foreign,
+    })
+    assert("an extend with a foreign nonce is refused", foreignExtend === false)
+
+    const ownedExtend = await extendIdempotency({
+      customerId: nonceCustomer,
+      key: nonceKey,
+      nonce: claim.nonce,
+    })
+    assert("an extend with its own nonce succeeds", ownedExtend === true)
 
     const lateRelease = await releaseIdempotency({
       customerId: nonceCustomer,

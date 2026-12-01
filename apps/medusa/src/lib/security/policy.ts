@@ -296,22 +296,30 @@ export function checkOrigin(facts: OriginFacts): OriginVerdict {
 /**
  * Which mutation may be replayed from a stored body.
  *
- * Reads are excluded: a `GET` carrying the header would otherwise be answered
- * from a 24-hour-old commission snapshot instead of current state.
+ * The rule is: only a response that carries no credential is worth caching.
  *
- * The two checkout routes are excluded on purpose. Their body carries the
- * Payment Session's `client_secret`, and §8.7.3 J forbids keeping a payment
- * credential even in a log — a 24-hour copy in Redis is worse. They do not need
- * the replay: the charge workflow is already idempotent per charge identity and
- * returns the same charge, cart and client secret on a repeat call.
+ * - Reads are excluded — a `GET` carrying the header would otherwise be answered
+ *   from a 24-hour-old commission snapshot instead of current state.
+ * - The two checkout routes are excluded: their body carries the Payment
+ *   Session's `client_secret`, and §8.7.3 J forbids keeping a payment credential
+ *   even in a log. They do not need the replay — the charge workflow is already
+ *   idempotent per charge identity and returns the same charge, cart and secret
+ *   on a repeat call.
+ * - `upload-intents` is excluded for the same reason in a different currency: its
+ *   response *is* a 15-minute presigned PUT URL, so a replay after that window
+ *   would answer 2xx with a dead credential. A double-submit costs one extra
+ *   intent row, bounded by the rate limit and removed by the expiry sweep.
  */
-const CHECKOUT_PATH_PATTERN =
-  /^\/store\/custom\/commissions\/[^/]+\/checkout\/(?:deposit|balance)$/
+const REPLAY_EXCLUDED_PATTERNS: readonly RegExp[] = [
+  /^\/store\/custom\/commissions\/[^/]+\/checkout\/(?:deposit|balance)$/,
+  /^\/store\/custom\/commissions\/[^/]+\/assets\/upload-intents$/,
+]
 
 export function idempotencyAppliesTo(method: string, path: string): boolean {
   const verb = method.toUpperCase()
   if (verb !== "POST" && verb !== "PUT" && verb !== "PATCH" && verb !== "DELETE") return false
-  return !CHECKOUT_PATH_PATTERN.test(normalisePath(path))
+  const normalised = normalisePath(path)
+  return !REPLAY_EXCLUDED_PATTERNS.some((pattern) => pattern.test(normalised))
 }
 
 /** Same shape the storefront issues: opaque, URL-safe, 16–64 characters. */
