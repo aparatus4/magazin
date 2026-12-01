@@ -6,6 +6,8 @@ import {
   addToCartAction,
   type CartActionState,
 } from "@/app/[locale]/(store)/actions/cart";
+import { IDEMPOTENCY_FIELD } from "@/lib/security/policy";
+import { useRequestKey } from "@/lib/security/use-request-key";
 
 export interface AddToCartVariant {
   id: string;
@@ -37,6 +39,11 @@ export function AddToCartForm({
 }) {
   const [state, formAction] = useActionState(addToCartAction, INITIAL_STATE);
 
+  // One key per tab: a double submit or a retried action response carries the
+  // same value, so the server can tell a replay from a new intent. Browser-only
+  // on purpose — a prerendered key would be shared by every visitor.
+  const requestKey = useRequestKey();
+
   const first = variants[0];
   if (!first) return null;
 
@@ -64,6 +71,9 @@ export function AddToCartForm({
 
       <input type="hidden" name="locale" value={locale} />
       <input type="hidden" name="quantity" value="1" />
+      {requestKey ? (
+        <input type="hidden" name={IDEMPOTENCY_FIELD} value={requestKey} />
+      ) : null}
 
       <SubmitButton label={labels.add} pendingLabel={labels.adding} />
 

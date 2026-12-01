@@ -9,13 +9,15 @@ import {
   type NewsletterQuota,
 } from "@/lib/newsletter/policy";
 import { subscribeToNewsletter } from "@/lib/newsletter/subscribe.server";
+import { MutationRejectedError } from "@/lib/security/policy";
+import { assertMutationOrigin } from "@/lib/security/request";
 
 /**
  * Newsletter signup. Like the cart actions this is a public POST endpoint: it
- * validates its own input, throttles by client address, and answers with a
- * message key instead of provider detail. Next.js checks the request origin for
- * Server Actions, and the honeypot plus the throttle are the spam controls
- * (§8: a newsletter form must not be an open relay).
+ * requires a verifiable same-origin request, validates its own input, throttles
+ * by client address, and answers with a message key instead of provider detail.
+ * The honeypot plus the throttle are the spam controls (§8: a newsletter form
+ * must not be an open relay).
  */
 
 export type NewsletterActionState =
@@ -42,6 +44,13 @@ export async function subscribeAction(
   _previousState: NewsletterActionState,
   formData: FormData,
 ): Promise<NewsletterActionState> {
+  try {
+    await assertMutationOrigin();
+  } catch (error) {
+    if (!(error instanceof MutationRejectedError)) throw error;
+    return { status: "error", key: "generic" };
+  }
+
   const submission = parseNewsletterSubmission({
     email: formData.get("email"),
     honeypot: formData.get(NEWSLETTER_HONEYPOT_FIELD),

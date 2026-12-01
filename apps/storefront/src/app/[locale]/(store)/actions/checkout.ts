@@ -16,12 +16,15 @@ import {
 import { completeCheckout, startCardPayment } from "@/lib/checkout/payment";
 import { saveCheckoutAddress } from "@/lib/checkout/save-address";
 import { selectCheckoutShippingOption } from "@/lib/checkout/shipping";
+import { MutationRejectedError, mutationErrorKey } from "@/lib/security/policy";
+import { guardMutation } from "@/lib/security/request";
 
 /**
  * Checkout Server Actions. Each one is a public POST endpoint: it parses its
  * own form, re-derives the cart and its prices from the server, and returns a
- * message key rather than provider or validation detail. Next.js verifies the
- * request origin for Server Actions, and the cart cookie is HttpOnly.
+ * message key rather than provider or validation detail. `guardMutation`
+ * requires a verifiable same-origin request and applies the per-identity rate
+ * limit before any cart read or provider call; the cart cookie is HttpOnly.
  */
 
 const resolveLocale = (value: FormDataEntryValue | null) =>
@@ -43,6 +46,13 @@ const failureCode = (error: unknown): string => {
 
 export async function saveCheckoutAddressAction(formData: FormData): Promise<void> {
   const locale = resolveLocale(formData.get("locale")) ?? "ro";
+
+  try {
+    await guardMutation("checkout:address");
+  } catch (error) {
+    if (!(error instanceof MutationRejectedError)) throw error;
+    redirect(backToCheckout(locale, error.code));
+  }
 
   const parsed = CheckoutAddressSchema.safeParse({
     firstName: field(formData, "firstName"),
@@ -80,6 +90,14 @@ export async function saveCheckoutAddressAction(formData: FormData): Promise<voi
 
 export async function selectShippingOptionAction(formData: FormData): Promise<void> {
   const locale = resolveLocale(formData.get("locale")) ?? "ro";
+
+  try {
+    await guardMutation("checkout:shipping");
+  } catch (error) {
+    if (!(error instanceof MutationRejectedError)) throw error;
+    redirect(backToCheckout(locale, error.code));
+  }
+
   const optionId = field(formData, "optionId");
 
   if (!isShippingOptionId(optionId)) {
@@ -120,6 +138,12 @@ export async function startCardPaymentAction(
   }
 
   try {
+    await guardMutation("checkout:payment");
+  } catch (error) {
+    return { status: "error", key: mutationErrorKey(error) ?? "errorPayment" };
+  }
+
+  try {
     const session = await startCardPayment(providerId);
     return { status: "ready", clientSecret: session.clientSecret };
   } catch (error) {
@@ -141,6 +165,12 @@ export async function completeCheckoutAction(
   locale: string,
 ): Promise<{ status: "error"; key: string }> {
   const resolvedLocale = hasLocale(routing.locales, locale) ? locale : "ro";
+
+  try {
+    await guardMutation("checkout:complete");
+  } catch (error) {
+    return { status: "error", key: mutationErrorKey(error) ?? "errorPayment" };
+  }
 
   try {
     await completeCheckout();

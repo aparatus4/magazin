@@ -422,7 +422,8 @@
     "errorQuantity": "That quantity is not valid.",
     "errorLimit": "This bag has reached its limit.",
     "errorStale": "Your bag changed. Please review it and try again.",
-    "errorGeneric": "We could not update your bag. Please try again."
+    "errorGeneric": "We could not update your bag. Please try again.",
+    "errorThrottled": "Too many attempts. Please wait a minute and try again."
   },
   "Checkout": {
     "label": "Checkout",
@@ -483,6 +484,7 @@
     "errorPayment": "Payment is not available right now.",
     "errorStale": "Your bag changed. Reload and try again.",
     "errorGeneric": "Something went wrong. Please try again.",
+    "errorThrottled": "Too many attempts. Please wait a minute and try again.",
     "paymentRetry": "Try the payment again",
     "paymentRecovery": "The payment went through, but the order did not finish on the site. Do not pay again: check your account orders first, or write to us.",
     "paymentRecoveryCta": "See your orders"
@@ -554,6 +556,7 @@
     "errorInvalidInput": "Check the details you entered.",
     "errorUnavailable": "Sign-in is unavailable right now. Please try again.",
     "errorGeneric": "Something went wrong. Please try again.",
+    "errorThrottled": "Too many attempts. Please wait a minute and try again.",
     "errorPasswordMismatch": "The passwords do not match."
   }
 }

@@ -419,6 +419,8 @@ export function cartErrorKey(code: string): string {
     case "unknown_line":
     case "cart_rejected":
       return "errorStale";
+    case "rate_limited":
+      return "errorThrottled";
     default:
       return "errorGeneric";
   }

@@ -422,7 +422,8 @@
     "errorQuantity": "Cantitatea nu este validă.",
     "errorLimit": "Coșul a atins limita.",
     "errorStale": "Coșul s-a schimbat. Verifică-l și încearcă din nou.",
-    "errorGeneric": "Nu am putut actualiza coșul. Încearcă din nou."
+    "errorGeneric": "Nu am putut actualiza coșul. Încearcă din nou.",
+    "errorThrottled": "Prea multe încercări. Așteaptă un minut și încearcă din nou."
   },
   "Checkout": {
     "label": "Finalizare comandă",
@@ -483,6 +484,7 @@
     "errorPayment": "Plata nu este disponibilă momentan.",
     "errorStale": "Coșul s-a schimbat. Reîncarcă și încearcă din nou.",
     "errorGeneric": "Ceva nu a funcționat. Încearcă din nou.",
+    "errorThrottled": "Prea multe încercări. Așteaptă un minut și încearcă din nou.",
     "paymentRetry": "Reîncearcă plata",
     "paymentRecovery": "Plata a fost confirmată, dar comanda nu s-a închis pe site. Nu plăti din nou: verifică întâi comenzile din cont sau scrie-ne.",
     "paymentRecoveryCta": "Vezi comenzile"
@@ -554,6 +556,7 @@
     "errorInvalidInput": "Verifică datele introduse.",
     "errorUnavailable": "Autentificarea este indisponibilă momentan. Încearcă din nou.",
     "errorGeneric": "Ceva nu a funcționat. Încearcă din nou.",
+    "errorThrottled": "Prea multe încercări. Așteaptă un minut și încearcă din nou.",
     "errorPasswordMismatch": "Parolele nu coincid."
   }
 }

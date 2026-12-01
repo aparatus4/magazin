@@ -13,12 +13,15 @@ import {
   isLineItemId,
   isVariantId,
 } from "@/lib/cart/policy";
+import { IDEMPOTENCY_FIELD, MutationRejectedError, mutationErrorKey } from "@/lib/security/policy";
+import { claimRequestKey, guardMutation, releaseRequestKey } from "@/lib/security/request";
 
 /**
  * Every action here is a public POST endpoint: it validates its own input,
  * derives ownership and prices from the server cart, and returns a message key
  * rather than provider detail. The cookie is HttpOnly and SameSite=Lax, and
- * Next.js checks the request origin for Server Actions.
+ * `guardMutation` requires a verifiable same-origin request and applies the
+ * per-identity rate limit before anything else runs.
  */
 
 export type CartActionState = { status: "idle" } | { status: "error"; key: string };
@@ -40,6 +43,12 @@ export async function addToCartAction(
   _previousState: CartActionState,
   formData: FormData,
 ): Promise<CartActionState> {
+  try {
+    await guardMutation("cart:add");
+  } catch (error) {
+    return { status: "error", key: mutationErrorKey(error) ?? "errorGeneric" };
+  }
+
   const locale = resolveLocale(formData.get("locale"));
   const parsed = addSchema.safeParse({
     variantId: formData.get("variantId"),
@@ -50,9 +59,20 @@ export async function addToCartAction(
     return { status: "error", key: "errorGeneric" };
   }
 
+  // A double submit or a retried action response carries the same key; the
+  // mutation must not run twice. The replay still lands on the cart page.
+  if ((await claimRequestKey(formData.get(IDEMPOTENCY_FIELD))) === "replayed") {
+    revalidatePath(`/${locale}/cart`);
+    redirect(`/${locale}/cart`);
+  }
+
   try {
     await addLineItem(parsed.data);
   } catch (error) {
+    // The add did not happen, so the key must not block a retry from the same
+    // form. (A replay that was refused above never reaches this path.)
+    await releaseRequestKey(formData.get(IDEMPOTENCY_FIELD));
+
     if (error instanceof CartError) {
       return { status: "error", key: cartErrorKey(error.code) };
     }
@@ -72,6 +92,14 @@ export async function addToCartAction(
  */
 export async function updateCartLineAction(formData: FormData): Promise<void> {
   const locale = resolveLocale(formData.get("locale")) ?? "ro";
+
+  try {
+    await guardMutation("cart:update");
+  } catch (error) {
+    if (!(error instanceof MutationRejectedError)) throw error;
+    redirect(`/${locale}/cart?cart=${error.code}`);
+  }
+
   const parsed = lineSchema.safeParse({
     lineItemId: formData.get("lineItemId"),
     intent: formData.get("intent"),

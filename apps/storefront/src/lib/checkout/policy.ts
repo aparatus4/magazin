@@ -323,6 +323,8 @@ export function checkoutErrorKey(code: string): string {
     case "cart_rejected":
     case "cart_changed":
       return "errorStale";
+    case "rate_limited":
+      return "errorThrottled";
     default:
       return "errorGeneric";
   }

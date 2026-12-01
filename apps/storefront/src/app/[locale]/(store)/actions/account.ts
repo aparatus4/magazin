@@ -6,12 +6,15 @@ import { routing } from "@/i18n/routing";
 import { registerCustomer, signInCustomer } from "@/lib/auth/authenticate";
 import { clearSessionToken } from "@/lib/auth/cookie";
 import { authErrorKey } from "@/lib/auth/policy";
+import { MutationRejectedError, mutationErrorKey } from "@/lib/security/policy";
+import { guardMutation } from "@/lib/security/request";
 
 /**
  * Every action here is a public POST endpoint. They validate their own form,
  * never trust a customer id from the client, and return a message key instead
  * of provider detail. Medusa answers in the same way for an unknown email and
- * a wrong password, and the UI keeps that ambiguity.
+ * a wrong password, and the UI keeps that ambiguity. `guardMutation` rejects an
+ * unverifiable origin and bounds sign-in attempts per identity and address.
  */
 
 export type AccountActionState =
@@ -32,6 +35,12 @@ export async function signInAction(
 ): Promise<AccountActionState> {
   const locale = resolveLocale(formData.get("locale")) ?? routing.defaultLocale;
 
+  try {
+    await guardMutation("account:signin");
+  } catch (error) {
+    return { status: "error", key: mutationErrorKey(error) ?? "errorGeneric" };
+  }
+
   const result = await signInCustomer({
     email: readField(formData, "email"),
     password: readField(formData, "password"),
@@ -49,6 +58,12 @@ export async function registerAction(
   formData: FormData,
 ): Promise<AccountActionState> {
   const locale = resolveLocale(formData.get("locale")) ?? routing.defaultLocale;
+
+  try {
+    await guardMutation("account:register");
+  } catch (error) {
+    return { status: "error", key: mutationErrorKey(error) ?? "errorGeneric" };
+  }
 
   const password = readField(formData, "password");
   if (password !== readField(formData, "confirmPassword")) {
@@ -76,6 +91,15 @@ export async function registerAction(
  */
 export async function signOutAction(formData: FormData): Promise<void> {
   const locale = resolveLocale(formData.get("locale")) ?? routing.defaultLocale;
+
+  try {
+    await guardMutation("account:signout");
+  } catch (error) {
+    if (!(error instanceof MutationRejectedError)) throw error;
+    // A refused sign-out changes nothing; the account page still shows the
+    // session rather than pretending the cookie was cleared.
+    redirect(`/${locale}/account`);
+  }
 
   await clearSessionToken();
   redirect(`/${locale}`);
