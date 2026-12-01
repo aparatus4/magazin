@@ -1,0 +1,167 @@
+import {
+  StepResponse,
+  createStep,
+  createWorkflow,
+  WorkflowResponse,
+} from "@medusajs/framework/workflows-sdk"
+import { MedusaError } from "@medusajs/framework/utils"
+
+import {
+  CreateCommissionUploadIntentSchema,
+  MAX_SOURCE_BYTE_SIZE,
+  UPLOAD_INTENT_TTL_SECONDS,
+  type CommissionAssetDto,
+  type CommissionUploadIntent,
+} from "@forma/contracts/commission"
+
+import { resolveCommissions } from "../../lib/commissions/container"
+import {
+  buildUploadKeys,
+  extensionForContentType,
+} from "../../lib/media/upload-keys"
+import { mintIntentToken } from "../../lib/media/intent-token"
+import { resolveIntentSecret, resolveMediaStorage } from "../../lib/media"
+import { assertUploadAllowed } from "../../lib/media/upload-policy"
+import type {
+  CommissionActor,
+  CommissionAssetRow,
+} from "../../modules/commissions/service"
+
+export type CreateUploadIntentWorkflowInput = {
+  commission_id: string
+  /** Derived from `req.auth_context`; never accepted from the body. */
+  actor: CommissionActor
+  request: {
+    role: "source_photo" | "proof" | "final"
+    content_type: string
+    display_filename: string
+    claimed_byte_size: number
+  }
+  /** Required for a customer's source photo: the exact consent text accepted. */
+  source_photo_consent?: { consent_version: string } | null
+}
+
+export type CreateUploadIntentWorkflowOutput = {
+  asset: CommissionAssetDto
+  intent: CommissionUploadIntent
+}
+
+function invalid(detail: string): never {
+  throw new MedusaError(MedusaError.Types.INVALID_DATA, detail)
+}
+
+/**
+ * One upload intent: validate, authorize, reserve a row, sign one PUT.
+ *
+ * All of it runs in a single step on purpose. The row is created before the
+ * signature exists, and a signature failure leaves an `intent` row that the
+ * expiry sweep (`delete-expired-assets`) cleans up — deleting the row on a
+ * network error would erase the only evidence that the attempt happened.
+ */
+const createIntentStep = createStep(
+  "create-commission-upload-intent",
+  async (
+    input: CreateUploadIntentWorkflowInput,
+    { container }
+  ): Promise<StepResponse<CreateUploadIntentWorkflowOutput>> => {
+    const parsed = CreateCommissionUploadIntentSchema.safeParse(input.request)
+    if (!parsed.success) {
+      invalid(
+        `Invalid upload intent: ${parsed.error.issues
+          .map((issue) => `${issue.path.join(".")} ${issue.message}`)
+          .join("; ")}`
+      )
+    }
+    const request = parsed.data
+
+    const service = resolveCommissions(container)
+    const commission = await service.retrieveCommissionOrThrow(input.commission_id)
+
+    // Ownership and state, before anything is written or signed.
+    assertUploadAllowed({ actor: input.actor, commission, role: request.role })
+
+    if (request.role === "source_photo" && input.actor.kind === "customer") {
+      if (!input.source_photo_consent?.consent_version) {
+        invalid("Source photo consent is required")
+      }
+    }
+
+    // Server-generated keys: the display filename never becomes a path.
+    const keys = buildUploadKeys({
+      ownerId: commission.id,
+      contentType: request.content_type,
+    })
+
+    const intentExpiresAt = new Date(Date.now() + UPLOAD_INTENT_TTL_SECONDS * 1000)
+
+    const asset: CommissionAssetRow = await service.createUploadIntent({
+      commission_id: commission.id,
+      role: request.role,
+      display_filename: request.display_filename,
+      content_type: request.content_type,
+      claimed_byte_size: Math.min(request.claimed_byte_size, MAX_SOURCE_BYTE_SIZE),
+      staging_key: keys.stagingKey,
+      quarantine_key: keys.quarantineKey,
+      public_asset_id: keys.publicAssetId,
+      intent_expires_at: intentExpiresAt,
+      consent_version:
+        request.role === "source_photo" ? input.source_photo_consent?.consent_version ?? null : null,
+      consent_at: request.role === "source_photo" && input.source_photo_consent ? new Date() : null,
+      retention_deadline: null,
+    })
+
+    const storage = resolveMediaStorage(container)
+    const token = mintIntentToken({
+      secret: resolveIntentSecret(container),
+      assetId: asset.id,
+      objectKey: keys.stagingKey,
+      expiresAt: intentExpiresAt,
+    })
+
+    const signed = await storage.signStagingPut({
+      key: keys.stagingKey,
+      contentType: request.content_type,
+      claimedByteSize: asset.claimed_byte_size,
+      intentToken: token,
+    })
+
+    const intent: CommissionUploadIntent = {
+      asset_id: asset.id,
+      upload_url: signed.url,
+      upload_token: token,
+      required_headers: {
+        "content-type": request.content_type,
+        "if-none-match": "*",
+        "x-amz-meta-intent": token,
+      },
+      max_bytes: asset.claimed_byte_size,
+      expires_at: signed.expiresAt.toISOString(),
+    }
+
+    return new StepResponse({
+      asset: {
+        id: asset.id,
+        public_asset_id: asset.public_asset_id,
+        role: asset.role,
+        display_filename: asset.display_filename,
+        content_type: asset.content_type,
+        state: asset.state,
+        virus_scan_state: asset.virus_scan_state,
+        byte_size: asset.byte_size,
+        finalized_at: asset.finalized_at ? asset.finalized_at.toISOString() : null,
+        created_at: new Date().toISOString(),
+      },
+      intent,
+    })
+  }
+)
+
+export const createUploadIntentWorkflow = createWorkflow(
+  "create-commission-upload-intent",
+  (input: CreateUploadIntentWorkflowInput) => {
+    const result = createIntentStep(input)
+    return new WorkflowResponse(result)
+  }
+)
+
+export default createUploadIntentWorkflow

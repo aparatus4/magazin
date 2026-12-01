@@ -1255,6 +1255,59 @@ class CommissionsModuleService extends MedusaService({
     return await this.retrieveAssetOrThrow(asset.id, context)
   }
 
+  /**
+   * Finalize hand-off: `uploaded → processing`, once the quarantined copy exists
+   * and the job is on the queue.
+   *
+   * `byte_size`/`sha256` are the values Medusa measured from the stored bytes.
+   * `client_sha256_claim` is kept beside them, never substituted for them: the
+   * worker re-verifies the same digest before it normalizes anything.
+   */
+  @InjectManager()
+  async markAssetQueued(
+    input: {
+      asset_id: string
+      commission_id: string
+      byte_size: number
+      sha256: string
+      client_sha256_claim?: string | null
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionAssetRow> {
+    return await this.markAssetQueued_(input, context)
+  }
+
+  @InjectTransactionManager()
+  protected async markAssetQueued_(
+    input: {
+      asset_id: string
+      commission_id: string
+      byte_size: number
+      sha256: string
+      client_sha256_claim?: string | null
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionAssetRow> {
+    const asset = await this.retrieveAssetOrThrow(input.asset_id, context)
+    if (asset.commission_id !== input.commission_id) conflict("ASSET_NOT_OWNED")
+
+    const manager = context.transactionManager as EntityManager
+    const affected: number = await manager.nativeUpdate(
+      "commission_asset",
+      { id: asset.id, state: "uploaded", commission_id: asset.commission_id },
+      {
+        state: "processing",
+        byte_size: input.byte_size,
+        sha256: input.sha256,
+        client_sha256_claim: input.client_sha256_claim ?? null,
+        updated_at: new Date(),
+      }
+    )
+    if (affected !== 1) conflict("STALE_ASSET")
+
+    return await this.retrieveAssetOrThrow(asset.id, context)
+  }
+
   /** Worker result sink: measured truth replaces the browser's claims. */
   @InjectManager()
   async applyWorkerResult(

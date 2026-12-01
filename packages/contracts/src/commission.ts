@@ -257,40 +257,50 @@ export const FinalizeUploadInputSchema = z
   })
   .strict()
 
-/** Internal-only: what Medusa hands the worker queue after a finalize claim. */
-export const MediaJobInputSchema = z
+/**
+ * Internal-only: the queue message Medusa hands the private media worker after
+ * a finalize claim (§8.7.3 B).
+ *
+ * This is the producer half of a two-sided contract. The worker validates the
+ * same shape from its own package (`apps/private-media-worker/src/consumer.ts`)
+ * because that image ships without the workspace packages; `schema_version`
+ * here is carried by the queue name and the job payload, and both sides must
+ * change together.
+ *
+ * `sha256` is the digest Medusa computed from the stored bytes during finalize,
+ * never the browser's claim: the worker re-verifies the stream against it.
+ */
+export const MEDIA_QUEUE_JOB_NAME = "private-media.image"
+
+export const MEDIA_QUEUE_KINDS = ["source_photo", "proof", "final"] as const
+export const MediaQueueJobKindSchema = z.enum(MEDIA_QUEUE_KINDS)
+export type MediaQueueJobKind = z.infer<typeof MediaQueueJobKindSchema>
+
+export const MediaQueueJobSchema = z
   .object({
-    schema_version: z.literal(1),
-    asset_id: z.string().min(1).max(128),
-    role: CommissionAssetRoleSchema,
-    module: z.literal("commission"),
-    owner_id: z.string().min(1).max(128),
-    staging_key: z.string().min(1).max(512),
-    quarantine_key: z.string().min(1).max(512),
-    content_type: UploadContentTypeSchema,
-    claimed_byte_size: z.number().int().positive().max(MAX_SOURCE_BYTE_SIZE),
-    client_sha256_claim: z
-      .string()
-      .regex(/^[a-f0-9]{64}$/)
-      .nullable(),
+    job_id: z.string().uuid(),
+    asset_id: z.string().regex(/^[A-Za-z0-9_]{1,128}$/),
+    module: z.literal("commissions"),
+    owner_id: z.string().regex(/^[A-Za-z0-9_]{1,64}$/),
+    kind: MediaQueueJobKindSchema,
+    object_key: z.string().min(1).max(512),
+    sha256: z.string().regex(/^[a-f0-9]{64}$/),
+    byte_size: z.number().int().positive(),
+    declared_content_type: UploadContentTypeSchema,
   })
   .strict()
 
-export const MediaJobResultSchema = z
-  .object({
-    schema_version: z.literal(1),
-    asset_id: z.string().min(1).max(128),
-    outcome: z.enum(["clean", "rejected", "error"]),
-    reason_code: z.string().min(1).max(64).nullable(),
-    retryable: z.boolean(),
-    byte_size: z.number().int().nonnegative().nullable(),
-    sha256: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
-    width: z.number().int().positive().nullable(),
-    height: z.number().int().positive().nullable(),
-    preview_byte_size: z.number().int().nonnegative().nullable(),
-    scanner_version: z.string().max(64).nullable(),
-  })
-  .strict()
+export type MediaQueueJob = z.infer<typeof MediaQueueJobSchema>
+
+/**
+ * Private object keys are server-generated and never derived from a filename
+ * (§8.7.3 A1): `v1/{module}/{owner}/{public_asset_id}/{nonce}.{ext}`.
+ *
+ * The owner segment accepts uppercase because Medusa's generated ids carry it;
+ * the worker's own parser makes the same correction (D-27).
+ */
+export const PRIVATE_OBJECT_KEY_PATTERN =
+  /^v1\/(quotes|commissions)\/([A-Za-z0-9_]+)\/([0-9a-f-]{36})\/([A-Za-z0-9_-]{22})\.(stl|obj|3mf|jpg|jpeg|png|webp)$/
 
 /** Read-only projections. Private object keys, hashes and claims never leak. */
 export const CommissionAssetDtoSchema = z
@@ -436,8 +446,6 @@ export type CreateCommissionUploadIntentInput = z.infer<
   typeof CreateCommissionUploadIntentSchema
 >
 export type FinalizeUploadInput = z.infer<typeof FinalizeUploadInputSchema>
-export type MediaJobInput = z.infer<typeof MediaJobInputSchema>
-export type MediaJobResult = z.infer<typeof MediaJobResultSchema>
 export type CommissionAssetDto = z.infer<typeof CommissionAssetDtoSchema>
 export type CommissionEventDto = z.infer<typeof CommissionEventDtoSchema>
 export type CommissionChargeDto = z.infer<typeof CommissionChargeDtoSchema>

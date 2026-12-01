@@ -54,7 +54,12 @@ export const RETRYABLE_REASONS: ReadonlySet<RejectionReason> = new Set<Rejection
 const hex64 = z.string().regex(/^[a-f0-9]{64}$/)
 const semver = z.string().regex(/^\d+\.\d+\.\d+$/)
 
-export const MediaJobKindSchema = z.enum(["source_photo", "proof"])
+/**
+ * Job kinds the worker will scan. `final` is the finished render a staff member
+ * uploads for delivery; it is scanned and normalized exactly like a proof, and
+ * the contract in `@forma/contracts` lists the same three values.
+ */
+export const MediaJobKindSchema = z.enum(["source_photo", "proof", "final"])
 export type MediaJobKind = z.infer<typeof MediaJobKindSchema>
 
 const SourceImageSchema = z

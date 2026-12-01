@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto"
+
 import { ExecArgs } from "@medusajs/framework/types"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 
@@ -5,12 +7,20 @@ import {
   COMMISSION_TRANSITIONS,
   COMMISSION_TRANSITION_EDGES,
   COMMISSION_STATUSES,
+  CommissionUploadIntentSchema,
+  PRIVATE_OBJECT_KEY_PATTERN,
+  MediaQueueJobSchema,
   isCommissionTransitionAllowed,
 } from "@forma/contracts/commission"
 
 import { COMMISSIONS_MODULE } from "../modules/commissions"
 import { COMMISSION_TRANSITION_GUARDS } from "../modules/commissions/service"
 import { snapshotSha256 } from "../lib/commissions/snapshot"
+import { clearInjectedMediaServices, injectMediaServices } from "../lib/media"
+import { createMemoryMediaQueue, createMemoryMediaStorage } from "../lib/media/testing"
+import { createUploadIntentWorkflow } from "../workflows/commissions/create-upload-intent"
+import { finalizeUploadWorkflow } from "../workflows/commissions/finalize-upload"
+import { deleteExpiredAssetsWorkflow } from "../workflows/commissions/delete-expired-assets"
 
 /* eslint-disable no-console */
 
@@ -414,43 +424,289 @@ export default async function verifyCommissions({ container }: ExecArgs) {
     })
   )) as any
 
-  await check("proof asset intent → finalize → worker result → available", async () => {
-    const nonce = Date.now()
-    const intent = await service.createUploadIntent({
-      commission_id: id,
-      role: "proof",
-      display_filename: "proof-render.webp",
-      content_type: "image/webp",
-      claimed_byte_size: 240_000,
-      staging_key: `v1/commission/${owner}/p${nonce}/staged.webp`,
-      quarantine_key: `v1/commission/${owner}/p${nonce}/quarantine.webp`,
-      public_asset_id: `passet_verify_${nonce}`,
-      intent_expires_at: new Date(Date.now() + 15 * 60 * 1000),
-    })
-    await service.claimAssetFinalize({
-      asset_id: intent.id,
-      commission_id: id,
-      claimed_byte_size: 240_000,
-    })
-    const applied = await service.applyWorkerResult({
-      asset_id: intent.id,
-      outcome: "clean",
-      byte_size: 240_000,
-      sha256: "b".repeat(64),
-      object_key: intent.quarantine_key,
-      scanner_version: "verify",
-    })
-    if (applied.state !== "available") throw new Error(applied.state)
-    return applied.id
+  /* ------------------------------------------------------------------ *
+   * Upload pipeline: real workflows, in-memory bucket and queue
+   *
+   * The R2 adapter and BullMQ publisher are substituted because the private
+   * buckets are not provisioned in this checkout (R2_PRIVATE_ENDPOINT is still
+   * a placeholder). Everything above the adapter — intent signing, intent
+   * token, ownership, status policy, size/checksum enforcement, quarantine
+   * copy, job payload, expiry sweep — is the production code path.
+   * ------------------------------------------------------------------ */
+
+  const memoryStorage = createMemoryMediaStorage()
+  const memoryQueue = createMemoryMediaQueue()
+  injectMediaServices({
+    storage: memoryStorage,
+    queue: memoryQueue,
+    intentSecret: "verify-intent-secret-0123456789abcdef",
   })
 
-  const proofAssetId = (await (async () => {
-    const rows = await knex("commission_asset")
-      .select("id")
-      .where({ commission_id: id, role: "proof" })
-      .first()
-    return rows?.id
-  })()) as string
+  /** 1x1 PNG: the worker's decoder is what normally reads these bytes. */
+  const PHOTO = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+    "base64"
+  )
+  const PHOTO_SHA = createHash("sha256").update(PHOTO).digest("hex")
+
+  const uploadIntentFor = (
+    actor: typeof customer | typeof artist,
+    role: "source_photo" | "proof" | "final"
+  ) =>
+    createUploadIntentWorkflow(container).run({
+      input: {
+        commission_id: id,
+        actor,
+        request: {
+          role,
+          content_type: "image/png",
+          display_filename: "front.png",
+          claimed_byte_size: PHOTO.byteLength,
+        },
+        source_photo_consent: role === "source_photo" ? { consent_version: "consent-v1" } : null,
+      },
+      throwOnError: false,
+    })
+
+  const runUploadIntent = async (
+    actor: typeof customer | typeof artist,
+    role: "source_photo" | "proof" | "final"
+  ) => {
+    const { result, errors } = await uploadIntentFor(actor, role)
+    if (!result) throw new Error((errors?.[0]?.error as Error)?.message ?? "intent failed")
+    return result
+  }
+
+  const runFinalize = async (assetId: string, claim: { claimed_byte_size: number; client_sha256_claim?: string }, actor: typeof customer | typeof artist) => {
+    const { result, errors } = await finalizeUploadWorkflow(container).run({
+      input: { commission_id: id, asset_id: assetId, actor, claim },
+      throwOnError: false,
+    })
+    if (!result) throw new Error((errors?.[0]?.error as Error)?.message ?? "finalize failed")
+    return result
+  }
+
+  const sourceAsset = (await check(
+    "customer source-photo intent is signed with server-generated keys",
+    async () => {
+      const intent = await runUploadIntent(customer, "source_photo")
+      const parsed = CommissionUploadIntentSchema.safeParse(intent.intent)
+      if (!parsed.success) throw new Error("intent does not satisfy the public contract")
+      if (!intent.intent.upload_url.startsWith("https://")) throw new Error("not https")
+      if (intent.intent.max_bytes !== PHOTO.byteLength) throw new Error("max_bytes mismatch")
+      if (intent.intent.upload_token.length !== 43) throw new Error("token width")
+
+      const row = await knex("commission_asset").select("*").where({ id: intent.intent.asset_id }).first()
+      if (row.state !== "intent") throw new Error(row.state)
+      if (!PRIVATE_OBJECT_KEY_PATTERN.test(row.staging_key)) throw new Error("staging key shape")
+      if (!PRIVATE_OBJECT_KEY_PATTERN.test(row.quarantine_key)) throw new Error("quarantine key shape")
+      if (row.staging_key.split("/")[2] !== id) throw new Error("owner segment is not the commission")
+      if (row.staging_key === row.quarantine_key) throw new Error("staging and quarantine share a key")
+      return {
+        assetId: row.id as string,
+        stagingKey: row.staging_key as string,
+        quarantineKey: row.quarantine_key as string,
+        token: intent.intent.upload_token,
+      }
+    }
+  )) as any
+
+  await refuse(
+    "a stranger cannot mint an intent for someone else's commission",
+    async () => {
+      const { result, errors } = await createUploadIntentWorkflow(container).run({
+        input: {
+          commission_id: id,
+          actor: { ...customer, id: `${OWNER_PREFIX}_intruder` },
+          request: {
+            role: "source_photo",
+            content_type: "image/png",
+            display_filename: "front.png",
+            claimed_byte_size: PHOTO.byteLength,
+          },
+          source_photo_consent: { consent_version: "consent-v1" },
+        },
+        throwOnError: false,
+      })
+      if (!result) throw new Error((errors?.[0]?.error as Error)?.message ?? "intent failed")
+      throw new Error("stranger was allowed")
+    },
+    "COMMISSION_NOT_FOUND"
+  )
+
+  await refuse(
+    "a customer cannot mint a proof intent",
+    () => runUploadIntent(customer, "proof"),
+    "FORBIDDEN_ROLE"
+  )
+
+  await refuse(
+    "finalize before the object exists is refused",
+    () => runFinalize(sourceAsset.assetId, { claimed_byte_size: PHOTO.byteLength }, customer),
+    "OBJECT_MISSING"
+  )
+
+  await refuse(
+    "finalize with a size the object does not have is refused",
+    async () => {
+      memoryStorage.simulateBrowserUpload({
+        key: sourceAsset.stagingKey,
+        body: PHOTO,
+        contentType: "image/png",
+        intentToken: sourceAsset.token,
+        claimedByteSize: PHOTO.byteLength,
+      })
+      return await runFinalize(
+        sourceAsset.assetId,
+        { claimed_byte_size: PHOTO.byteLength + 1 },
+        customer
+      )
+    },
+    "BYTE_SIZE_MISMATCH"
+  )
+
+  await refuse(
+    "a client checksum that disagrees with the stored bytes is refused",
+    () => runFinalize(
+      sourceAsset.assetId,
+      { claimed_byte_size: PHOTO.byteLength, client_sha256_claim: "c".repeat(64) },
+      customer
+    ),
+    "CHECKSUM_MISMATCH"
+  )
+
+  await check("finalize quarantines the bytes and enqueues exactly one job", async () => {
+    const result = await runFinalize(
+      sourceAsset.assetId,
+      { claimed_byte_size: PHOTO.byteLength, client_sha256_claim: PHOTO_SHA },
+      customer
+    )
+    if (result.already_finalized) throw new Error("reported as a replay")
+    if (result.asset.state !== "processing") throw new Error(result.asset.state)
+    if (!memoryStorage.bucket("quarantine").has(sourceAsset.quarantineKey)) {
+      throw new Error("quarantine copy missing")
+    }
+    if (memoryQueue.jobs.length !== 1) throw new Error(`${memoryQueue.jobs.length} job(s)`)
+    const job = memoryQueue.jobs[0]
+    const parsed = MediaQueueJobSchema.safeParse(job)
+    if (!parsed.success) throw new Error("job does not satisfy the queue contract")
+    if (job.object_key !== sourceAsset.quarantineKey) throw new Error("job points at staging")
+    if (job.sha256 !== PHOTO_SHA) throw new Error("job digest is not the server-measured one")
+    if (job.kind !== "source_photo" || job.owner_id !== id) throw new Error("job identity")
+    const row = await knex("commission_asset").select("*").where({ id: sourceAsset.assetId }).first()
+    if (row.sha256 !== PHOTO_SHA) throw new Error("server digest not persisted")
+    if (row.client_sha256_claim !== PHOTO_SHA) throw new Error("client claim not kept beside it")
+    if (memoryStorage.bucket("staging").has(sourceAsset.stagingKey)) throw new Error("staging copy kept")
+  })
+
+  await check("a replayed finalize is a replay, not a second job", async () => {
+    const result = await runFinalize(
+      sourceAsset.assetId,
+      { claimed_byte_size: PHOTO.byteLength, client_sha256_claim: PHOTO_SHA },
+      customer
+    )
+    if (!result.already_finalized) throw new Error("not recognised as a replay")
+    if (memoryQueue.jobs.length !== 1) throw new Error(`${memoryQueue.jobs.length} job(s)`)
+  })
+
+  await refuse(
+    "an object that did not come through the intent cannot be finalized",
+    async () => {
+      const intent = await runUploadIntent(customer, "source_photo")
+      const row = await knex("commission_asset").select("*").where({ id: intent.intent.asset_id }).first()
+      // Same bytes, wrong metadata: a PUT that bypassed the signed intent.
+      memoryStorage.simulateBrowserUpload({
+        key: row.staging_key,
+        body: PHOTO,
+        contentType: "image/png",
+        intentToken: "A".repeat(43),
+        claimedByteSize: PHOTO.byteLength,
+      })
+      return await runFinalize(
+        intent.intent.asset_id,
+        { claimed_byte_size: PHOTO.byteLength },
+        customer
+      )
+    },
+    "INTENT_TOKEN_MISMATCH"
+  )
+
+  await check("the expiry sweep tombstones a stale intent and removes both objects", async () => {
+    const intent = await runUploadIntent(customer, "source_photo")
+    const row = await knex("commission_asset").select("*").where({ id: intent.intent.asset_id }).first()
+    memoryStorage.simulateBrowserUpload({
+      key: row.staging_key,
+      body: PHOTO,
+      contentType: "image/png",
+      intentToken: intent.intent.upload_token,
+      claimedByteSize: PHOTO.byteLength,
+    })
+    await knex("commission_asset")
+      .where({ id: row.id })
+      .update({ intent_expires_at: new Date(Date.now() - 60_000) })
+
+    const { result, errors } = await deleteExpiredAssetsWorkflow(container).run({
+      input: { cutoff: new Date() },
+      throwOnError: false,
+    })
+    if (!result) throw new Error((errors?.[0]?.error as Error)?.message ?? "sweep failed")
+    if (result.expired_assets < 1) throw new Error("nothing expired")
+    if (memoryStorage.bucket("staging").has(row.staging_key)) throw new Error("staging object kept")
+    if (memoryStorage.bucket("quarantine").has(row.quarantine_key)) {
+      throw new Error("quarantine object kept")
+    }
+    const after = await knex("commission_asset").select("state").where({ id: row.id }).first()
+    if (after.state !== "expired") throw new Error(after.state)
+
+    await refuse(
+      "an expired intent can no longer be finalized",
+      () => runFinalize(row.id, { claimed_byte_size: PHOTO.byteLength }, customer),
+      "ASSET_EXPIRED"
+    )
+  })
+
+  await refuse(
+    "a retention sweep is refused while the policy is undecided",
+    async () => {
+      const { result, errors } = await deleteExpiredAssetsWorkflow(container).run({
+        input: { cutoff: new Date(), retention_cutoff: new Date() },
+        throwOnError: false,
+      })
+      if (!result) throw new Error((errors?.[0]?.error as Error)?.message ?? "sweep failed")
+      throw new Error("retention sweep was allowed")
+    },
+    "RETENTION_POLICY_UNDECIDED"
+  )
+
+  const proofAssetId = (await check(
+    "artist proof upload: intent → finalize → worker result → available",
+    async () => {
+      const intent = await runUploadIntent(artist, "proof")
+      const row = await knex("commission_asset").select("*").where({ id: intent.intent.asset_id }).first()
+      memoryStorage.simulateBrowserUpload({
+        key: row.staging_key,
+        body: PHOTO,
+        contentType: "image/png",
+        intentToken: intent.intent.upload_token,
+        claimedByteSize: PHOTO.byteLength,
+      })
+      await runFinalize(
+        intent.intent.asset_id,
+        { claimed_byte_size: PHOTO.byteLength, client_sha256_claim: PHOTO_SHA },
+        artist
+      )
+      const applied = await service.applyWorkerResult({
+        asset_id: intent.intent.asset_id,
+        outcome: "clean",
+        byte_size: PHOTO.byteLength,
+        sha256: PHOTO_SHA,
+        object_key: row.quarantine_key,
+        scanner_version: "verify",
+      })
+      if (applied.state !== "available") throw new Error(applied.state)
+      return applied.id as string
+    }
+  )) as string
 
   const proof = (await check("proof revision 1 sent", async () =>
     service.createProofRevision({
@@ -571,6 +827,12 @@ export default async function verifyCommissions({ container }: ExecArgs) {
     if (shipped.commission.status !== "shipped") throw new Error(shipped.commission.status)
   })
 
+  await refuse(
+    "no uploads are accepted once the commission is shipped",
+    () => runUploadIntent(customer, "source_photo"),
+    "UPLOAD_NOT_ALLOWED_IN_SHIPPED"
+  )
+
   await check("event trail is append-only with non-decreasing versions", async () => {
     const trail = await service.listCommissionEventsFor(id)
     const versions = trail.map((event: { aggregate_version: number }) => event.aggregate_version)
@@ -593,6 +855,7 @@ export default async function verifyCommissions({ container }: ExecArgs) {
   })
 
   await check("fixtures removed", async () => {
+    clearInjectedMediaServices()
     await purgeFixtures()
     const remaining = await knex("commission").select("id").whereLike(
       "owner_customer_id",

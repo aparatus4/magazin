@@ -23,6 +23,8 @@ const {
   ApproveProofSchema,
   RequestProofChangesSchema,
   CommissionDtoSchema,
+  MediaQueueJobSchema,
+  PRIVATE_OBJECT_KEY_PATTERN,
   canonicalJson,
   MAX_SOURCE_BYTE_SIZE,
 } = require("../dist/commission.js")
@@ -315,6 +317,47 @@ describe("public DTO", () => {
     for (const forbidden of ["staging_key", "quarantine_key", "object_key", "sha256", "snapshot_sha256"]) {
       assert.equal(keys.includes(forbidden), false)
     }
+  })
+})
+
+describe("media queue job", () => {
+  const job = {
+    job_id: "2f1c5f7e-3a5d-4c1b-9f5e-8d0f2b6a4c11",
+    asset_id: "comasser_01M8QXKC1KQDG8P61DEV39A8XX",
+    module: "commissions",
+    owner_id: "com_01M8QXKC1KQDG8P61DEV39A8XX",
+    kind: "source_photo",
+    object_key:
+      "v1/commissions/com_01M8QXKC1KQDG8P61DEV39A8XX/2f1c5f7e-3a5d-4c1b-9f5e-8d0f2b6a4c11/AbCdEfGhIjKlMnOpQrStUv.png",
+    sha256: "a".repeat(64),
+    byte_size: 1024,
+    declared_content_type: "image/png",
+  }
+
+  test("accepts the three job kinds and the strict shape", () => {
+    for (const kind of ["source_photo", "proof", "final"]) {
+      assert.equal(MediaQueueJobSchema.safeParse({ ...job, kind }).success, true)
+    }
+    assert.equal(MediaQueueJobSchema.safeParse({ ...job, kind: "render" }).success, false)
+  })
+
+  test("rejects a browser-shaped payload and a missing digest", () => {
+    assert.equal(
+      MediaQueueJobSchema.safeParse({ ...job, claimed_byte_size: 1 }).success,
+      false
+    )
+    assert.equal(MediaQueueJobSchema.safeParse({ ...job, sha256: null }).success, false)
+    assert.equal(MediaQueueJobSchema.safeParse({ ...job, job_id: "not-a-uuid" }).success, false)
+  })
+
+  test("private key pattern binds module, owner and a 22-character nonce", () => {
+    assert.equal(PRIVATE_OBJECT_KEY_PATTERN.test(job.object_key), true)
+    assert.equal(
+      PRIVATE_OBJECT_KEY_PATTERN.test(job.object_key.replace("commissions", "commission")),
+      false
+    )
+    assert.equal(PRIVATE_OBJECT_KEY_PATTERN.test(job.object_key.replace("QrStUv.png", "short.png")), false)
+    assert.equal(PRIVATE_OBJECT_KEY_PATTERN.test(job.object_key.replace(".png", ".gif")), false)
   })
 })
 
