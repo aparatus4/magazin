@@ -4,24 +4,33 @@ import { ArrowUpRight } from "lucide-react";
 import { getTranslations } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 import { ShopResults } from "@/components/shop/shop-results";
-import {
-  ShopSearchForm,
-  ShopSearchFormShell,
-} from "@/components/shop/shop-search-form";
-import { ShopGridFallback } from "@/components/ui/fallbacks";
+import { ShopBrowseFallback } from "@/components/ui/fallbacks";
 import { PageHero } from "@/components/ui/page-hero";
+import {
+  parseShopQuery,
+  shopQueryIsIndexable,
+  type ShopSearchParams,
+} from "@/lib/catalog/shop-query";
 
 export async function generateMetadata({
   params,
+  searchParams,
 }: {
   params: Promise<{ locale: string }>;
+  searchParams: Promise<ShopSearchParams>;
 }): Promise<Metadata> {
   const { locale } = await params;
+  const query = parseShopQuery(await searchParams);
   const t = await getTranslations({ locale, namespace: "Shop" });
 
   return {
-    title: t("label"),
+    title: query.q ? t("searchTitle", { query: query.q }) : t("label"),
     description: t("metaDescription"),
+    // Search and filter URLs are thin duplicates of /shop (PLAN.md §4.6).
+    // Sorting and paging keep the same canonical page.
+    robots: shopQueryIsIndexable(query)
+      ? undefined
+      : { index: false, follow: true },
     alternates: {
       canonical: `/${locale}/shop`,
       languages: { ro: "/ro/shop", en: "/en/shop" },
@@ -34,7 +43,7 @@ export default async function ShopPage({
   searchParams,
 }: {
   params: Promise<{ locale: string }>;
-  searchParams: Promise<{ q?: string | string[] }>;
+  searchParams: Promise<ShopSearchParams>;
 }) {
   const { locale } = await params;
   const t = await getTranslations("Shop");
@@ -61,11 +70,7 @@ export default async function ShopPage({
             <ArrowUpRight size={13} strokeWidth={1.7} />
           </Link>
 
-          <Suspense fallback={<ShopSearchFormShell locale={locale} />}>
-            <ShopSearchForm locale={locale} />
-          </Suspense>
-
-          <Suspense fallback={<ShopGridFallback />}>
+          <Suspense fallback={<ShopBrowseFallback />}>
             <ShopResults locale={locale} searchParams={searchParams} />
           </Suspense>
         </div>

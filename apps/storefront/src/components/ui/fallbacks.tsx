@@ -69,6 +69,33 @@ export async function ShopGridFallback() {
   );
 }
 
+export async function ShopBrowseFallback() {
+  const t = await getTranslations("Common");
+
+  return (
+    <div aria-busy="true">
+      <div className="shop-toolbar">
+        <div
+          className="skeleton"
+          style={{ width: "min(100%, 460px)", height: 46, borderRadius: 999 }}
+        />
+      </div>
+      <div className="shop-filters">
+        <div
+          className="skeleton"
+          style={{ width: "min(100%, 720px)", height: 32, borderRadius: 999 }}
+        />
+      </div>
+      <div className="skeleton-grid">
+        {Array.from({ length: 8 }).map((_, index) => (
+          <div key={index} className="skeleton skeleton--card" />
+        ))}
+      </div>
+      <span className="visually-hidden">{t("loading")}</span>
+    </div>
+  );
+}
+
 export async function ProductDetailFallback() {
   const t = await getTranslations("Common");
 

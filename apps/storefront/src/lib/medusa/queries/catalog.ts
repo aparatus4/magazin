@@ -17,6 +17,11 @@ import {
   type CategoryNode,
   type EligibleLeaf,
 } from "../../catalog/leaf-categories";
+import type { ShopAvailability, ShopSort } from "../../catalog/shop-query";
+import {
+  readLowestPriceMinor,
+  readProductAvailability,
+} from "../mappers/product";
 
 /**
  * Catalogue reads are cached with `use cache` and tagged so only the
@@ -276,6 +281,157 @@ export async function listProducts({
     ...(categoryId ? { category_id: [categoryId] } : {}),
     ...(collectionId ? { collection_id: [collectionId] } : {}),
   });
+}
+
+/**
+ * The shop browser (PLAN.md §9.5) sorts by price and filters by availability,
+ * neither of which the Store API can do server-side: `order` on
+ * `variants.calculated_price.*` is rejected (400 `invalid_data`) and product
+ * metadata is not filterable. Both therefore read the full filtered set once
+ * and finish in memory. The ceiling keeps that honest — past it the page falls
+ * back to the native newest order and says so instead of sorting a subset.
+ */
+export const SHOP_ENUMERABLE_LIMIT = 500;
+
+const NATIVE_ORDER: Partial<Record<ShopSort, string>> = {
+  newest: "-created_at",
+  title: "title",
+};
+
+export interface ShopProductListOptions {
+  regionId: string;
+  q?: string;
+  categoryId?: string;
+  availability?: ShopAvailability;
+  sort: ShopSort;
+  offset: number;
+  limit: number;
+}
+
+export interface ShopProductListResult {
+  products: HttpTypes.StoreProduct[];
+  total: number;
+  /** True when the catalogue outgrew the in-memory path and the request was simplified. */
+  degraded: boolean;
+}
+
+function compareTitles(a: HttpTypes.StoreProduct, b: HttpTypes.StoreProduct) {
+  return a.title.localeCompare(b.title, "ro");
+}
+
+function sortByPrice(
+  products: HttpTypes.StoreProduct[],
+  direction: "asc" | "desc",
+): HttpTypes.StoreProduct[] {
+  const factor = direction === "asc" ? 1 : -1;
+
+  return [...products].sort((a, b) => {
+    const priceA = readLowestPriceMinor(a);
+    const priceB = readLowestPriceMinor(b);
+
+    // Unpriced products ("price on request") sort last in both directions.
+    if (priceA === null && priceB === null) return compareTitles(a, b);
+    if (priceA === null) return 1;
+    if (priceB === null) return -1;
+    if (priceA === priceB) return compareTitles(a, b);
+
+    return (priceA - priceB) * factor;
+  });
+}
+
+export async function listShopProducts({
+  regionId,
+  q,
+  categoryId,
+  availability,
+  sort,
+  offset,
+  limit,
+}: ShopProductListOptions): Promise<ShopProductListResult> {
+  "use cache";
+  cacheLife("hours");
+  cacheTag(CATALOG_TAG);
+
+  const sdk = getMedusaClient();
+  const filters = {
+    region_id: regionId,
+    fields: PRODUCT_FIELDS,
+    ...(q ? { q } : {}),
+    ...(categoryId ? { category_id: [categoryId] } : {}),
+  };
+
+  const needsEnumeration =
+    Boolean(availability) || sort === "price-asc" || sort === "price-desc";
+
+  if (!needsEnumeration) {
+    const response = await sdk.store.product.list({
+      ...filters,
+      limit,
+      offset,
+      order: NATIVE_ORDER[sort],
+    });
+
+    return {
+      products: response.products,
+      total: response.count ?? response.products.length,
+      degraded: false,
+    };
+  }
+
+  const all = await sdk.store.product.list({
+    ...filters,
+    limit: SHOP_ENUMERABLE_LIMIT,
+    offset: 0,
+  });
+  const total = all.count ?? all.products.length;
+
+  if (total > SHOP_ENUMERABLE_LIMIT) {
+    const fallback = await sdk.store.product.list({
+      ...filters,
+      limit,
+      offset,
+      order: NATIVE_ORDER.newest,
+    });
+
+    return {
+      products: fallback.products,
+      total: fallback.count ?? total,
+      degraded: true,
+    };
+  }
+
+  const matching = availability
+    ? all.products.filter(
+        (product) => readProductAvailability(product) === availability,
+      )
+    : all.products;
+
+  const ordered =
+    sort === "price-asc"
+      ? sortByPrice(matching, "asc")
+      : sort === "price-desc"
+        ? sortByPrice(matching, "desc")
+        : sort === "title"
+          ? [...matching].sort(compareTitles)
+          : matching;
+
+  return {
+    products: ordered.slice(offset, offset + limit),
+    total: ordered.length,
+    degraded: false,
+  };
+}
+
+/** Total published products, used to decide whether filters can be enumerated. */
+export async function getCatalogProductCount(): Promise<number> {
+  "use cache";
+  cacheLife("hours");
+  cacheTag(CATALOG_TAG);
+
+  const sdk = getMedusaClient();
+  const { count } = await sdk.store.product.list({ limit: 1, fields: "id" });
+
+  return count ?? 0;
 }
 
 export async function getProductByHandle(

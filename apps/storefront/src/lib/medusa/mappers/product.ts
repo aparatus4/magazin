@@ -109,6 +109,32 @@ export function mapStoreProducts(
 }
 
 /**
+ * Availability is read through the validated schema, never from the raw
+ * metadata: an invalid record must not silently match a filter.
+ */
+export function readProductAvailability(
+  product: HttpTypes.StoreProduct,
+): ProductMetaV1["availability"] | null {
+  const parsed = ProductMetaV1Schema.safeParse(readMetadata(product).forma);
+  return parsed.success ? parsed.data.availability : null;
+}
+
+/**
+ * Lowest calculated variant price in minor units, used to sort the catalogue by
+ * price. The Medusa Store API rejects `order` on calculated price, so the shop
+ * sorts in memory over a bounded read.
+ */
+export function readLowestPriceMinor(
+  product: HttpTypes.StoreProduct,
+): number | null {
+  const prices = (product.variants ?? [])
+    .map((variant) => variant.calculated_price?.calculated_amount)
+    .filter((price): price is number => typeof price === "number");
+
+  return prices.length ? Math.min(...prices) : null;
+}
+
+/**
  * Lead-time copy is authored per locale in product metadata so Romanian pages
  * never fall back to English. Older records may only carry the legacy English
  * label; Romanian is the primary market, so it is the safe default.
