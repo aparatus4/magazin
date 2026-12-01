@@ -180,6 +180,27 @@
       "reviewsTitle": "Verificate, nu <em>inventate</em>.",
       "reviewsCopy": "Recenziile apar doar după o comandă confirmată. Până atunci, această bandă rămâne goală.",
       "reviewsCta": "Despre recenzii"
+    },
+    "Newsletter": {
+      "label": "Scrisoarea FORMA",
+      "title": "Obiecte noi, <em>anunțate discret</em>.",
+      "copy": "Note rare din atelier: ediții noi, lucrări în pregătire și ce învățăm pe parcurs. O dată pe lună, niciodată mai des.",
+      "emailLabel": "Adresa de email",
+      "placeholder": "Adresa ta de email",
+      "submit": "Abonează-te",
+      "submitting": "Se trimite",
+      "fine": "O dată pe lună. Fără zgomot. Te poți dezabona oricând.",
+      "doneTitle": "Ești pe listă.",
+      "doneCopy": "Următoarea scrisoare pleacă din atelier odată cu prima ediție.",
+      "closed": "Scrisoarea se deschide odată cu prima ediție de după lansare. Până atunci, noutățile apar în magazin.",
+      "closedFine": "Nu colectăm adrese până când lista nu este deschisă.",
+      "trapLabel": "Companie",
+      "errors": {
+        "invalid": "Adresa nu pare completă. Verifică și încearcă din nou.",
+        "rate": "Prea multe încercări. Reîncearcă în câteva minute.",
+        "unavailable": "Înscrierea nu este disponibilă momentan.",
+        "generic": "Nu am putut salva adresa acum. Încearcă din nou."
+      }
     }
   },
   "Shop": {

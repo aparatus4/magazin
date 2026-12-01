@@ -180,6 +180,27 @@
       "reviewsTitle": "Verified, not <em>invented</em>.",
       "reviewsCopy": "Reviews appear only after a confirmed order. Until then, this band stays empty.",
       "reviewsCta": "About reviews"
+    },
+    "Newsletter": {
+      "label": "The FORMA letter",
+      "title": "New objects, <em>quietly announced</em>.",
+      "copy": "Occasional notes from the studio: new editions, works in progress, and what we are learning along the way. Once a month, never more.",
+      "emailLabel": "Email address",
+      "placeholder": "Your email address",
+      "submit": "Subscribe",
+      "submitting": "Sending",
+      "fine": "Once a month. No noise. Unsubscribe whenever you like.",
+      "doneTitle": "You are on the list.",
+      "doneCopy": "The next letter leaves the studio with the first edition.",
+      "closed": "The letter opens with the first edition after launch. Until then, new work appears in the shop.",
+      "closedFine": "We do not collect addresses until the list is open.",
+      "trapLabel": "Company",
+      "errors": {
+        "invalid": "That address looks incomplete. Check it and try again.",
+        "rate": "Too many attempts. Try again in a few minutes.",
+        "unavailable": "Signup is not available right now.",
+        "generic": "We could not save the address just now. Try again."
+      }
     }
   },
   "Shop": {

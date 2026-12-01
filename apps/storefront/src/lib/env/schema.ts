@@ -40,6 +40,7 @@ export interface DeploymentEnv {
   site: { siteUrl: string; assetBaseUrl: string };
   currency: { rate: number | null; rateDate: string | null };
   chat: { whatsappPhone: string | null; messengerPage: string | null };
+  newsletter: { apiKey: string | null; audienceId: string | null };
   search: { meilisearchHost: string | null; meilisearchApiKey: string | null };
   publicStripeKey: string | null;
 }
@@ -102,6 +103,8 @@ const shape = z.strictObject({
   MESSENGER_PAGE_USERNAME: optionalText,
   MEILISEARCH_HOST: optionalText,
   MEILISEARCH_API_KEY: optionalText,
+  RESEND_API_KEY: optionalText,
+  RESEND_NEWSLETTER_AUDIENCE_ID: optionalText,
   REVALIDATE_SECRET: optionalText,
 });
 
@@ -405,6 +408,32 @@ export function parseDeploymentEnv(
     }
   }
 
+  // Newsletter signup needs a Resend key that may create contacts and the
+  // audience those contacts land in. The send-only key the order emails use
+  // cannot list or create audiences, so this pair is separate and optional:
+  // without it the band renders its copy-only state instead of a form.
+  const resendKey = env.RESEND_API_KEY;
+  const audienceId = env.RESEND_NEWSLETTER_AUDIENCE_ID;
+  let newsletterApiKey: string | null = null;
+  let newsletterAudienceId: string | null = null;
+  if (resendKey || audienceId) {
+    if (!resendKey || !audienceId) {
+      addIssue(
+        "RESEND_NEWSLETTER_AUDIENCE_ID",
+        "is required together with RESEND_API_KEY; newsletter signup stays off without both",
+      );
+    } else if (PLACEHOLDER_PATTERN.test(resendKey)) {
+      addIssue("RESEND_API_KEY", "still holds a placeholder value");
+    } else if (!/^re_[A-Za-z0-9_]{8,}$/.test(resendKey)) {
+      addIssue("RESEND_API_KEY", "must be a Resend API key (re_...)");
+    } else if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(audienceId)) {
+      addIssue("RESEND_NEWSLETTER_AUDIENCE_ID", "must be a Resend audience id (UUID)");
+    } else {
+      newsletterApiKey = resendKey;
+      newsletterAudienceId = audienceId;
+    }
+  }
+
   const stripeKey = env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY;
   if (stripeKey) {
     if (PLACEHOLDER_PATTERN.test(stripeKey)) {
@@ -429,6 +458,7 @@ export function parseDeploymentEnv(
     site: { siteUrl, assetBaseUrl },
     currency: { rate, rateDate },
     chat: { whatsappPhone, messengerPage },
+    newsletter: { apiKey: newsletterApiKey, audienceId: newsletterAudienceId },
     search: {
       meilisearchHost: meiliUrl ? meiliUrl.origin : null,
       meilisearchApiKey: meiliApiKey,

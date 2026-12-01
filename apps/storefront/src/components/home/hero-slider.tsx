@@ -3,7 +3,7 @@
 import { ArrowUpRight, Pause, Play } from "lucide-react";
 import Image from "next/image";
 import { useTranslations } from "next-intl";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type KeyboardEvent } from "react";
 import { Link } from "@/i18n/navigation";
 
 const SLIDES = [
@@ -30,6 +30,7 @@ export function HeroSlider() {
   const t = useTranslations("Home.Hero");
   const [active, setActive] = useState(0);
   const [paused, setPaused] = useState(false);
+  const [interacting, setInteracting] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
   const [pageHidden, setPageHidden] = useState(false);
 
@@ -49,23 +50,43 @@ export function HeroSlider() {
   }, []);
 
   useEffect(() => {
-    if (paused || reducedMotion || pageHidden) return;
+    if (paused || interacting || reducedMotion || pageHidden) return;
 
     const timeout = window.setTimeout(() => {
       setActive((current) => (current + 1) % SLIDES.length);
     }, ROTATION_MS);
 
     return () => window.clearTimeout(timeout);
-  }, [active, paused, reducedMotion, pageHidden]);
+  }, [active, paused, interacting, reducedMotion, pageHidden]);
 
   const slide = SLIDES[active];
   const goTo = (index: number) => setActive((index + SLIDES.length) % SLIDES.length);
+
+  // Arrow keys work wherever focus sits inside the carousel, so the slides are
+  // reachable without tabbing through the controls, and the rotation stops while
+  // the visitor is reading or deciding.
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      goTo(active - 1);
+    } else if (event.key === "ArrowRight") {
+      event.preventDefault();
+      goTo(active + 1);
+    }
+  };
 
   return (
     <section
       className="hero"
       aria-roledescription="carousel"
-      aria-label={t("eyebrow1")}
+      aria-label={t("carouselLabel")}
+      onKeyDown={onKeyDown}
+      onFocus={() => setInteracting(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          setInteracting(false);
+        }
+      }}
     >
       <div className="container hero__inner">
         <div className="hero__copy">

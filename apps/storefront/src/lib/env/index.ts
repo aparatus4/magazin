@@ -166,6 +166,25 @@ export function getSearchConfig(): { host: string; apiKey: string } | null {
 }
 
 /**
+ * Resend credentials for the newsletter list, or null when signup is not
+ * configured. Fails closed to "off" like the chat CTA: the home band must keep
+ * rendering when the provider is unset, and `verify:env` reports the gate.
+ */
+export function getNewsletterConfig(): { apiKey: string; audienceId: string } | null {
+  let newsletter: DeploymentEnv["newsletter"];
+  try {
+    newsletter = parseCurrentEnv().newsletter;
+  } catch (error) {
+    if (error instanceof EnvironmentError) return null;
+    throw error;
+  }
+
+  if (!newsletter.apiKey || !newsletter.audienceId) return null;
+
+  return { apiKey: newsletter.apiKey, audienceId: newsletter.audienceId };
+}
+
+/**
  * Strict deployment check: every production requirement is enforced, including
  * the Medusa credentials and the age of the indicative EUR rate.
  *
