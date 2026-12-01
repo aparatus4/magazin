@@ -981,6 +981,18 @@ ol {
   background: var(--paper-deep);
 }
 
+/*
+ * The card's `fill` image sits inside the product link, so the link — not just
+ * the media box — has to be the positioned container. Without this Next warns
+ * "parent element with invalid position" and the image is laid out against a
+ * grandparent instead of its own box.
+ */
+.product-card__media > a {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+
 .product-card__media img {
   width: 100%;
   height: 100%;
