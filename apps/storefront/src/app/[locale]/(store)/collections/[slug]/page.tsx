@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import { getTranslations } from "next-intl/server";
 import { CollectionResults } from "@/components/shop/collection-results";
 import { ShopGridFallback } from "@/components/ui/fallbacks";
+import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import { PageHero } from "@/components/ui/page-hero";
 import { getCollectionByHandle } from "@/lib/medusa/queries/catalog";
 
@@ -66,12 +67,26 @@ async function CollectionRoute({
 }) {
   const { locale, slug } = await params;
   const t = await getTranslations("Collections");
+  const tNav = await getTranslations("Nav");
+  const tCommon = await getTranslations("Common");
   const collection = await getCollectionByHandle(slug);
 
   if (!collection) notFound();
 
   return (
     <>
+      <div className="container">
+        <Breadcrumbs
+          locale={locale}
+          label={tCommon("breadcrumb")}
+          items={[
+            { name: tNav("home"), href: "/" },
+            { name: t("label"), href: "/collections" },
+            { name: collection.title, href: `/collections/${slug}` },
+          ]}
+        />
+      </div>
+
       <PageHero
         label={t("label")}
         title={collection.title}

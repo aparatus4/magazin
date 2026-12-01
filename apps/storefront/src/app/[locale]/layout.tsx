@@ -3,7 +3,9 @@ import { hasLocale, NextIntlClientProvider } from "next-intl";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 import { routing } from "@/i18n/routing";
+import { JsonLd } from "@/components/seo/json-ld";
 import { getSiteUrl } from "@/lib/env";
+import { organizationJsonLd, websiteJsonLd } from "@/lib/seo/json-ld";
 import "../../styles/tokens.css";
 import "../../styles/globals.css";
 
@@ -67,9 +69,13 @@ export default async function LocaleLayout({
     notFound();
   }
 
+  const siteUrl = getSiteUrl();
+
   return (
     <html lang={locale} data-scroll-behavior="smooth">
       <body>
+        <JsonLd data={organizationJsonLd({ siteUrl, locale })} />
+        <JsonLd data={websiteJsonLd({ siteUrl, locale })} />
         <NextIntlClientProvider>{children}</NextIntlClientProvider>
       </body>
     </html>

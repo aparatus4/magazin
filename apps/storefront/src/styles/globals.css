@@ -278,6 +278,51 @@ ol {
   transform: translate(3px, -3px);
 }
 
+.breadcrumbs {
+  margin-bottom: clamp(18px, 2.4vw, 28px);
+  font-size: 0.8rem;
+  letter-spacing: -0.01em;
+}
+
+.breadcrumbs--grid {
+  grid-column: 1 / -1;
+}
+
+.breadcrumbs ol {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+}
+
+.breadcrumbs li {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.breadcrumbs li + li::before {
+  content: "/";
+  color: var(--muted-light);
+}
+
+.breadcrumbs a {
+  color: var(--muted);
+  transition: color 0.3s ease;
+}
+
+.breadcrumbs a:hover {
+  color: var(--ink);
+}
+
+.breadcrumbs [aria-current="page"] {
+  color: var(--ink-soft);
+}
+
 .icon-button {
   display: inline-flex;
   align-items: center;

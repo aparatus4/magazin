@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import { getTranslations } from "next-intl/server";
 import { CategoryResults } from "@/components/shop/category-results";
 import { ShopGridFallback } from "@/components/ui/fallbacks";
+import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import { PageHero } from "@/components/ui/page-hero";
 import { CATEGORY_HANDLES } from "@/lib/catalog/categories";
 
@@ -47,10 +48,24 @@ export default async function CategoryPage({
   const { locale, category } = await params;
   const tShop = await getTranslations("Shop");
   const tCategories = await getTranslations("Categories");
+  const tNav = await getTranslations("Nav");
+  const tCommon = await getTranslations("Common");
   const name = tCategories.has(category) ? tCategories(category) : category;
 
   return (
     <>
+      <div className="container">
+        <Breadcrumbs
+          locale={locale}
+          label={tCommon("breadcrumb")}
+          items={[
+            { name: tNav("home"), href: "/" },
+            { name: tNav("shop"), href: "/shop" },
+            { name, href: `/shop/${category}` },
+          ]}
+        />
+      </div>
+
       <PageHero label={tShop("label")} title={name} intro={tShop("copy")} />
 
       <section className="section section--flush">

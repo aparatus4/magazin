@@ -8,6 +8,7 @@
     "aside": "Prețuri afișate cu TVA inclus"
   },
   "Nav": {
+    "home": "Acasă",
     "shop": "Magazin",
     "portrait": "Studioul de portrete",
     "custom": "Printare la comandă",
@@ -70,7 +71,8 @@
     "close": "Închide",
     "previous": "Anterior",
     "next": "Următor",
-    "skipToContent": "Sari la conținut"
+    "skipToContent": "Sari la conținut",
+    "breadcrumb": "Fir de navigare"
   },
   "Product": {
     "from": "de la",

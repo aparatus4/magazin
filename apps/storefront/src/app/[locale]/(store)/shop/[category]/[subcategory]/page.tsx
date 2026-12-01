@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import { getTranslations } from "next-intl/server";
 import { ProductCard } from "@/components/product/product-card";
 import { ShopGridFallback } from "@/components/ui/fallbacks";
+import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import { PageHero } from "@/components/ui/page-hero";
 import { Link } from "@/i18n/navigation";
 import { isEligibleLeafCategory } from "@/lib/catalog/leaf-categories";
@@ -101,6 +102,8 @@ async function SubcategoryRoute({
   const { locale, category, subcategory } = await params;
   const t = await getTranslations("Shop");
   const tCategories = await getTranslations("Categories");
+  const tNav = await getTranslations("Nav");
+  const tCommon = await getTranslations("Common");
 
   const resolved = await resolveEligibleLeaf(category, subcategory);
   if (!resolved) notFound();
@@ -130,6 +133,19 @@ async function SubcategoryRoute({
 
   return (
     <>
+      <div className="container">
+        <Breadcrumbs
+          locale={locale}
+          label={tCommon("breadcrumb")}
+          items={[
+            { name: tNav("home"), href: "/" },
+            { name: tNav("shop"), href: "/shop" },
+            { name: parentName, href: `/shop/${category}` },
+            { name: resolved.leaf.name, href: `/shop/${category}/${subcategory}` },
+          ]}
+        />
+      </div>
+
       <PageHero
         label={parentName}
         title={resolved.leaf.name}

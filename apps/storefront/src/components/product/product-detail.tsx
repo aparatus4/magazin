@@ -3,7 +3,11 @@ import Image from "next/image";
 import { connection } from "next/server";
 import { getTranslations } from "next-intl/server";
 import { AddToCartForm } from "@/components/cart/add-to-cart-form";
+import { JsonLd } from "@/components/seo/json-ld";
+import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import { Link } from "@/i18n/navigation";
+import { getSiteUrl } from "@/lib/env";
+import { productJsonLd } from "@/lib/seo/json-ld";
 import {
   formatDimensions,
   formatIndicativeEur,
@@ -35,6 +39,7 @@ export async function ProductDetail({
   const tAvailability = await getTranslations("Availability");
   const tCommon = await getTranslations("Common");
   const tCategories = await getTranslations("Categories");
+  const tNav = await getTranslations("Nav");
 
   await connection();
 
@@ -107,9 +112,51 @@ export async function ProductDetail({
       label: `${variant.title ?? variant.sku ?? "—"} — ${formatRon(variant.priceMinor, locale) ?? ""}`,
     }));
 
+  const pricedMinor = product.variants
+    .map((variant) => variant.priceMinor)
+    .filter((price): price is number => typeof price === "number" && price > 0);
+  const sku = product.variants.find((variant) => variant.sku)?.sku ?? null;
+  const image = resolveImageSrc(product.thumbnail);
+
+  const crumbs = [
+    { name: tNav("home"), href: "/" },
+    { name: tNav("shop"), href: "/shop" },
+    ...(product.categoryHandle
+      ? [
+          {
+            name: categoryName ?? product.categoryHandle,
+            href: `/shop/${product.categoryHandle}`,
+          },
+        ]
+      : []),
+    { name: product.title, href: `/products/${product.handle}` },
+  ];
+
   return (
     <section className="section">
+      <JsonLd
+        data={productJsonLd({
+          siteUrl: getSiteUrl(),
+          locale,
+          handle: product.handle,
+          title: product.title,
+          description: product.description ?? product.subtitle,
+          sku,
+          images: image ? [image] : [],
+          priceMinor: pricedMinor.length ? Math.min(...pricedMinor) : null,
+          priceHighMinor: pricedMinor.length ? Math.max(...pricedMinor) : null,
+          pricedVariantCount: pricedMinor.length,
+          availability: product.availability,
+          isProvisional: product.isProvisional,
+        })}
+      />
       <div className="container product-detail">
+        <Breadcrumbs
+          locale={locale}
+          items={crumbs}
+          label={tCommon("breadcrumb")}
+          className="breadcrumbs--grid"
+        />
         <div>
           <div className="product-detail__media">
             {imageSrc ? (

@@ -8,6 +8,7 @@
     "aside": "All prices include VAT"
   },
   "Nav": {
+    "home": "Home",
     "shop": "Shop",
     "portrait": "Portrait Studio",
     "custom": "Custom Printing",
@@ -70,7 +71,8 @@
     "close": "Close",
     "previous": "Previous",
     "next": "Next",
-    "skipToContent": "Skip to content"
+    "skipToContent": "Skip to content",
+    "breadcrumb": "Breadcrumb"
   },
   "Product": {
     "from": "from",
