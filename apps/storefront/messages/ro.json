@@ -224,6 +224,8 @@
     "emptyQuery": "Scrie un nume sau un cuvânt cheie.",
     "emptyQueryHint": "Poți porni de la una dintre disciplinele atelierului.",
     "suggestions": "Discipline",
+    "suggestionsLabel": "Sugestii de căutare",
+    "suggestionsCategory": "Categorie",
     "clear": "Șterge căutarea",
     "pagination": "Paginare căutare",
     "viewInShop": "Vezi în magazin, cu filtre",

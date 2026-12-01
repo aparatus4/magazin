@@ -224,6 +224,8 @@
     "emptyQuery": "Type a name or a keyword.",
     "emptyQueryHint": "You can start from one of the studio disciplines.",
     "suggestions": "Disciplines",
+    "suggestionsLabel": "Search suggestions",
+    "suggestionsCategory": "Category",
     "clear": "Clear search",
     "pagination": "Search pagination",
     "viewInShop": "View in the shop, with filters",

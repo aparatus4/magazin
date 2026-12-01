@@ -1733,6 +1733,76 @@ ol {
   font-weight: 500;
 }
 
+/* Typeahead wrapper: the input and its submit button stay one flex row, and the
+   suggestion list floats under the whole field (PLAN.md §9.5). */
+.search-field {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.search-field__list {
+  position: absolute;
+  top: calc(100% + 12px);
+  left: -16px;
+  right: -8px;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--paper);
+  box-shadow: 0 18px 40px rgba(22, 22, 19, 0.12);
+}
+
+.search-field__list[hidden] {
+  display: none;
+}
+
+.search-field__option button {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.search-field__option--active button,
+.search-field__option button:hover {
+  background: rgba(22, 22, 19, 0.06);
+}
+
+.search-field__title {
+  font-size: 0.86rem;
+  color: var(--ink);
+}
+
+.search-field__meta {
+  font-size: 0.68rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+@media (max-width: 640px) {
+  .search-field__list {
+    left: -8px;
+    right: -8px;
+  }
+}
+
 .shop-results {
   color: var(--muted);
   font-size: 0.8rem;

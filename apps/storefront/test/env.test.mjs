@@ -22,6 +22,7 @@ const validProduction = {
   WHATSAPP_BUSINESS_PHONE: "+40712345678",
   MESSENGER_PAGE_USERNAME: "forma.studio",
   MEILISEARCH_HOST: "https://search.forma.example",
+  MEILISEARCH_API_KEY: "ms_0123456789abcdef0123456789abcdef",
   NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: "pk_test_0123456789",
 };
 
@@ -63,6 +64,10 @@ test("accepts a complete production configuration", () => {
     messengerPage: "forma.studio",
   });
   assert.equal(env.search.meilisearchHost, "https://search.forma.example");
+  assert.equal(
+    env.search.meilisearchApiKey,
+    "ms_0123456789abcdef0123456789abcdef",
+  );
   assert.equal(env.publicStripeKey, "pk_test_0123456789");
 });
 
@@ -281,6 +286,40 @@ test("errors aggregate every problem instead of failing on the first", () => {
     assert.ok(error instanceof EnvironmentError);
     assert.ok(error.issues.length >= 3, `expected several issues, got ${error.issues.length}`);
   }
+});
+
+// --- search ----------------------------------------------------------------
+
+test("search needs both a host and a key; either alone is not a deployment", () => {
+  expectIssues(omit(validProduction, "MEILISEARCH_API_KEY"), "MEILISEARCH_API_KEY");
+
+  expectIssues(
+    { ...omit(validProduction, "MEILISEARCH_HOST"), MEILISEARCH_API_KEY: "ms_0123456789abcdef" },
+    "MEILISEARCH_API_KEY",
+  );
+});
+
+test("production rejects a placeholder Meilisearch key", () => {
+  expectIssues({ ...validProduction, MEILISEARCH_API_KEY: "placeholder-key-0123456789" }, "MEILISEARCH_API_KEY");
+});
+
+test("development treats a placeholder key as search disabled, not a crash", () => {
+  const env = parseDeploymentEnv(
+    { MEILISEARCH_HOST: "http://localhost:7700", MEILISEARCH_API_KEY: "placeholder-key-0123456789" },
+    { mode: "development" },
+  );
+
+  assert.equal(env.search.meilisearchHost, "http://localhost:7700");
+  assert.equal(env.search.meilisearchApiKey, null);
+});
+
+test("development accepts a real loopback Meilisearch key", () => {
+  const env = parseDeploymentEnv(
+    { MEILISEARCH_HOST: "http://localhost:7700", MEILISEARCH_API_KEY: "dev-key-0123456789" },
+    { mode: "development" },
+  );
+
+  assert.equal(env.search.meilisearchApiKey, "dev-key-0123456789");
 });
 
 test("the public subset exposes only browser-safe values", () => {

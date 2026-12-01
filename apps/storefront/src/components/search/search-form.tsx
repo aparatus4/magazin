@@ -1,10 +1,15 @@
 import { Search } from "lucide-react";
 import { getTranslations } from "next-intl/server";
+import { SearchField } from "./search-field";
 
 /**
  * The dedicated search form. It is a plain GET form so it works without
  * JavaScript, and it always submits to `/{locale}/search` (never `/shop`) so the
  * two result surfaces stay distinct (PLAN.md §4.6).
+ *
+ * The input itself is a small Client Component: it adds Meilisearch-backed
+ * suggestions over `GET /api/search` (PLAN.md §9.5) while leaving the form's
+ * no-JavaScript behaviour untouched.
  */
 export async function SearchForm({
   locale,
@@ -24,21 +29,12 @@ export async function SearchForm({
         role="search"
       >
         <Search size={16} strokeWidth={1.7} aria-hidden="true" />
-        <label className="visually-hidden" htmlFor="search-q">
-          {t("searchLabel")}
-        </label>
-        <input
-          id="search-q"
-          name="q"
-          type="search"
+        <SearchField
           defaultValue={defaultValue}
           placeholder={t("searchPlaceholder")}
-          maxLength={80}
-          autoComplete="off"
+          label={t("searchLabel")}
+          cta={t("searchCta")}
         />
-        <button className="shop-search__submit" type="submit">
-          {t("searchCta")}
-        </button>
       </form>
     </div>
   );

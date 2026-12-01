@@ -106,6 +106,64 @@ Catalogue data must never be fetched by a Client Component, and cart, customer,
 checkout, quote, and commission reads must not use `use cache` at all — they are
 per-customer and must stay uncached.
 
+## Search (Meilisearch)
+
+`src/lib/search/` is the whole search surface. The browser never holds a
+Meilisearch key; it calls `GET /api/search` and nothing else.
+
+| File | Responsibility |
+| --- | --- |
+| `documents.ts` | Pure document contract: the index name, settings, and the product/category → document builders. Importable by tests. |
+| `request.ts` | Pure request/DTO contract: bounded term and page size, hit validation, suggestion links. Importable by tests. |
+| `meilisearch.server.ts` | The only Meilisearch client. Reads the key through `getSearchConfig()`, fails soft. |
+| `sync.server.ts` | Reads the publishable Store API and replaces the document set. |
+| `components/search/search-field.tsx` | Client typeahead over `/api/search`; the plain GET form still works without JavaScript. |
+
+Routes:
+
+- `GET /api/search?q=<term>&limit=<1-10>` → `200 { query, available, reason,
+  total, tookMs, suggestions }`. A term under 2 characters answers with an empty
+  list; a malformed `limit` is `400`. Everything is `no-store` and `noindex`.
+- `POST /api/search/sync` → full catalogue resync. Signed exactly like
+  `/api/revalidate` (`x-forma-signature: sha256=<hex>` over the raw body with
+  `REVALIDATE_SECRET`), so the index cannot be rewritten anonymously.
+
+A degraded search answers `200` with `available: false` and a reason
+(`disabled`, `unreachable`, `unindexed`, `rejected`); the typeahead then stays
+closed and the catalogue page is unaffected. Search is never a launch
+dependency, but `verify:env` requires the host and key as a pair in production.
+
+Local instance (no Docker, no root):
+
+```bash
+# one-time, from https://github.com/meilisearch/meilisearch/releases
+curl -sL -o ~/.local/bin/meilisearch \
+  https://github.com/meilisearch/meilisearch/releases/latest/download/meilisearch-linux-amd64
+chmod +x ~/.local/bin/meilisearch
+
+meilisearch --db-path ~/.local/share/meilisearch/data.ms \
+  --http-addr 127.0.0.1:7700 --master-key "$MEILISEARCH_API_KEY" --no-analytics
+```
+
+Set `MEILISEARCH_HOST=http://localhost:7700` and a real `MEILISEARCH_API_KEY`
+(at least 16 bytes — Meilisearch rejects a shorter master key), then sync:
+
+```bash
+BODY='{"scope":"catalog"}'
+SIG=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$REVALIDATE_SECRET" | awk '{print $NF}')
+curl -X POST localhost:3000/api/search/sync \
+  -H 'content-type: application/json' -H "x-forma-signature: sha256=$SIG" -d "$BODY"
+```
+
+The report is `{ documents, products, categories, removed, tasks, target,
+durationMs }`. A sync replaces the whole set — unpublished products leave the
+index — and an over-limit catalogue fails loudly instead of indexing a subset.
+
+Only published products and their categories are indexed, from the same
+publishable Store API the pages use. Carts, customers, orders, quotes,
+commissions and private uploads have no document shape and must never gain one
+(PLAN.md §8.7).
+
 ## Environment
 
 `src/lib/env/schema.ts` is the single source of truth for configuration:

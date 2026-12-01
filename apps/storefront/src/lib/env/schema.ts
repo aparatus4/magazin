@@ -40,7 +40,7 @@ export interface DeploymentEnv {
   site: { siteUrl: string; assetBaseUrl: string };
   currency: { rate: number | null; rateDate: string | null };
   chat: { whatsappPhone: string | null; messengerPage: string | null };
-  search: { meilisearchHost: string | null };
+  search: { meilisearchHost: string | null; meilisearchApiKey: string | null };
   publicStripeKey: string | null;
 }
 
@@ -101,6 +101,7 @@ const shape = z.strictObject({
   WHATSAPP_BUSINESS_PHONE: optionalText,
   MESSENGER_PAGE_USERNAME: optionalText,
   MEILISEARCH_HOST: optionalText,
+  MEILISEARCH_API_KEY: optionalText,
   REVALIDATE_SECRET: optionalText,
 });
 
@@ -371,6 +372,24 @@ export function parseDeploymentEnv(
     httpsOnly: production,
   });
 
+  // Search is an enhancement, never a launch dependency: a missing host or key
+  // disables suggestions and leaves `/search` on the Store API path. A key is
+  // only meaningful with a host, and production needs real (non-placeholder)
+  // key material — Meilisearch rejects a master key shorter than 16 bytes.
+  let meiliApiKey: string | null = null;
+  const rawMeiliKey = env.MEILISEARCH_API_KEY;
+  if (rawMeiliKey) {
+    if (PLACEHOLDER_PATTERN.test(rawMeiliKey)) {
+      if (production) addIssue("MEILISEARCH_API_KEY", "still holds a placeholder value");
+    } else if (meiliUrl) {
+      meiliApiKey = rawMeiliKey;
+    } else {
+      addIssue("MEILISEARCH_API_KEY", "is set without MEILISEARCH_HOST");
+    }
+  } else if (production && meiliUrl) {
+    addIssue("MEILISEARCH_API_KEY", "is required when MEILISEARCH_HOST is set");
+  }
+
   // Server-only webhook signing key. Not returned from this function: it must
   // never reach a public DTO or a client bundle.
   const revalidateSecret = env.REVALIDATE_SECRET;
@@ -410,7 +429,10 @@ export function parseDeploymentEnv(
     site: { siteUrl, assetBaseUrl },
     currency: { rate, rateDate },
     chat: { whatsappPhone, messengerPage },
-    search: { meilisearchHost: meiliUrl ? meiliUrl.origin : null },
+    search: {
+      meilisearchHost: meiliUrl ? meiliUrl.origin : null,
+      meilisearchApiKey: meiliApiKey,
+    },
     publicStripeKey: stripeKey ?? null,
   };
 }

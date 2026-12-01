@@ -138,6 +138,27 @@ export function getRevalidateSecret(): string | null {
 }
 
 /**
+ * Server-only Meilisearch credentials, or null when search is not configured.
+ *
+ * Fails closed to "disabled" rather than throwing: suggestions are an
+ * enhancement, so a broken search configuration must not take a catalogue page
+ * down (the deploy gate `verify:env` reports it instead).
+ */
+export function getSearchConfig(): { host: string; apiKey: string } | null {
+  let search: DeploymentEnv["search"];
+  try {
+    search = parseCurrentEnv().search;
+  } catch (error) {
+    if (error instanceof EnvironmentError) return null;
+    throw error;
+  }
+
+  if (!search.meilisearchHost || !search.meilisearchApiKey) return null;
+
+  return { host: search.meilisearchHost, apiKey: search.meilisearchApiKey };
+}
+
+/**
  * Strict deployment check: every production requirement is enforced, including
  * the Medusa credentials and the age of the indicative EUR rate.
  *
