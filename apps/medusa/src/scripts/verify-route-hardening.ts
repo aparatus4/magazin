@@ -379,6 +379,30 @@ export default async function verifyRouteHardening({ container }: ExecArgs) {
     clientAddressKey("x".repeat(500)).length === 32,
   )
   assertEqual("a missing address falls back to one shared bucket", clientAddressKey(null), "unknown")
+
+  // Medusa ids are ULIDs (upper-case), so the fingerprint must keep case while
+  // ignoring the query string and trailing slashes.
+  const fpUpper = idempotencyFingerprint("POST", "/store/custom/commissions/com_01JABCDEF/assets/upload-intents", {})
+  const fpLower = idempotencyFingerprint("POST", "/store/custom/commissions/com_01jabcdef/assets/upload-intents", {})
+  assert("the fingerprint keeps the id's case", fpUpper !== fpLower)
+  assertEqual(
+    "the fingerprint ignores a query string and a trailing slash",
+    idempotencyFingerprint("POST", "/store/custom/commissions/?a=1", {}),
+    idempotencyFingerprint("POST", "/store/custom/commissions", {}),
+  )
+
+  // Any run of trailing slashes must still reach the route cap.
+  COMMISSION_BODY_PARSER_ROUTES.forEach((route, index) => {
+    const sample = BODY_CAP_SAMPLES[index]!
+    assert(`body cap ${index} matches the bare form`, route.matcher.test(sample), sample)
+    assert(`body cap ${index} matches a double trailing slash`, route.matcher.test(`${sample}//`), `${sample}//`)
+  })
+
+  assertEqual(
+    "an over-limit checkout is still outside the replay surface",
+    idempotencyAppliesTo("POST", "/store/custom/commissions/com_1/checkout/balance"),
+    false,
+  )
   assertEqual("the finalize body cap is 8kb", COMMISSION_BODY_LIMITS.finalize, "8kb")
   assertEqual(
     "the path normaliser keeps a bare root",

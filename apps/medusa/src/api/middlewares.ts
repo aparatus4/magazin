@@ -41,27 +41,27 @@ export const COMMISSION_STORE_ROUTE_MATCHER =
  */
 export const COMMISSION_BODY_PARSER_ROUTES = [
   {
-    matcher: /^\/store\/custom\/commissions\/?$/i,
+    matcher: /^\/store\/custom\/commissions(?:\/+)?$/i,
     methods: ["POST"],
     bodyParser: { sizeLimit: COMMISSION_BODY_LIMITS.create },
   },
   {
-    matcher: /^\/store\/custom\/commissions\/[^/]+\/assets\/upload-intents\/?$/i,
+    matcher: /^\/store\/custom\/commissions\/[^/]+\/assets\/upload-intents(?:\/+)?$/i,
     methods: ["POST"],
     bodyParser: { sizeLimit: COMMISSION_BODY_LIMITS["upload-intent"] },
   },
   {
-    matcher: /^\/store\/custom\/commissions\/[^/]+\/assets\/[^/]+\/finalize\/?$/i,
+    matcher: /^\/store\/custom\/commissions\/[^/]+\/assets\/[^/]+\/finalize(?:\/+)?$/i,
     methods: ["POST"],
     bodyParser: { sizeLimit: COMMISSION_BODY_LIMITS.finalize },
   },
   {
-    matcher: /^\/store\/custom\/commissions\/[^/]+\/checkout\/(?:deposit|balance)\/?$/i,
+    matcher: /^\/store\/custom\/commissions\/[^/]+\/checkout\/(?:deposit|balance)(?:\/+)?$/i,
     methods: ["POST"],
     bodyParser: { sizeLimit: COMMISSION_BODY_LIMITS.checkout },
   },
   {
-    matcher: /^\/store\/custom\/commissions\/[^/]+\/proof\/(?:approval|changes)\/?$/i,
+    matcher: /^\/store\/custom\/commissions\/[^/]+\/proof\/(?:approval|changes)(?:\/+)?$/i,
     methods: ["POST"],
     bodyParser: { sizeLimit: COMMISSION_BODY_LIMITS.proof },
   },

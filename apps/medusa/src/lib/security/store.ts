@@ -24,11 +24,12 @@ import {
  *
  * Two properties this file has to hold, both found in review:
  *
- * 1. **A fallback is sticky, not per call.** Choosing the store per operation
- *    let a claim land in Redis and its completion in memory, so the Redis key
- *    expired after 60 s and a legitimate retry was claimed fresh — a duplicate
- *    side effect, not just a split budget. On the first failure the process
- *    stays on memory for a minute, then re-probes.
+ * 1. **The two kinds of state have different failure modes.** A token bucket may
+ *    degrade to a per-process map (a local budget is still a budget, and a Redis
+ *    outage must not 500 a read). An idempotency claim may not: a claim Redis
+ *    knows about but this process does not would be claimed fresh on retry and
+ *    re-run the handler. So tokens fall back, claims fail closed with
+ *    `unavailable`.
  * 2. **A completion belongs to the claim that made it.** A handler that
  *    outlives the 60 s pending TTL lets a duplicate take the key; the first
  *    request's late release must not delete the second one's successful record.
@@ -54,6 +55,13 @@ export type IdempotencyOutcome =
   | { outcome: "inflight" }
   | { outcome: "reused" }
   | { outcome: "replay"; status: number; body: unknown }
+  /**
+   * The shared claim store could not be read. Replaying is only safe when the
+   * store is authoritative, so the caller refuses the mutation rather than
+   * guessing — a duplicate commission costs an artist's work, a 503 costs a
+   * retry.
+   */
+  | { outcome: "unavailable" }
 
 interface IdempotencyRecord {
   fingerprint: string
@@ -176,6 +184,31 @@ function pruneMemory(now: number) {
   trim(memoryTokens)
 }
 
+/**
+ * Writing through `Map.set` on an existing key keeps its original insertion
+ * position, so eviction by insertion order would drop the busiest bucket first
+ * and hand it a fresh burst. Every write deletes first so the order tracks use.
+ */
+function setMemoryValue(key: string, value: string, expiresAt: number) {
+  memoryValues.delete(key)
+  memoryValues.set(key, { value, expiresAt })
+}
+
+function setMemoryToken(key: string, state: TokenState) {
+  memoryTokens.delete(key)
+  memoryTokens.set(key, state)
+}
+
+function readMemoryValue(key: string): string | null {
+  const entry = memoryValues.get(key)
+  if (!entry) return null
+  if (entry.expiresAt <= Date.now()) {
+    memoryValues.delete(key)
+    return null
+  }
+  return entry.value
+}
+
 const memoryStore: Store = {
   async takeTokens(request) {
     const now = Date.now()
@@ -187,7 +220,7 @@ const memoryStore: Store = {
       request.windowMs,
       request.capacity,
     )
-    memoryTokens.set(request.key, decision.state)
+    setMemoryToken(request.key, decision.state)
     return { allowed: decision.allowed, retryAfterMs: decision.retryAfterMs }
   },
 
@@ -196,30 +229,26 @@ const memoryStore: Store = {
     pruneMemory(now)
     const existing = memoryValues.get(key)
     if (existing && existing.expiresAt > now) return false
-    memoryValues.set(key, { value, expiresAt: now + ttlMs })
+    setMemoryValue(key, value, now + ttlMs)
     return true
   },
 
   async read(key) {
-    const entry = memoryValues.get(key)
-    if (!entry) return null
-    if (entry.expiresAt <= Date.now()) {
-      memoryValues.delete(key)
-      return null
-    }
-    return entry.value
+    return readMemoryValue(key)
   },
 
   async complete(key, nonce, value, ttlMs) {
-    const current = await memoryStore.read(key)
+    // No `await` between the ownership check and the write: the Redis script is
+    // atomic, and a microtask gap here would let an expired record be replaced.
+    const current = readMemoryValue(key)
     if (current === null || !ownsClaim(current, nonce)) return false
     pruneMemory(Date.now())
-    memoryValues.set(key, { value, expiresAt: Date.now() + ttlMs })
+    setMemoryValue(key, value, Date.now() + ttlMs)
     return true
   },
 
   async remove(key, nonce) {
-    const current = await memoryStore.read(key)
+    const current = readMemoryValue(key)
     if (current === null || !ownsClaim(current, nonce)) return false
     memoryValues.delete(key)
     return true
@@ -311,7 +340,6 @@ function createRedisStore(redisUrl: string): Store {
 
 let store: Store | null = null
 let lastDegradedAt = 0
-let fallbackUntil = 0
 
 function degraded(code: string) {
   const now = Date.now()
@@ -336,25 +364,57 @@ function activeStore(): Store {
 }
 
 /**
- * Runs one operation against Redis, falling back to memory on any failure.
- *
- * The fallback is latched for a minute rather than chosen per call: a claim and
- * its completion must land in the same store, or a legitimate retry after the
- * Redis key's pending TTL expires is treated as fresh and re-runs the handler.
- * After the minute the next call probes Redis again.
+ * Token buckets may fall back to memory: a per-process budget is still a budget,
+ * and a Redis outage must not turn a metered route into a 500.
  */
 async function run<T>(operation: (target: Store) => Promise<T>): Promise<T> {
   const primary = activeStore()
   if (primary === memoryStore) return operation(memoryStore)
-  if (fallbackUntil > Date.now()) return operation(memoryStore)
 
   try {
     return await operation(primary)
   } catch {
-    fallbackUntil = Date.now() + 60_000
     degraded("SECURITY_STORE_UNAVAILABLE")
     return operation(memoryStore)
   }
+}
+
+/**
+ * Idempotency may **not** fall back to memory.
+ *
+ * A claim that Redis knows about but this process does not would be claimed
+ * fresh from a local map on retry and re-run the handler — a duplicate
+ * commission. Latching the fallback only moved the window: an unrelated failure
+ * put every later claim on memory for a minute, including a retry of a claim
+ * that was still live in Redis. So a failed idempotency read fails closed
+ * instead, and the caller answers 503 with `Retry-After`. When Redis is down
+ * Medusa's workflow engine is down too, so nothing is being refused that could
+ * have run.
+ */
+async function runStrict<T>(operation: (target: Store) => Promise<T>): Promise<T> {
+  const primary = activeStore()
+  if (primary === memoryStore) {
+    // No Redis configured at all (a unit-test or a single-process CLI): the
+    // memory store is the only store and is authoritative for this process.
+    return operation(memoryStore)
+  }
+  return operation(primary)
+}
+
+/** Best-effort write once the response is already on the wire. */
+async function runWrite<T>(operation: (target: Store) => Promise<T>): Promise<T | null> {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      return await runStrict(operation)
+    } catch {
+      if (attempt === 2) {
+        degraded("IDEMPOTENCY_RECORD_WRITE_FAILED")
+        return null
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+  }
+  return null
 }
 
 // ---------------------------------------------------------------------------
@@ -387,13 +447,21 @@ export async function claimIdempotency(input: {
   const nonce = randomBytes(12).toString("hex")
   const pending: IdempotencyRecord = { fingerprint: input.fingerprint, state: "pending" }
 
-  const claimed = await run((target) =>
-    target.claim(storageKey, encode(nonce, pending), IDEMPOTENCY_INFLIGHT_TTL_MS),
-  )
+  let claimed: boolean
+  let stored: string | null
+
+  try {
+    claimed = await runStrict((target) =>
+      target.claim(storageKey, encode(nonce, pending), IDEMPOTENCY_INFLIGHT_TTL_MS),
+    )
+    stored = claimed ? null : await runStrict((target) => target.read(storageKey))
+  } catch {
+    degraded("SECURITY_STORE_UNAVAILABLE")
+    return { outcome: "unavailable" }
+  }
 
   if (claimed) return { outcome: "fresh", nonce }
 
-  const stored = await run((target) => target.read(storageKey))
   const record = decode(stored)
 
   // A row we cannot read: treat as in flight so the client retries rather than
@@ -424,7 +492,7 @@ export async function completeIdempotency(input: {
     body: input.body,
   }
 
-  return run((target) =>
+  const written = await runWrite((target) =>
     target.complete(
       idempotencyStorageKey(input.customerId, input.key),
       input.nonce,
@@ -432,6 +500,7 @@ export async function completeIdempotency(input: {
       IDEMPOTENCY_RESULT_TTL_MS,
     ),
   )
+  return written === true
 }
 
 /**
@@ -446,9 +515,10 @@ export async function releaseIdempotency(input: {
   key: string
   nonce: string
 }): Promise<boolean> {
-  return run((target) =>
+  const removed = await runWrite((target) =>
     target.remove(idempotencyStorageKey(input.customerId, input.key), input.nonce),
   )
+  return removed === true
 }
 
 function encode(nonce: string, record: IdempotencyRecord): string {
@@ -457,10 +527,13 @@ function encode(nonce: string, record: IdempotencyRecord): string {
 
 function decode(value: string | null): IdempotencyRecord | null {
   if (!value) return null
-  const separator = value.indexOf("|")
-  if (separator <= 0) return null
+  // A record written before the per-claim nonce was introduced is bare JSON. It
+  // is read (and replayed) but never matched by `complete`/`remove`, which is
+  // the correct outcome: nothing can claim to own it.
+  const separator = value.startsWith("{") ? -1 : value.indexOf("|")
+  if (separator === 0) return null
   try {
-    const parsed: unknown = JSON.parse(value.slice(separator + 1))
+    const parsed: unknown = JSON.parse(separator < 0 ? value : value.slice(separator + 1))
     if (typeof parsed !== "object" || parsed === null) return null
     const record = parsed as Partial<IdempotencyRecord>
     if (typeof record.fingerprint !== "string") return null
@@ -475,7 +548,6 @@ function decode(value: string | null): IdempotencyRecord | null {
 export async function resetSecurityStoreForTesting(): Promise<void> {
   const current = store
   store = null
-  fallbackUntil = 0
   if (current && current !== memoryStore) {
     try {
       await current.close()

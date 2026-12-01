@@ -345,8 +345,21 @@ export function idempotencyFingerprint(
   path: string,
   body: unknown,
 ): string {
-  const material = `${method.toUpperCase()}\n${normalisePath(path)}\n${stableStringify(body ?? null)}`
+  const material = `${method.toUpperCase()}\n${fingerprintPath(path)}\n${stableStringify(body ?? null)}`
   return createHash("sha256").update(material).digest("hex")
+}
+
+/**
+ * The fingerprint's view of the path: query and trailing slashes are noise, but
+ * case is not. Medusa ids are ULIDs (upper-case Crockford base32), so folding
+ * case here would make `.../com_01J...` and `.../com_01j...` share one
+ * fingerprint — a replay could then answer for a different resource — and would
+ * change every stored fingerprint at deploy time.
+ */
+export function fingerprintPath(path: string): string {
+  const withoutQuery = path.split("?")[0] ?? ""
+  const trimmed = withoutQuery.replace(/\/+$/, "")
+  return trimmed.length === 0 ? "/" : trimmed
 }
 
 /**

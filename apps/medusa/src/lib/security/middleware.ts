@@ -277,6 +277,20 @@ export async function commissionIdempotencyGuard(
       )
       return
     }
+    case "unavailable": {
+      // Fail closed: without the shared claim store a retry cannot be
+      // distinguished from a new request, and re-running a create is worse than
+      // asking the client to retry.
+      res.setHeader("Retry-After", "5")
+      sendRefusal(
+        res,
+        503,
+        "service_unavailable",
+        "IDEMPOTENCY_UNAVAILABLE",
+        "Idempotent request handling is temporarily unavailable; retry shortly",
+      )
+      return
+    }
     case "inflight": {
       res.setHeader("Retry-After", String(Math.ceil(IDEMPOTENCY_INFLIGHT_TTL_MS / 60000) * 60))
       sendRefusal(
