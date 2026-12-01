@@ -584,7 +584,10 @@ class CommissionsModuleService extends MedusaService({
       expected_aggregate_version: number
       to_status: CommissionStatus
       actor: CommissionActor
+      /** Customer-visible message recorded on the event. */
       reason?: string | null
+      /** Staff-only note; never part of the customer DTO. */
+      private_note?: string | null
       proof_revision?: number | null
     },
     @MedusaContext() context: Context<EntityManager> = {}
@@ -600,7 +603,10 @@ class CommissionsModuleService extends MedusaService({
       expected_aggregate_version: number
       to_status: CommissionStatus
       actor: CommissionActor
+      /** Customer-visible message recorded on the event. */
       reason?: string | null
+      /** Staff-only note; never part of the customer DTO. */
+      private_note?: string | null
       proof_revision?: number | null
     },
     @MedusaContext() context: Context<EntityManager> = {}
@@ -669,6 +675,7 @@ class CommissionsModuleService extends MedusaService({
         aggregateVersion: nextVersion,
         proofRevision: current.proof_revision,
         message: input.reason ?? null,
+        privateNote: input.private_note ?? null,
       },
       context
     )
@@ -1644,7 +1651,10 @@ class CommissionsModuleService extends MedusaService({
         actor: input.actor,
         aggregateVersion: commission.aggregate_version,
         proofRevision: commission.proof_revision,
-        message: input.note ?? null,
+        // A staff accountability note is internal: the customer timeline shows
+        // `public_message`, which this action deliberately leaves empty.
+        message: null,
+        privateNote: input.note ?? null,
       },
       context
     )
@@ -1704,7 +1714,10 @@ class CommissionsModuleService extends MedusaService({
         actor: input.actor,
         aggregateVersion: commission.aggregate_version,
         proofRevision: commission.proof_revision,
-        message: input.note ?? null,
+        // A staff accountability note is internal: the customer timeline shows
+        // `public_message`, which this action deliberately leaves empty.
+        message: null,
+        privateNote: input.note ?? null,
       },
       context
     )

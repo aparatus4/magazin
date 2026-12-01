@@ -27,7 +27,7 @@ export async function POST(req: MedusaRequest, res: MedusaResponse): Promise<voi
         assigned_user_id: body.assigned_user_id,
         expected_aggregate_version: body.expected_aggregate_version,
         actor,
-        reason: body.reason ?? null,
+        reason: body.private_note ?? null,
       },
     })
 

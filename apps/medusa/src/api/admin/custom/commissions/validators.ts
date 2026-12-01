@@ -22,7 +22,14 @@ export const AdminTransitionBodySchema = z
     expected_status: CommissionStatusSchema,
     expected_aggregate_version: z.number().int().positive(),
     to_status: CommissionStatusSchema,
-    reason: z.string().trim().max(500).nullish(),
+    /**
+     * Two audiences, two fields. `customer_message` lands on the customer
+     * timeline; `private_note` is staff-only. A single `reason` field that meant
+     * "private" on one route and "public" on another is how an internal remark
+     * ends up in front of a customer.
+     */
+    customer_message: z.string().trim().max(500).nullish(),
+    private_note: z.string().trim().max(500).nullish(),
     /** Required by the proof edges; ignored elsewhere. */
     proof_revision: z.number().int().positive().nullish(),
   })
@@ -32,9 +39,10 @@ export const AdminPriceBodySchema = SetCommissionPriceSchema
 
 export const AdminProofBodySchema = z
   .object({
-    // A proof can only be sent from these two states; the workflow re-checks
-    // against the row it reads, so this is the early, friendly refusal.
-    expected_status: z.enum(["sculpting", "changes_requested"]),
+    // Only `sculpting` exits directly to `proof_sent`: after changes are
+    // requested the state machine goes `changes_requested>sculpting` first, so
+    // accepting that status here would only ever reach `UNGUARDED_TRANSITION`.
+    expected_status: z.enum(["sculpting"]),
     expected_aggregate_version: z.number().int().positive(),
     asset_id: z.string().trim().min(1).max(128),
   })
@@ -45,7 +53,8 @@ export const AdminAssignBodySchema = z
     /** `null` clears the assignment. */
     assigned_user_id: z.string().trim().min(1).max(128).nullable(),
     expected_aggregate_version: z.number().int().positive(),
-    reason: z.string().trim().max(500).nullish(),
+    /** Staff-only note on the assignment event; same name as the transition route. */
+    private_note: z.string().trim().max(500).nullish(),
   })
   .strict()
 

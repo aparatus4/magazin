@@ -25,7 +25,10 @@ export type TransitionCommissionWorkflowInput = {
   expected_aggregate_version: number
   to_status: CommissionStatus
   actor: CommissionActor
+  /** Customer-visible message on the event (proof notes, reassurance). */
   reason?: string | null
+  /** Staff-only note on the event; never part of the customer DTO. */
+  private_note?: string | null
   /** Required for `proof_sent>approved` / `proof_sent>changes_requested`. */
   proof_revision?: number | null
 }
@@ -64,6 +67,7 @@ const transitionStep = createStep(
         to_status: input.to_status,
         actor: input.actor,
         reason: input.reason ?? null,
+        private_note: input.private_note ?? null,
         proof_revision: input.proof_revision ?? null,
       })
     return new StepResponse(result)

@@ -154,6 +154,7 @@ export default async function verifyStaffAccess({ container }: ExecArgs) {
       .whereLike("email", `${EMAIL_PREFIX}%`)
     const userIds = users.map((row) => row.id)
     if (userIds.length > 0) {
+      await knex("api_key").whereIn("created_by", userIds).del()
       await knex("staff_role_assignment").whereIn("user_id", userIds).del()
       // The auth identity points at the user through `app_metadata.user_id`; it is
       // not a FK, so it has to be resolved explicitly.
@@ -356,6 +357,37 @@ export default async function verifyStaffAccess({ container }: ExecArgs) {
   })
   assertEqual("re-granting the same role is idempotent", repeat.id, adminGrant.id)
 
+  // The partial unique index aborts the loser's transaction, so the idempotent
+  // re-read has to happen outside it. Two parallel grants must both resolve to
+  // the winner's row rather than surfacing a driver error.
+  const [raceA, raceB] = await Promise.all([
+    staffAccess.grantRole({
+      user_id: opsUser.id,
+      role: "artist",
+      granted_by: "verify:staff-access",
+      reason: "race a",
+    }),
+    staffAccess.grantRole({
+      user_id: opsUser.id,
+      role: "artist",
+      granted_by: "verify:staff-access",
+      reason: "race b",
+    }),
+  ])
+  assertEqual("two concurrent grants agree on one row", raceA.id, raceB.id)
+  assertEqual(
+    "the race leaves one active artist grant, not two",
+    (await staffAccess.listActiveRoles(opsUser.id)).filter((role: string) => role === "artist")
+      .length,
+    1
+  )
+  await staffAccess.revokeRole({
+    user_id: opsUser.id,
+    role: "artist",
+    revoked_by: "verify:staff-access",
+    reason: "race cleanup",
+  })
+
   await expectRefusal(
     "an unknown role is refused",
     () =>
@@ -497,16 +529,33 @@ export default async function verifyStaffAccess({ container }: ExecArgs) {
     plain: await login(plainUser),
   }
 
+  // A secret API key authenticates as the key, not the user: Medusa sets
+  // `actor_type: "api-key"` and the key id as the actor. The guard has to
+  // resolve the key's creator before it can read a role, so the matrix proves
+  // both halves — the creator's roles authorize the call, and the event names
+  // the creator rather than the key.
+  const apiKeyService = container.resolve(Modules.API_KEY) as any
+  const [adminKey] = await apiKeyService.createApiKeys([
+    { title: `${EMAIL_PREFIX}${run} admin key`, type: "secret", created_by: adminUser.id },
+  ])
+  const [plainKey] = await apiKeyService.createApiKeys([
+    { title: `${EMAIL_PREFIX}${run} plain key`, type: "secret", created_by: plainUser.id },
+  ])
+  const basic = (token: string) => `Basic ${Buffer.from(`${token}:`).toString("base64")}`
+
   const call = async (input: {
     method: string
     path: string
     token?: string
+    /** Full Authorization value, for the `Basic <secret key>` shape. */
+    authHeader?: string
     origin?: string | null
     body?: unknown
     rawBody?: string
   }): Promise<HttpResult> => {
     const headers: Record<string, string> = { "content-type": "application/json" }
-    if (input.token) headers.authorization = `Bearer ${input.token}`
+    if (input.authHeader) headers.authorization = input.authHeader
+    else if (input.token) headers.authorization = `Bearer ${input.token}`
     if (input.origin !== undefined && input.origin !== null) headers.origin = input.origin
 
     const response = await fetch(`${baseUrl}${input.path}`, {
@@ -566,6 +615,20 @@ export default async function verifyStaffAccess({ container }: ExecArgs) {
     })
     assertEqual("a user with no staff role is 403", noRole.status, 403)
     assertEqual("the refusal says FORBIDDEN_ROLE", codeOf(noRole), "FORBIDDEN_ROLE")
+
+    const keyList = await call({
+      method: "GET",
+      path: "/admin/custom/commissions?limit=1",
+      authHeader: basic(adminKey.token),
+    })
+    assertEqual("a secret API key acts as its creator and may read", keyList.status, 200)
+
+    const plainKeyList = await call({
+      method: "GET",
+      path: "/admin/custom/commissions?limit=1",
+      authHeader: basic(plainKey.token),
+    })
+    assertEqual("a key whose creator has no role is 403", plainKeyList.status, 403)
 
     // 3. Reads.
     const list = await call({
@@ -637,7 +700,7 @@ export default async function verifyStaffAccess({ container }: ExecArgs) {
       body: {
         assigned_user_id: artistUser.id,
         expected_aggregate_version: 1,
-        reason: "matrix fixture",
+        private_note: "matrix fixture",
       },
     })
     assertEqual("ops may assign", assigned.status, 200)
@@ -770,11 +833,23 @@ export default async function verifyStaffAccess({ container }: ExecArgs) {
         expected_status: "brief_received",
         expected_aggregate_version: 3,
         to_status: "review",
-        reason: "triage",
+        customer_message: "Your brief is in review",
       },
     })
     assertEqual("artist may triage a brief", artistTriage.status, 200)
     assertEqual("the row moved to review", (artistTriage.body?.commission as Json)?.status, "review")
+    const triageEvent = (
+      ((artistTriage.body?.commission as Json)?.events ?? []) as Array<{
+        event_type?: string
+        public_message?: string | null
+        private_note?: string | null
+      }>
+    ).find((event) => event.event_type === "status:review")
+    assertEqual(
+      "a customer message reaches the public field",
+      triageEvent?.public_message,
+      "Your brief is in review"
+    )
 
     const artistQuote = await call({
       method: "POST",
@@ -797,10 +872,24 @@ export default async function verifyStaffAccess({ container }: ExecArgs) {
         expected_status: "review",
         expected_aggregate_version: 4,
         to_status: "quote_sent",
+        private_note: "internal: deposit call booked for Tuesday",
       },
     })
     assertEqual("finance may send a quote", financeQuote.status, 200)
     assertEqual("the row moved to quote_sent", (financeQuote.body?.commission as Json)?.status, "quote_sent")
+    const quoteEvent = (
+      ((financeQuote.body?.commission as Json)?.events ?? []) as Array<{
+        event_type?: string
+        public_message?: string | null
+        private_note?: string | null
+      }>
+    ).find((event) => event.event_type === "status:quote_sent")
+    assertEqual(
+      "a staff note stays out of the customer field",
+      quoteEvent?.private_note,
+      "internal: deposit call booked for Tuesday"
+    )
+    assertEqual("the public field is empty for a staff-only note", quoteEvent?.public_message, null)
 
     const staleTransition = await call({
       method: "POST",
@@ -852,6 +941,22 @@ export default async function verifyStaffAccess({ container }: ExecArgs) {
       },
     })
     assertEqual("finance may not send a proof", financeProof.status, 403)
+
+    const proofFromChanges = await call({
+      method: "POST",
+      path: path("/proof"),
+      token: tokens.artist,
+      body: {
+        expected_status: "changes_requested",
+        expected_aggregate_version: 5,
+        asset_id: "asset_missing",
+      },
+    })
+    assertEqual(
+      "a proof cannot be sent straight from changes_requested",
+      proofFromChanges.status,
+      400
+    )
 
     const artistProof = await call({
       method: "POST",
@@ -954,7 +1059,7 @@ export default async function verifyStaffAccess({ container }: ExecArgs) {
         body: {
           assigned_user_id: null,
           expected_aggregate_version: 5,
-          reason: "unassign via the allowlisted admin origin",
+          private_note: "unassign via the allowlisted admin origin",
         },
       })
       assertEqual("the allowlisted admin Origin is accepted", allowedOrigin.status, 200)
@@ -972,6 +1077,43 @@ export default async function verifyStaffAccess({ container }: ExecArgs) {
       })
       assertEqual("admin may clear an assignment", unassign.status, 200)
     }
+
+    // 9. A key-driven mutation is attributed to the key's creator.
+    const viaKey = await call({
+      method: "POST",
+      path: path("/assign"),
+      authHeader: basic(adminKey.token),
+      body: {
+        assigned_user_id: artistUser.id,
+        expected_aggregate_version: 6,
+        private_note: "assigned by automation",
+      },
+    })
+    assertEqual("an API key may mutate as its creator", viaKey.status, 200)
+    const keyEvent = (
+      ((viaKey.body?.commission as Json)?.events ?? []) as Array<{
+        event_type?: string
+        private_note?: string | null
+        actor_id?: string | null
+      }>
+    ).find(
+      (event) =>
+        event.event_type === "assignment:assigned" &&
+        event.private_note === "assigned by automation"
+    )
+    assertEqual(
+      "the event names the creator, not the key",
+      keyEvent?.actor_id,
+      adminUser.id
+    )
+
+    const keyUnassign = await call({
+      method: "POST",
+      path: path("/assign"),
+      authHeader: basic(adminKey.token),
+      body: { assigned_user_id: null, expected_aggregate_version: 7 },
+    })
+    assertEqual("the key can clear the assignment too", keyUnassign.status, 200)
   } finally {
     await purgeFixtures()
   }

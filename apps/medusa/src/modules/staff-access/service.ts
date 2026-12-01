@@ -102,6 +102,31 @@ function isUniqueViolation(error: unknown): boolean {
   return false
 }
 
+/**
+ * A duplicate active grant, however the error reaches us.
+ *
+ * Medusa's `dbErrorMapper` replaces a raw 23505 with a `MedusaError` whose type
+ * is `invalid_data` and whose message is "<model> with <fields> already exists",
+ * so a driver-code check alone silently misses it — which is what the
+ * concurrent-grant probe caught. Both shapes are accepted; the message test is
+ * narrow to this table's create (a validation refusal never says "already
+ * exists"), so it cannot mask a real input error.
+ */
+function isDuplicateGrant(error: unknown): boolean {
+  if (isUniqueViolation(error)) return true
+  const candidate = error as {
+    __isMedusaError?: unknown
+    type?: unknown
+    message?: unknown
+  }
+  return (
+    candidate?.__isMedusaError === true &&
+    candidate.type === "invalid_data" &&
+    typeof candidate.message === "string" &&
+    /already exists/i.test(candidate.message)
+  )
+}
+
 type InjectedDependencies = {
   baseRepository: any
   staffRoleAssignmentRepository: any
@@ -221,7 +246,28 @@ class StaffAccessModuleService extends MedusaService({
     input: GrantStaffRoleInput,
     @MedusaContext() context: Context<EntityManager> = {}
   ): Promise<StaffRoleAssignmentRow> {
-    return await this.grantRole_(input, context)
+    try {
+      return await this.grantRole_(input, context)
+    } catch (error) {
+      // A concurrent duplicate aborts the insert's transaction. The re-read has
+      // to happen out here, on a usable connection: inside the aborted
+      // transaction every statement answers 25P02 "current transaction is
+      // aborted", so the idempotent answer would be unreachable and the caller
+      // would see a driver error instead of the row that won the race.
+      if (isDuplicateGrant(error)) {
+        const role = assertKnownRole(input.role)
+        const user_id = typeof input.user_id === "string" ? input.user_id.trim() : ""
+        if (user_id.length > 0) {
+          const raced: StaffRoleAssignmentRow[] =
+            await this.staffRoleAssignmentRepository_.find(
+              { where: { user_id, role, revoked_at: null }, options: { limit: 1 } },
+              context
+            )
+          if (raced.length > 0) return raced[0]
+        }
+      }
+      throw error
+    }
   }
 
   @InjectTransactionManager()
@@ -248,34 +294,22 @@ class StaffAccessModuleService extends MedusaService({
       )
     if (existing.length > 0) return existing[0]
 
-    try {
-      const [created] = await this.staffRoleAssignmentRepository_.create(
-        [
-          {
-            user_id,
-            role,
-            granted_by: input.granted_by.trim(),
-            grant_reason: optionalReason(input.reason),
-            granted_at: new Date(),
-            revoked_at: null,
-            revoked_by: null,
-            revoke_reason: null,
-          },
-        ],
-        context
-      )
-      return created
-    } catch (error) {
-      if (isUniqueViolation(error)) {
-        const raced: StaffRoleAssignmentRow[] =
-          await this.staffRoleAssignmentRepository_.find(
-            { where: { user_id, role, revoked_at: null }, options: { limit: 1 } },
-            context
-          )
-        if (raced.length > 0) return raced[0]
-      }
-      throw error
-    }
+    const [created] = await this.staffRoleAssignmentRepository_.create(
+      [
+        {
+          user_id,
+          role,
+          granted_by: input.granted_by.trim(),
+          grant_reason: optionalReason(input.reason),
+          granted_at: new Date(),
+          revoked_at: null,
+          revoked_by: null,
+          revoke_reason: null,
+        },
+      ],
+      context
+    )
+    return created
   }
 
   @InjectManager()
