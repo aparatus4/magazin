@@ -388,8 +388,9 @@ function degraded(code: string) {
   const now = Date.now()
   if (now - lastDegradedAt < 60_000) return
   lastDegradedAt = now
-  // Code only: no URL, no key, no token ever reaches the log.
-  console.warn(`[security] ${code} — rate limits and idempotency fall back to process memory.`)
+  // Code only: no URL, no key, no token ever reaches the log. The two halves of
+  // this store fail differently, so the message names only the one that degrades.
+  console.warn(`[security] ${code} — rate limits fall back to process memory; idempotency claims fail closed.`)
 }
 
 function activeStore(): Store {
