@@ -6,6 +6,8 @@ import {
   categoryTag,
   categoryTags,
   collectTags,
+  collectionTag,
+  collectionTags,
   isSafeHandle,
   productTag,
   productTags,
@@ -66,6 +68,42 @@ test("collectTags dedupes and keeps catalogue-wide tags first", () => {
 
 test("collectTags throws on an unsafe handle rather than inventing a tag", () => {
   assert.throws(() => collectTags({ productHandles: ["Not A Slug"] }));
+});
+
+// --- collections ----------------------------------------------------------
+
+test("collection tags are namespaced and carry the catalogue tag", () => {
+  assert.equal(collectionTag("ready-to-ship"), "medusa:collection:ready-to-ship");
+  assert.deepEqual(collectionTags("ready-to-ship"), [
+    CATALOG_TAG,
+    "medusa:collection:ready-to-ship",
+  ]);
+});
+
+test("collection handles are validated like every other tag input", () => {
+  assert.throws(() => collectionTag("Ready To Ship"));
+  assert.throws(() => collectionTags(""));
+});
+
+test("collectTags includes collections and still dedupes", () => {
+  const tags = collectTags({
+    collectionHandles: ["ready-to-ship", "ready-to-ship"],
+    catalog: true,
+  });
+
+  assert.deepEqual(tags, [CATALOG_TAG, "medusa:collection:ready-to-ship"]);
+});
+
+test("a collections-only invalidation request is accepted", () => {
+  const parsed = revalidateRequestSchema.safeParse({
+    collectionHandles: ["ready-to-ship"],
+  });
+
+  assert.equal(parsed.success, true);
+});
+
+test("collectTags throws on an unsafe collection handle", () => {
+  assert.throws(() => collectTags({ collectionHandles: ["Ready To Ship"] }));
 });
 
 // --- request schema -------------------------------------------------------

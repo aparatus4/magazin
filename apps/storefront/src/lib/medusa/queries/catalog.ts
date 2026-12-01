@@ -6,6 +6,7 @@ import {
   CATALOG_TAG,
   REGION_TAG,
   categoryTags,
+  collectionTags,
   productTags,
 } from "../cache-tags";
 
@@ -35,6 +36,8 @@ const PRODUCT_FIELDS = [
 ].join(",");
 
 const CATEGORY_FIELDS = "id,name,handle,description,parent_category_id,rank";
+
+const COLLECTION_FIELDS = "id,title,handle,metadata";
 
 export async function getRomaniaRegion(): Promise<HttpTypes.StoreRegion | null> {
   "use cache";
@@ -88,12 +91,44 @@ export async function getCategoryByHandle(
   return product_categories[0] ?? null;
 }
 
+export async function listCollections(): Promise<HttpTypes.StoreCollection[]> {
+  "use cache";
+  cacheLife("hours");
+  cacheTag(CATALOG_TAG);
+
+  const sdk = getMedusaClient();
+  const { collections } = await sdk.store.collection.list({
+    limit: 100,
+    fields: COLLECTION_FIELDS,
+  });
+
+  return collections;
+}
+
+export async function getCollectionByHandle(
+  handle: string,
+): Promise<HttpTypes.StoreCollection | null> {
+  "use cache";
+  cacheLife("hours");
+  cacheTag(...collectionTags(handle));
+
+  const sdk = getMedusaClient();
+  const { collections } = await sdk.store.collection.list({
+    handle,
+    limit: 1,
+    fields: COLLECTION_FIELDS,
+  });
+
+  return collections[0] ?? null;
+}
+
 export interface ProductListOptions {
   regionId: string;
   limit?: number;
   offset?: number;
   query?: string;
   categoryId?: string;
+  collectionId?: string;
 }
 
 export async function listProducts({
@@ -102,6 +137,7 @@ export async function listProducts({
   offset = 0,
   query,
   categoryId,
+  collectionId,
 }: ProductListOptions): Promise<HttpTypes.StoreProductListResponse> {
   "use cache";
   cacheLife("hours");
@@ -116,6 +152,7 @@ export async function listProducts({
     fields: PRODUCT_FIELDS,
     ...(query ? { q: query } : {}),
     ...(categoryId ? { category_id: [categoryId] } : {}),
+    ...(collectionId ? { collection_id: [collectionId] } : {}),
   });
 }
 

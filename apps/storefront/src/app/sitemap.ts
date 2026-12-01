@@ -5,6 +5,7 @@ import { routing } from "@/i18n/routing";
 import { CATEGORY_HANDLES } from "@/lib/catalog/categories";
 import {
   getRomaniaRegion,
+  listCollections,
   listProducts,
   listTopLevelCategories,
 } from "@/lib/medusa/queries/catalog";
@@ -12,6 +13,7 @@ import {
 const STATIC_PATHS = [
   { path: "", changeFrequency: "weekly", priority: 1 },
   { path: "/shop", changeFrequency: "daily", priority: 0.9 },
+  { path: "/collections", changeFrequency: "weekly", priority: 0.7 },
   { path: "/portrait-studio", changeFrequency: "monthly", priority: 0.8 },
   { path: "/custom-printing", changeFrequency: "monthly", priority: 0.8 },
   { path: "/projects", changeFrequency: "monthly", priority: 0.6 },
@@ -78,6 +80,23 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     }
   } catch (cause) {
     console.error("[storefront] Sitemap categories unavailable.", cause);
+  }
+
+  try {
+    const collections = await listCollections();
+
+    for (const collection of collections) {
+      if (!collection.handle) continue;
+
+      entries.push(
+        ...localizedEntries(siteUrl, `/collections/${collection.handle}`, {
+          changeFrequency: "weekly",
+          priority: 0.7,
+        }),
+      );
+    }
+  } catch (cause) {
+    console.error("[storefront] Sitemap collections unavailable.", cause);
   }
 
   try {

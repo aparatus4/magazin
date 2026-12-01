@@ -185,6 +185,18 @@
     "error": "Magazinul nu poate fi încărcat acum.",
     "results": "{count, plural, =0 {Niciun produs} one {Un produs} few {# produse} other {# produse}}"
   },
+  "Collections": {
+    "label": "Colecții",
+    "title": "Selecții <em>curate</em>.",
+    "copy": "Grupări editoriale din catalog, fiecare cu produse reale. Disponibilitatea și termenele vin din stoc, nu din etichete.",
+    "metaDescription": "Colecțiile FORMA: selecții editoriale din catalogul de obiecte imprimate 3D, cu disponibilitate reală și prețuri în RON.",
+    "empty": "Nicio colecție nu este publicată încă.",
+    "emptyProducts": "Această colecție nu are încă produse publicate.",
+    "error": "Colecția nu poate fi încărcată acum.",
+    "results": "{count, plural, =0 {Niciun produs} one {Un produs} few {# produse} other {# produse}}",
+    "browse": "Vezi toate colecțiile",
+    "allProducts": "Toate obiectele"
+  },
   "ProductPage": {
     "back": "Toate obiectele",
     "detailsLabel": "Detalii",

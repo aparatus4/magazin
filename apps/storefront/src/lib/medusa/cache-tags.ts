@@ -34,6 +34,9 @@ export const productTag = (handle: string) =>
 export const categoryTag = (handle: string) =>
   `medusa:category:${requireHandle("category", handle)}`;
 
+export const collectionTag = (handle: string) =>
+  `medusa:collection:${requireHandle("collection", handle)}`;
+
 /**
  * Tags for a product read: the product itself plus the list-level tag so a
  * catalogue-wide change (new product, price re-seed) also clears it.
@@ -45,10 +48,16 @@ export const categoryTags = (handle: string): string[] => [
   categoryTag(handle),
 ];
 
+export const collectionTags = (handle: string): string[] => [
+  CATALOG_TAG,
+  collectionTag(handle),
+];
+
 /** Deduplicated, order-stable tag list for a revalidation request. */
 export function collectTags(input: {
   productHandles?: string[];
   categoryHandles?: string[];
+  collectionHandles?: string[];
   catalog?: boolean;
   region?: boolean;
 }): string[] {
@@ -59,6 +68,7 @@ export function collectTags(input: {
 
   for (const handle of input.productHandles ?? []) tags.push(productTag(handle));
   for (const handle of input.categoryHandles ?? []) tags.push(categoryTag(handle));
+  for (const handle of input.collectionHandles ?? []) tags.push(collectionTag(handle));
 
   return [...new Set(tags)];
 }

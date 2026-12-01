@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
+import { ArrowUpRight } from "lucide-react";
 import { getTranslations } from "next-intl/server";
+import { Link } from "@/i18n/navigation";
 import { ShopResults } from "@/components/shop/shop-results";
 import {
   ShopSearchForm,
@@ -36,6 +38,7 @@ export default async function ShopPage({
 }) {
   const { locale } = await params;
   const t = await getTranslations("Shop");
+  const tCollections = await getTranslations("Collections");
 
   return (
     <>
@@ -49,6 +52,15 @@ export default async function ShopPage({
 
       <section className="section section--flush">
         <div className="container">
+          <Link
+            className="link-arrow"
+            href="/collections"
+            style={{ marginBottom: 22 }}
+          >
+            {tCollections("browse")}
+            <ArrowUpRight size={13} strokeWidth={1.7} />
+          </Link>
+
           <Suspense fallback={<ShopSearchFormShell locale={locale} />}>
             <ShopSearchForm locale={locale} />
           </Suspense>

@@ -18,13 +18,15 @@ export const revalidateRequestSchema = z
     region: z.boolean().optional(),
     productHandles: z.array(handle).max(50).optional(),
     categoryHandles: z.array(handle).max(50).optional(),
+    collectionHandles: z.array(handle).max(50).optional(),
   })
   .refine(
     (value) =>
       Boolean(value.catalog) ||
       Boolean(value.region) ||
       (value.productHandles?.length ?? 0) > 0 ||
-      (value.categoryHandles?.length ?? 0) > 0,
+      (value.categoryHandles?.length ?? 0) > 0 ||
+      (value.collectionHandles?.length ?? 0) > 0,
     { message: "ask for at least one tag to revalidate" },
   );
 

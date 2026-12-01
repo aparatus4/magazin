@@ -185,6 +185,18 @@
     "error": "The shop could not be loaded right now.",
     "results": "{count, plural, =0 {No products} one {One product} other {# products}}"
   },
+  "Collections": {
+    "label": "Collections",
+    "title": "Curated <em>selections</em>.",
+    "copy": "Editorial groupings from the catalogue, each with real products. Availability and lead times come from stock, not badges.",
+    "metaDescription": "FORMA collections: editorial selections from the 3D-printed catalogue, with real availability and prices in RON.",
+    "empty": "No collection is published yet.",
+    "emptyProducts": "This collection has no published products yet.",
+    "error": "The collection could not be loaded right now.",
+    "results": "{count, plural, =0 {No products} one {One product} other {# products}}",
+    "browse": "Browse all collections",
+    "allProducts": "All objects"
+  },
   "ProductPage": {
     "back": "All objects",
     "detailsLabel": "Details",

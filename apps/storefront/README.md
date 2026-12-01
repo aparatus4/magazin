@@ -82,6 +82,7 @@ an explicit `cacheLife` ceiling and `cacheTag` tags from
 | `medusa:catalog` | product lists, category lists, product reads | any catalogue change |
 | `medusa:product:<handle>` | one product | that product |
 | `medusa:category:<handle>` | one category page | that category |
+| `medusa:collection:<handle>` | one collection page | that collection's products change |
 | `medusa:region` | the Romania region | region/tax changes |
 
 Handles are validated as lowercase slugs before they become tags, so a bad
@@ -95,7 +96,7 @@ missing signature → `401`; unknown keys or an empty action → `400`; body ove
 stale content while the refresh runs rather than a cold blocking miss.
 
 ```bash
-BODY='{"catalog":true,"productHandles":["arch-bust"]}'
+BODY='{"catalog":true,"productHandles":["arch-bust"],"collectionHandles":["ready-to-ship"]}'
 SIG=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$REVALIDATE_SECRET" -hex | awk '{print $NF}')
 curl -X POST https://forma.example/api/revalidate \
   -H "x-forma-signature: sha256=$SIG" -d "$BODY"
