@@ -31,10 +31,13 @@ export function AuthForm({
   mode,
   locale,
   labels,
+  next,
 }: {
   mode: "signIn" | "register";
   locale: string;
   labels: AuthFormLabels;
+  /** Same-origin path to land on after signing in (validated server-side). */
+  next?: string;
 }) {
   const [state, formAction] = useActionState(
     mode === "signIn" ? signInAction : registerAction,
@@ -49,6 +52,9 @@ export function AuthForm({
   return (
     <form action={formAction} className="checkout-form account-form">
       <input type="hidden" name="locale" value={locale} />
+      {next && mode === "signIn" ? (
+        <input type="hidden" name="next" value={next} />
+      ) : null}
 
       {mode === "register" ? (
         <>

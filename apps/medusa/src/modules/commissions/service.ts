@@ -484,6 +484,32 @@ class CommissionsModuleService extends MedusaService({
     return { commissions, count }
   }
 
+  /**
+   * The customer's own commissions, newest first.
+   *
+   * Scoped by `owner_customer_id` in the query itself, not in the caller: the
+   * Store route passes the authenticated customer and nothing else, so a route
+   * cannot widen the read by forgetting a filter. Bounded like the staff list.
+   */
+  @InjectManager()
+  async listCommissionsForOwner(
+    ownerCustomerId: string,
+    input: { limit?: number; offset?: number } = {},
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<{ commissions: CommissionRow[]; count: number }> {
+    const limit = Math.min(Math.max(input.limit ?? 20, 1), 100)
+    const offset = Math.max(input.offset ?? 0, 0)
+
+    const [commissions, count] = await this.commissionRepository_.findAndCount(
+      {
+        where: { owner_customer_id: ownerCustomerId },
+        options: { limit, offset, orderBy: { created_at: "DESC" } },
+      },
+      context
+    )
+    return { commissions, count }
+  }
+
   @InjectManager()
   async retrieveAssetOrThrow(
     id: string,

@@ -365,6 +365,32 @@ export const CommissionDtoSchema = z
   })
   .strict()
 
+/**
+ * The list projection: one row per commission, with no assets, events or
+ * charges.
+ *
+ * The account list must not fan out three child reads per row, and it has no
+ * use for a customer's whole history on one screen. The detail route keeps
+ * `CommissionDto` as the single full shape.
+ */
+export const CommissionSummaryDtoSchema = z
+  .object({
+    id: z.string(),
+    status: CommissionStatusSchema,
+    subject_type: z.string(),
+    style_key: z.string(),
+    size_key: z.string(),
+    finish_key: z.string(),
+    plinth_key: z.string().nullable(),
+    requested_deadline: z.string().datetime().nullable(),
+    aggregate_version: z.number().int().positive(),
+    proof_revision: z.number().int().nonnegative(),
+    pricing: CommissionPriceSnapshotSchema.nullable(),
+    created_at: z.string().datetime(),
+    updated_at: z.string().datetime(),
+  })
+  .strict()
+
 export const UploadIntentDtoSchema = z
   .object({
     asset_id: z.string(),
@@ -450,6 +476,7 @@ export type CommissionAssetDto = z.infer<typeof CommissionAssetDtoSchema>
 export type CommissionEventDto = z.infer<typeof CommissionEventDtoSchema>
 export type CommissionChargeDto = z.infer<typeof CommissionChargeDtoSchema>
 export type CommissionDto = z.infer<typeof CommissionDtoSchema>
+export type CommissionSummaryDto = z.infer<typeof CommissionSummaryDtoSchema>
 export type CommissionUploadIntent = z.infer<
   typeof CommissionUploadIntentSchema
 >

@@ -29,6 +29,23 @@ const readField = (formData: FormData, name: string): string => {
   return typeof value === "string" ? value : "";
 };
 
+/**
+ * Where to land after signing in.
+ *
+ * Only a path this site owns is accepted: a leading `/`, one of the two locales,
+ * and nothing that could become a protocol-relative URL (`//evil.test`) or carry
+ * a query. Anything else falls back to the account page, so the form can never
+ * be turned into an open redirect.
+ */
+const NEXT_PATH = /^\/(ro|en)\/[A-Za-z0-9\-/]*$/;
+
+const resolveNext = (value: FormDataEntryValue | null, locale: string): string => {
+  if (typeof value !== "string" || !NEXT_PATH.test(value) || value.includes("//")) {
+    return `/${locale}/account`;
+  }
+  return value;
+};
+
 export async function signInAction(
   _previousState: AccountActionState,
   formData: FormData,
@@ -50,7 +67,7 @@ export async function signInAction(
     return { status: "error", key: authErrorKey(result.code) };
   }
 
-  redirect(`/${locale}/account`);
+  redirect(resolveNext(formData.get("next"), locale));
 }
 
 export async function registerAction(

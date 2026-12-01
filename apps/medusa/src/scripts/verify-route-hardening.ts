@@ -16,6 +16,7 @@ import {
   rateBucketFor,
   rateLimitKeys,
 } from "../lib/security/policy"
+import { sendCommissionError } from "../lib/commissions/http"
 import { COMMISSIONS_MODULE } from "../modules/commissions"
 import { COMMISSION_BODY_PARSER_ROUTES, COMMISSION_STORE_ROUTE_MATCHER } from "../api/middlewares"
 import {
@@ -410,6 +411,54 @@ export default async function verifyRouteHardening({ container }: ExecArgs) {
     false,
   )
   assertEqual("the finalize body cap is 8kb", COMMISSION_BODY_LIMITS.finalize, "8kb")
+
+  // A missing private-storage configuration is a deployment gap, not a bad
+  // request: the shared error boundary must answer 503 with one stable code and
+  // none of the env detail, on every customer route that uses it.
+  const capture = () => {
+    const captured = { status: 0, body: null as Json | null }
+    const res = {
+      status(code: number) {
+        captured.status = code
+        return this
+      },
+      json(body: Json) {
+        captured.body = body
+        return this
+      },
+    }
+    return { res, captured }
+  }
+
+  {
+    const { res, captured } = capture()
+    sendCommissionError(res as never, {
+      type: "invalid_data",
+      message:
+        "MEDIA_NOT_CONFIGURED: missing or placeholder R2_PRIVATE_ENDPOINT, R2_UPLOAD_QUARANTINE_ACCESS_KEY_ID",
+    })
+    assertEqual("an unconfigured media store answers 503", captured.status, 503)
+    assertEqual(
+      "the 503 carries the stable code, not the env names",
+      captured.body?.code,
+      "MEDIA_NOT_CONFIGURED",
+    )
+    assert(
+      "the 503 body never names an env variable",
+      !JSON.stringify(captured.body).includes("R2_PRIVATE_ENDPOINT"),
+    )
+  }
+
+  {
+    const { res, captured } = capture()
+    sendCommissionError(res as never, {
+      type: "conflict",
+      message: "STALE_STATE",
+      code: "STALE_STATE",
+    })
+    assertEqual("a coded conflict is still 409", captured.status, 409)
+    assertEqual("the conflict keeps its code", captured.body?.code, "STALE_STATE")
+  }
   assertEqual(
     "the path normaliser keeps a bare root",
     normalisePath("///"),
@@ -757,6 +806,59 @@ export default async function verifyRouteHardening({ container }: ExecArgs) {
       codeOf(malformedKey),
       "IDEMPOTENCY_KEY_INVALID",
     )
+
+    // 3b. The customer list: own rows only, no child collections, strict query.
+    const listAnonymous = await call({
+      method: "GET",
+      path: "/store/custom/commissions",
+      ip: ipAnon,
+    })
+    assertEqual("unauthenticated list is 401", listAnonymous.status, 401)
+
+    const listB = await call({
+      method: "GET",
+      path: "/store/custom/commissions",
+      token: mintToken(customerB),
+      ip: ipBurst,
+    })
+    assertEqual("the owner lists their commissions", listB.status, 200)
+    const listBRows = Array.isArray(listB.body?.commissions)
+      ? (listB.body?.commissions as Json[])
+      : []
+    assert(
+      "the list contains the commission just created",
+      listBRows.some((row) => row.id === createdId),
+    )
+    assert(
+      "list rows carry no assets, events or charges",
+      listBRows.length > 0 &&
+        listBRows.every(
+          (row) => !("assets" in row) && !("events" in row) && !("charges" in row),
+        ),
+    )
+
+    const listA = await call({
+      method: "GET",
+      path: "/store/custom/commissions",
+      token: mintToken(customerA),
+      ip: ipTrailing,
+    })
+    assertEqual("another customer lists their own history", listA.status, 200)
+    const listARows = Array.isArray(listA.body?.commissions)
+      ? (listA.body?.commissions as Json[])
+      : []
+    assert(
+      "another customer never sees this commission",
+      !listARows.some((row) => row.id === createdId),
+    )
+
+    const listBadQuery = await call({
+      method: "GET",
+      path: "/store/custom/commissions?status=brief_received",
+      token: mintToken(customerB),
+      ip: ipBurst,
+    })
+    assertEqual("an unknown list filter is refused", listBadQuery.status, 400)
 
     // 4. Burst: customer B has now spent its three tokens (create, replay, reused).
     const overCustomer = await call({

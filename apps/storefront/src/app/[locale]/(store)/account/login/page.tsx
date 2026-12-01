@@ -23,12 +23,23 @@ export async function generateMetadata({
   };
 }
 
+/**
+ * The page reads `?next=` to return a customer to the brief they started, which
+ * makes it request-scoped: with `cacheComponents` a prerendered shell cannot read
+ * search params, and blocking the prerender is the supported shape (the same
+ * answer D-21 recorded for the payment return route).
+ */
+export const instant = false;
+
 export default async function AccountSignInPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ locale: string }>;
+  searchParams: Promise<{ next?: string }>;
 }) {
   const { locale } = await params;
+  const { next } = await searchParams;
   const t = await getTranslations({ locale, namespace: "Account" });
 
   return (
@@ -47,6 +58,7 @@ export default async function AccountSignInPage({
             <AuthForm
               mode="signIn"
               locale={locale}
+              next={typeof next === "string" ? next : undefined}
               labels={{
                 email: t("email"),
                 password: t("password"),

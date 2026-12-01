@@ -75,6 +75,20 @@ export function isCodedErrorOfType(error: unknown, type: string): boolean {
  */
 export function sendCommissionError(res: MedusaResponse, error: unknown): void {
   const coded = asCodedError(error)
+
+  // A missing or placeholder private-storage configuration is a deployment gap,
+  // not the caller's mistake: it answers 503 with one stable code and none of the
+  // detail (which names env variables). The Staff preview route already does
+  // this; the customer upload routes get the same answer through here.
+  if (coded && coded.message.startsWith("MEDIA_NOT_CONFIGURED")) {
+    res.status(503).json({
+      type: "service_unavailable",
+      code: "MEDIA_NOT_CONFIGURED",
+      message: "MEDIA_NOT_CONFIGURED",
+    } satisfies CommissionErrorBody)
+    return
+  }
+
   const status = coded ? STATUS_BY_TYPE.get(coded.type) : undefined
   if (!coded || status === undefined) {
     res.status(500).json(INTERNAL_ERROR)

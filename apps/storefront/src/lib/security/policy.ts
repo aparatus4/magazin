@@ -123,6 +123,13 @@ export const MUTATION_RATE_LIMITS = {
   "account:signin": { limit: 10, windowMs: 15 * 60_000 },
   "account:register": { limit: 5, windowMs: 60 * 60_000 },
   "account:signout": { limit: 20, windowMs: 60_000 },
+  // Portrait Studio. A brief is a person-hours commitment, not a browse, so the
+  // ceiling is low; the Medusa routes carry their own token buckets on top.
+  "commission:create": { limit: 3, windowMs: 60 * 60_000 },
+  "commission:upload": { limit: 20, windowMs: 10 * 60_000 },
+  "commission:finalize": { limit: 30, windowMs: 10 * 60_000 },
+  "commission:proof": { limit: 10, windowMs: 10 * 60_000 },
+  "commission:checkout": { limit: 10, windowMs: 10 * 60_000 },
 } as const satisfies Record<string, RateRule>;
 
 export type MutationBucket = keyof typeof MUTATION_RATE_LIMITS;

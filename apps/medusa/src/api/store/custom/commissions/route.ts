@@ -2,13 +2,42 @@ import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { MedusaError } from "@medusajs/framework/utils"
 
 import { resolveCommissions } from "../../../../lib/commissions/container"
-import { toCommissionDto } from "../../../../lib/commissions/dto"
+import { toCommissionDto, toCommissionSummary } from "../../../../lib/commissions/dto"
 import {
   requireCustomerActor,
   sendCommissionError,
 } from "../../../../lib/commissions/http"
 import { createCommissionWorkflow } from "../../../../workflows/commissions/create-commission"
-import { CreateCommissionBodySchema, parseBody } from "./validators"
+import { CreateCommissionBodySchema, StoreListQuerySchema, parseBody, parseQuery } from "./validators"
+
+/**
+ * GET /store/custom/commissions — the signed-in customer's own commissions.
+ *
+ * Narrower than the detail DTO on purpose: one row each, newest first, no
+ * assets/events/charges. The scope is the session customer, so there is no
+ * query parameter that can widen it.
+ */
+export async function GET(req: MedusaRequest, res: MedusaResponse): Promise<void> {
+  try {
+    const { customerId } = requireCustomerActor(req)
+    const query = parseQuery(StoreListQuerySchema, req.query)
+
+    const service = resolveCommissions(req.scope)
+    const { commissions, count } = await service.listCommissionsForOwner(customerId, {
+      limit: query.limit,
+      offset: query.offset,
+    })
+
+    res.json({
+      commissions: commissions.map(toCommissionSummary),
+      count,
+      limit: query.limit ?? 20,
+      offset: query.offset ?? 0,
+    })
+  } catch (error) {
+    sendCommissionError(res, error)
+  }
+}
 
 /**
  * POST /store/custom/commissions — start a brief.

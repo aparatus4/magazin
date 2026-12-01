@@ -1,10 +1,12 @@
 import {
   CommissionDtoSchema,
+  CommissionSummaryDtoSchema,
   type CommissionAssetDto,
   type CommissionChargeDto,
   type CommissionDto,
   type CommissionEventDto,
   type CommissionStatus,
+  type CommissionSummaryDto,
 } from "@forma/contracts/commission"
 
 import type {
@@ -80,6 +82,25 @@ function toChargeDto(row: CommissionChargeRow): CommissionChargeDto {
     currency_code: row.currency_code,
     paid_at: toIsoStringOrNull(row.paid_at),
   }
+}
+
+export function toCommissionSummary(row: CommissionRow): CommissionSummaryDto {
+  const commission = row as WithTimestamps<CommissionRow>
+  return CommissionSummaryDtoSchema.parse({
+    id: commission.id,
+    status: commission.status,
+    subject_type: commission.subject_type,
+    style_key: commission.style_key,
+    size_key: commission.size_key,
+    finish_key: commission.finish_key,
+    plinth_key: commission.plinth_key,
+    requested_deadline: toIsoStringOrNull(commission.requested_deadline),
+    aggregate_version: commission.aggregate_version,
+    proof_revision: commission.proof_revision,
+    pricing: commission.pricing_snapshot,
+    created_at: toIsoString(commission.created_at),
+    updated_at: toIsoString(commission.updated_at),
+  })
 }
 
 export function toCommissionDto(

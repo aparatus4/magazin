@@ -52,6 +52,17 @@ export const RequestProofChangesBodySchema = RequestProofChangesSchema
  */
 export const EmptyBodySchema = z.object({}).strict()
 
+/**
+ * The account list takes paging only. Status filtering belongs to the staff
+ * queue; a customer reads their own history newest-first.
+ */
+export const StoreListQuerySchema = z
+  .object({
+    limit: z.coerce.number().int().min(1).max(50).optional(),
+    offset: z.coerce.number().int().min(0).optional(),
+  })
+  .strict()
+
 function describeIssues(error: z.ZodError): string {
   return error.issues
     .map((issue) => {
@@ -72,5 +83,14 @@ export function parseBody<T extends z.ZodType>(schema: T, body: unknown): z.outp
   throw new MedusaError(
     MedusaError.Types.INVALID_DATA,
     `Invalid request body: ${describeIssues(parsed.error)}`
+  )
+}
+
+export function parseQuery<T extends z.ZodType>(schema: T, query: unknown): z.output<T> {
+  const parsed = schema.safeParse(query === undefined || query === null ? {} : query)
+  if (parsed.success) return parsed.data
+  throw new MedusaError(
+    MedusaError.Types.INVALID_DATA,
+    `Invalid query: ${describeIssues(parsed.error)}`
   )
 }

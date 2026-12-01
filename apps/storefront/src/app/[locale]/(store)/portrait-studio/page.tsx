@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Image from "next/image";
 import { getTranslations } from "next-intl/server";
 import { PageHero } from "@/components/ui/page-hero";
+import { Link } from "@/i18n/navigation";
 
 const STEPS = ["step1", "step2", "step3", "step4"] as const;
 
@@ -53,9 +54,15 @@ export default async function PortraitStudioPage() {
               {t("pricingLabel")}
             </p>
             <p className="section-copy">{t("pricing")}</p>
-            <a className="btn btn--light split__cta" href="#process">
-              {t("cta")}
-            </a>
+            <p className="section-copy section-copy--quiet">{t("artistNote")}</p>
+            <div className="split__actions">
+              <Link className="btn btn--dark split__cta" href="/portrait-studio/start">
+                {t("ctaStart")}
+              </Link>
+              <Link className="link-arrow" href="/portrait-studio/gallery">
+                {t("ctaGallery")}
+              </Link>
+            </div>
           </div>
         </div>
       </section>
@@ -72,6 +79,19 @@ export default async function PortraitStudioPage() {
               </article>
             ))}
           </div>
+        </div>
+      </section>
+
+      <section className="section section--tight">
+        <div className="container portrait-cta">
+          <div>
+            <p className="section-label">{t("startLabel")}</p>
+            <h2 className="portrait-cta__title">{t("startTitle")}</h2>
+            <p className="section-copy">{t("startCopy")}</p>
+          </div>
+          <Link className="btn btn--dark" href="/portrait-studio/start">
+            {t("ctaStart")}
+          </Link>
         </div>
       </section>
     </>

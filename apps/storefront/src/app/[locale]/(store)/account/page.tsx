@@ -108,6 +108,11 @@ export default async function AccountPage({
                   {t("signOut")}
                 </button>
               </form>
+
+              <Link className="link-arrow account-card__commissions" href="/account/commissions">
+                {t("commissionsLink")}
+                <ArrowUpRight size={13} strokeWidth={1.7} aria-hidden="true" />
+              </Link>
             </aside>
 
             <div className="account-orders" aria-labelledby="account-orders-title">
