@@ -36,6 +36,7 @@ export function SiteHeader({ categories }: { categories: NavCategory[] }) {
   const headerRef = useRef<HTMLElement>(null);
   const shopButtonRef = useRef<HTMLButtonElement>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const searchButtonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 16);
@@ -117,6 +118,7 @@ export function SiteHeader({ categories }: { categories: NavCategory[] }) {
             <LocaleSwitcher />
           </Suspense>
           <button
+            ref={searchButtonRef}
             type="button"
             className="header-action"
             aria-label={t("openSearch")}
@@ -157,7 +159,9 @@ export function SiteHeader({ categories }: { categories: NavCategory[] }) {
         <MobileMenu categories={categories} onClose={() => setMenuOpen(false)} />
       ) : null}
 
-      {searchOpen ? <SearchOverlay onClose={() => setSearchOpen(false)} /> : null}
+      {searchOpen ? (
+        <SearchOverlay onClose={() => setSearchOpen(false)} returnFocusTo={searchButtonRef} />
+      ) : null}
     </header>
   );
 }

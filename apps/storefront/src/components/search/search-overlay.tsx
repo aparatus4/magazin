@@ -2,7 +2,7 @@
 
 import { Search, X } from "lucide-react";
 import { useTranslations } from "next-intl";
-import type { FormEvent } from "react";
+import type { FormEvent, RefObject } from "react";
 import { useRouter } from "@/i18n/navigation";
 import { useOverlayDialog } from "@/components/ui/use-overlay-dialog";
 import { SearchField } from "./search-field";
@@ -15,11 +15,18 @@ import { SearchField } from "./search-field";
  * second search path. Submitting the plain form navigates to `/{locale}/search`,
  * so the overlay never becomes a client-fetch results page.
  */
-export function SearchOverlay({ onClose }: { onClose: () => void }) {
+export function SearchOverlay({
+  onClose,
+  returnFocusTo,
+}: {
+  onClose: () => void;
+  /** The header's search trigger: the panel autofocuses its input on mount. */
+  returnFocusTo?: RefObject<HTMLElement | null>;
+}) {
   const t = useTranslations("Search");
   const tNav = useTranslations("Nav");
   const router = useRouter();
-  const panelRef = useOverlayDialog<HTMLDivElement>(true, onClose);
+  const panelRef = useOverlayDialog<HTMLDivElement>(true, onClose, returnFocusTo);
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

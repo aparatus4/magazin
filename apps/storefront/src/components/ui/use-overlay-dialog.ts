@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import type { RefObject } from "react";
 
 /**
  * Modal-panel mechanics for the mobile menu and the search overlay
@@ -12,10 +13,16 @@ import { useEffect, useRef } from "react";
  * - the page behind the panel does not scroll, and its scroll position survives.
  *
  * The panel must be the element that contains every focusable child.
+ *
+ * Pass `returnFocusTo` when the panel moves focus on mount (an autofocused
+ * input is already the active element by the time this effect runs, because
+ * child effects commit before the parent's). Without it the opener is lost and
+ * focus falls back to `document.body`.
  */
 export function useOverlayDialog<T extends HTMLElement>(
   open: boolean,
   onClose: () => void,
+  returnFocusTo?: RefObject<HTMLElement | null>,
 ) {
   const panelRef = useRef<T>(null);
   const onCloseRef = useRef(onClose);
@@ -29,6 +36,9 @@ export function useOverlayDialog<T extends HTMLElement>(
 
     const previouslyFocused =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    // Captured now, not in cleanup: React may have detached the node by then,
+    // and the effect already re-runs when `returnFocusTo` changes.
+    const opener = returnFocusTo?.current ?? null;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
 
@@ -70,9 +80,12 @@ export function useOverlayDialog<T extends HTMLElement>(
     return () => {
       document.removeEventListener("keydown", onKey);
       document.body.style.overflow = previousOverflow;
-      previouslyFocused?.focus();
+      // The opener is preferred: an autofocused child would otherwise be
+      // "previously focused" and is gone by the time the panel unmounts.
+      const target = opener ?? previouslyFocused;
+      if (target && target.isConnected) target.focus();
     };
-  }, [open]);
+  }, [open, returnFocusTo]);
 
   return panelRef;
 }

@@ -44,6 +44,8 @@ const PRODUCT_FIELDS = [
   "metadata",
   "*images",
   "*categories",
+  "variants.title",
+  "variants.sku",
   "*variants.calculated_price",
   "*variants.options",
 ].join(",");
