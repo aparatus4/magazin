@@ -268,14 +268,19 @@ async function CheckoutRoute({
                       <input type="hidden" name="locale" value={locale} />
                       <fieldset className="checkout-options">
                         <legend className="visually-hidden">{t("shippingTitle")}</legend>
-                        {view.shippingOptions.map((option) => (
+                        {view.shippingOptions.map((option, index) => (
                           <label key={option.id} className="checkout-option">
+                            {/* A single option is preselected so the submit
+                                button is never inert behind a required radio
+                                the customer has no reason to hunt for. */}
                             <input
                               type="radio"
                               name="optionId"
                               value={option.id}
                               defaultChecked={
-                                option.id === view.selectedShippingOptionId
+                                view.selectedShippingOptionId
+                                  ? option.id === view.selectedShippingOptionId
+                                  : index === 0
                               }
                               required
                             />
@@ -316,6 +321,23 @@ async function CheckoutRoute({
                       locale={locale}
                       providerId={view.cardProviders[0].id}
                       publishableKey={publishableKey}
+                      billing={
+                        view.address
+                          ? {
+                              name: `${view.address.firstName} ${view.address.lastName}`.trim(),
+                              email: view.address.email,
+                              phone: view.address.phone ?? undefined,
+                              address: {
+                                country: "RO",
+                                postal_code: view.address.postalCode,
+                                state: view.address.province ?? undefined,
+                                city: view.address.city,
+                                line1: view.address.address1,
+                                line2: view.address.address2 ?? undefined,
+                              },
+                            }
+                          : undefined
+                      }
                       labels={{
                         start: t("startPayment"),
                         starting: t("startingPayment"),

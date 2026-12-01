@@ -1552,6 +1552,15 @@ ol {
   width: 100%;
 }
 
+/**
+ * The form aligns its children to the start, which would let the Stripe iframe
+ * collapse to its intrinsic 300px. The mount point opts back into stretching.
+ */
+.stripe-element {
+  align-self: stretch;
+  width: 100%;
+}
+
 .checkout-order-ref {
   font-size: 1.05rem;
   font-variant-numeric: tabular-nums;

@@ -13,7 +13,6 @@ export const metadata: Metadata = {
  */
 export const instant = false;
 
-
 /**
  * Stripe redirects here after a payment that needed a 3D Secure challenge or
  * another redirect-based method. The cart is completed server-side, so a

@@ -29,11 +29,31 @@ export interface StripePaymentLabels {
   secure: string;
 }
 
+export interface StripeBillingDefaults {
+  name?: string;
+  email?: string;
+  phone?: string;
+  address?: {
+    country?: string;
+    postal_code?: string;
+    state?: string;
+    city?: string;
+    line1?: string;
+    line2?: string;
+  };
+}
+
 interface StripePaymentProps {
   locale: string;
   providerId: string;
   publishableKey: string;
   labels: StripePaymentLabels;
+  /**
+   * The address already captured by the checkout form. Seeded into the Payment
+   * Element so card billing details match the Medusa order instead of falling
+   * back to Stripe's IP geolocation (which defaults to the wrong country).
+   */
+  billing?: StripeBillingDefaults;
 }
 
 type Phase = "idle" | "starting" | "mounted" | "error";
@@ -54,6 +74,7 @@ export function StripePayment({
   providerId,
   publishableKey,
   labels,
+  billing,
 }: StripePaymentProps) {
   const [phase, setPhase] = useState<Phase>("idle");
   const [clientSecret, setClientSecret] = useState<string | null>(null);
@@ -64,6 +85,10 @@ export function StripePayment({
   const elementsRef = useRef<StripeElements | null>(null);
   const stripeRef = useRef<Stripe | null>(null);
 
+  // The billing defaults arrive as a server-serialized prop; a stable string
+  // keeps the mount effect from tearing down the element on unrelated renders.
+  const billingKey = billing ? JSON.stringify(billing) : "";
+
   useEffect(() => {
     if (!clientSecret) return;
 
@@ -71,6 +96,9 @@ export function StripePayment({
     const container = elementRef.current;
     let elements: StripeElements | null = null;
     let element: StripePaymentElement | null = null;
+    const billingDefaults: StripeBillingDefaults | null = billingKey
+      ? (JSON.parse(billingKey) as StripeBillingDefaults)
+      : null;
 
     void (async () => {
       const stripe = await stripeFor(publishableKey);
@@ -87,7 +115,13 @@ export function StripePayment({
       });
 
       elementsRef.current = elements;
-      element = elements.create("payment", { layout: "tabs" });
+      element = elements.create("payment", {
+        layout: "tabs",
+        // Link would collect an email/phone outside the order and start a
+        // Stripe-hosted account; the storefront keeps one customer record.
+        wallets: { link: "never" },
+        ...(billingDefaults ? { defaultValues: { billingDetails: billingDefaults } } : {}),
+      });
       element.mount(container);
       setPhase("mounted");
     })();
@@ -98,7 +132,7 @@ export function StripePayment({
       elementsRef.current = null;
       stripeRef.current = null;
     };
-  }, [clientSecret, locale, publishableKey]);
+  }, [clientSecret, locale, publishableKey, billingKey]);
 
   const start = async () => {
     setPhase("starting");
@@ -177,7 +211,7 @@ export function StripePayment({
 
   return (
     <form className="stripe-form" onSubmit={pay}>
-      <div ref={elementRef} />
+      <div className="stripe-element" ref={elementRef} />
       {error ? (
         <p className="add-to-cart__error" role="alert">
           {error}
