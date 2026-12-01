@@ -168,8 +168,23 @@ export function parseQuantity(value: unknown): number | null {
   return quantity;
 }
 
+/**
+ * Medusa computes tax-inclusive totals with BigNumber division (e.g. a
+ * 75,500 bani line at 21% VAT has a 62,396.694… bani net subtotal), so cart
+ * amounts are finite numbers, not necessarily integers. Anything negative,
+ * non-finite, or absurdly large is still rejected, and comparisons use a
+ * one-ban tolerance so float sums cannot fail an honest cart.
+ */
+const MAX_CART_AMOUNT = 100_000_000_000;
+
 const isMoney = (value: unknown): value is number =>
-  typeof value === "number" && Number.isInteger(value) && value >= 0;
+  typeof value === "number" &&
+  Number.isFinite(value) &&
+  value >= 0 &&
+  value <= MAX_CART_AMOUNT;
+
+const moneyEquals = (left: number, right: number): boolean =>
+  Math.abs(left - right) < 0.01;
 
 const lineTotal = (line: CartLineLike): number | null => {
   const value = line.total ?? line.item_total;
@@ -280,10 +295,10 @@ export function verifyCart(
     violations.add("invalid_totals");
   } else {
     if (totalsComplete) {
-      if (cartItemTotal !== itemTotalSum) violations.add("invalid_totals");
-      if (cartItemSubtotal !== itemSubtotalSum) violations.add("invalid_totals");
+      if (!moneyEquals(cartItemTotal, itemTotalSum)) violations.add("invalid_totals");
+      if (!moneyEquals(cartItemSubtotal, itemSubtotalSum)) violations.add("invalid_totals");
     }
-    if (cartSubtotal !== cartItemSubtotal + cartShippingSubtotal) {
+    if (!moneyEquals(cartSubtotal, cartItemSubtotal + cartShippingSubtotal)) {
       violations.add("invalid_totals");
     }
   }

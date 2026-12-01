@@ -191,8 +191,27 @@ test("stored totals must agree with the lines", () => {
     "a subtotal that ignores the shipping base is rejected",
   );
   assert.ok(
-    violations(cart({ item_total: 0.5 })).includes("invalid_totals"),
-    "fractional minor units are rejected",
+    !violations(
+      cartWithLine(
+        { unit_price: 75500, total: 75500, subtotal: 62396.694214876035 },
+        {
+          item_total: 75500,
+          item_subtotal: 62396.694214876035,
+          subtotal: 62396.694214876035,
+          tax_total: 13103.305785123966,
+          total: 75500,
+        },
+      ),
+    ).includes("invalid_totals"),
+    "tax-inclusive fractional bani from Medusa are accepted",
+  );
+  assert.ok(
+    violations(cart({ item_total: -1 })).includes("invalid_totals"),
+    "negative totals are rejected",
+  );
+  assert.ok(
+    violations(cart({ item_total: Number.NaN })).includes("invalid_totals"),
+    "NaN totals are rejected",
   );
 
   const withShipping = cartWithLine({}, {
