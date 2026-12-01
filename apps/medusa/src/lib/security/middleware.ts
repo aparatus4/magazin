@@ -109,16 +109,37 @@ function clientAddress(req: HardenedRequest): string | null {
 
 /** The exact origins from the validated `STORE_CORS` (`projectConfig.http.storeCors`). */
 function storeOriginAllowlist(req: MedusaRequest): string[] {
+  return configuredOrigins(req, "storeCors")
+}
+
+/**
+ * The exact origins from the validated `ADMIN_CORS` (`projectConfig.http.adminCors`).
+ *
+ * The Admin SPA is either served by Medusa itself or hosted separately with
+ * `ADMIN_BACKEND_URL`; in both cases the browser's `Origin` is the admin host,
+ * which `ADMIN_CORS` already names. Reusing `STORE_CORS` here would trust the
+ * storefront origin for admin mutations.
+ */
+function adminOriginAllowlist(req: MedusaRequest): string[] {
+  return configuredOrigins(req, "adminCors")
+}
+
+function configuredOrigins(
+  req: MedusaRequest,
+  key: "storeCors" | "adminCors"
+): string[] {
   try {
     const configModule = req.scope.resolve(ContainerRegistrationKeys.CONFIG_MODULE)
-    const value: unknown = configModule?.projectConfig?.http?.storeCors
+    const value: unknown = configModule?.projectConfig?.http?.[key]
     if (typeof value === "string") {
       return value
         .split(",")
         .map((origin) => origin.trim())
         .filter((origin) => origin.length > 0)
     }
-    if (Array.isArray(value)) return value.filter((entry): entry is string => typeof entry === "string")
+    if (Array.isArray(value)) {
+      return value.filter((entry): entry is string => typeof entry === "string")
+    }
   } catch {
     // A missing config module is not a reason to skip the check: an empty
     // allowlist makes every browser origin foreign.
@@ -127,31 +148,47 @@ function storeOriginAllowlist(req: MedusaRequest): string[] {
 }
 
 /**
- * Exact-origin check for unsafe requests.
+ * True when an Admin request authenticated from the Medusa session cookie.
+ *
+ * The same CSRF reasoning as the customer guard: a bearer token or an API key is
+ * not an ambient credential a foreign page can make a browser attach, so only
+ * the cookie shape requires an `Origin`.
+ */
+function userCookieAuthenticated(req: HardenedRequest): boolean {
+  const auth = req.auth_context
+  if (!auth || auth.actor_type !== "user") return false
+  const sessionActor = req.session?.auth_context?.actor_id
+  return typeof auth.actor_id === "string" && sessionActor === auth.actor_id
+}
+
+/**
+ * The shared body of both origin guards.
  *
  * A server-to-server caller (no `Origin`, no session cookie) passes: it holds no
- * ambient credential. A browser request must carry an allowlisted `Origin`;
- * the opaque `null` origin, a foreign origin, and a cookie-authenticated request
+ * ambient credential. A browser request must carry an allowlisted `Origin`; the
+ * opaque `null` origin, a foreign origin, and a cookie-authenticated request
  * with no origin at all are all refused.
  */
-export async function commissionOriginGuard(
+async function runOriginGuard(
   req: HardenedRequest,
   res: MedusaResponse,
   next: MedusaNextFunction,
+  options: {
+    allowlist: readonly string[]
+    cookieAuthenticated: boolean
+    allowLoopback: boolean
+  }
 ): Promise<void> {
   if (!UNSAFE_METHODS.has(req.method.toUpperCase())) {
     next()
     return
   }
 
-  const allowLoopback = process.env.NODE_ENV !== "production"
-  if (allowLoopback && process.env.NODE_ENV !== "development") warnLoopbackTrust()
-
   const verdict = checkOrigin({
     origin: typeof req.headers.origin === "string" ? req.headers.origin : null,
-    allowlist: storeOriginAllowlist(req),
-    cookieAuthenticated: cookieAuthenticated(req),
-    allowLoopback,
+    allowlist: options.allowlist,
+    cookieAuthenticated: options.cookieAuthenticated,
+    allowLoopback: options.allowLoopback,
   })
 
   if (verdict === "allow") {
@@ -171,6 +208,51 @@ export async function commissionOriginGuard(
   }
 
   sendRefusal(res, 403, "forbidden", "ORIGIN_NOT_ALLOWED", "Origin is not allowed")
+}
+
+function loopbackTrust(): boolean {
+  const allowLoopback = process.env.NODE_ENV !== "production"
+  if (allowLoopback && process.env.NODE_ENV !== "development") warnLoopbackTrust()
+  return allowLoopback
+}
+
+/**
+ * Exact-origin check for unsafe requests.
+ *
+ * A server-to-server caller (no `Origin`, no session cookie) passes: it holds no
+ * ambient credential. A browser request must carry an allowlisted `Origin`;
+ * the opaque `null` origin, a foreign origin, and a cookie-authenticated request
+ * with no origin at all are all refused.
+ */
+export async function commissionOriginGuard(
+  req: HardenedRequest,
+  res: MedusaResponse,
+  next: MedusaNextFunction,
+): Promise<void> {
+  await runOriginGuard(req, res, next, {
+    allowlist: storeOriginAllowlist(req),
+    cookieAuthenticated: cookieAuthenticated(req),
+    allowLoopback: loopbackTrust(),
+  })
+}
+
+/**
+ * Exact-origin check for the Admin commission family (§8.7.3 G8/G12).
+ *
+ * A staff browser session is a cookie session like any other, so the same rule
+ * applies with the admin host instead of the storefront host. An API-key or
+ * bearer caller carries no ambient credential and passes.
+ */
+export async function adminOriginGuard(
+  req: HardenedRequest,
+  res: MedusaResponse,
+  next: MedusaNextFunction,
+): Promise<void> {
+  await runOriginGuard(req, res, next, {
+    allowlist: adminOriginAllowlist(req),
+    cookieAuthenticated: userCookieAuthenticated(req),
+    allowLoopback: loopbackTrust(),
+  })
 }
 
 /**

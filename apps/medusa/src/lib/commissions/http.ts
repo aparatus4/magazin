@@ -102,6 +102,15 @@ export function commissionNotFound(): MedusaError {
 }
 
 /**
+ * The same uniform 404 for a charge, used by the Admin mismatch route: a charge
+ * from another commission and a missing one answer identically, so charge ids
+ * cannot be probed.
+ */
+export function chargeNotFound(): MedusaError {
+  return new MedusaError(MedusaError.Types.NOT_FOUND, "CHARGE_NOT_FOUND")
+}
+
+/**
  * A Store route's request carries an optional `auth_context`; `MedusaRequest`
  * itself does not declare it, so the intersection names the real shape.
  */

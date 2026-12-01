@@ -1,0 +1,103 @@
+import { MedusaError } from "@medusajs/framework/utils"
+import { z } from "zod"
+
+import {
+  CommissionStatusSchema,
+  SetCommissionPriceSchema,
+} from "@forma/contracts/commission"
+
+/**
+ * Admin-side request schemas.
+ *
+ * Staff send optimistic tokens (`expected_aggregate_version`) on purpose: the
+ * server still owns the actor, the price arithmetic and the lifecycle, and a
+ * stale token is answered `STALE_STATE` instead of overwriting a newer decision.
+ * Everything is `.strict()`, so a body that tries to set `owner_customer_id`,
+ * `status` (on a route that does not take one), a snapshot hash, or an object
+ * key is a 400 naming the key rather than a silently-stripped field.
+ */
+
+export const AdminTransitionBodySchema = z
+  .object({
+    expected_status: CommissionStatusSchema,
+    expected_aggregate_version: z.number().int().positive(),
+    to_status: CommissionStatusSchema,
+    reason: z.string().trim().max(500).nullish(),
+    /** Required by the proof edges; ignored elsewhere. */
+    proof_revision: z.number().int().positive().nullish(),
+  })
+  .strict()
+
+export const AdminPriceBodySchema = SetCommissionPriceSchema
+
+export const AdminProofBodySchema = z
+  .object({
+    // A proof can only be sent from these two states; the workflow re-checks
+    // against the row it reads, so this is the early, friendly refusal.
+    expected_status: z.enum(["sculpting", "changes_requested"]),
+    expected_aggregate_version: z.number().int().positive(),
+    asset_id: z.string().trim().min(1).max(128),
+  })
+  .strict()
+
+export const AdminAssignBodySchema = z
+  .object({
+    /** `null` clears the assignment. */
+    assigned_user_id: z.string().trim().min(1).max(128).nullable(),
+    expected_aggregate_version: z.number().int().positive(),
+    reason: z.string().trim().max(500).nullish(),
+  })
+  .strict()
+
+export const AdminMismatchBodySchema = z
+  .object({
+    note: z.string().trim().max(500).nullish(),
+  })
+  .strict()
+
+/** A checkout body carries nothing: the amount comes from the stored split. */
+export const EmptyBodySchema = z.object({}).strict()
+
+const STATUS_VALUES = CommissionStatusSchema.options
+
+export const AdminListQuerySchema = z
+  .object({
+    status: z.enum(STATUS_VALUES).optional(),
+    assigned_user_id: z.string().trim().min(1).max(128).optional(),
+    due_before: z.string().datetime().optional(),
+    limit: z.coerce.number().int().min(1).max(100).optional(),
+    offset: z.coerce.number().int().min(0).optional(),
+  })
+  .strict()
+
+function describeIssues(error: z.ZodError): string {
+  return error.issues
+    .map((issue) => {
+      const path = issue.path.join(".")
+      return path ? `${path}: ${issue.message}` : issue.message
+    })
+    .join("; ")
+}
+
+/**
+ * Validate inside the handler. `validateAndTransformBody` validates with
+ * `@medusajs/deps`' own zod, which is a different major from this repo's, so the
+ * contract schemas do not compose with it.
+ */
+export function parseBody<T extends z.ZodType>(schema: T, body: unknown): z.output<T> {
+  const parsed = schema.safeParse(body === undefined || body === null ? {} : body)
+  if (parsed.success) return parsed.data
+  throw new MedusaError(
+    MedusaError.Types.INVALID_DATA,
+    `Invalid request body: ${describeIssues(parsed.error)}`
+  )
+}
+
+export function parseQuery<T extends z.ZodType>(schema: T, query: unknown): z.output<T> {
+  const parsed = schema.safeParse(query === undefined || query === null ? {} : query)
+  if (parsed.success) return parsed.data
+  throw new MedusaError(
+    MedusaError.Types.INVALID_DATA,
+    `Invalid query: ${describeIssues(parsed.error)}`
+  )
+}

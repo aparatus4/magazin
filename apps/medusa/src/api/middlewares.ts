@@ -1,9 +1,12 @@
 import { authenticate, defineMiddlewares } from "@medusajs/framework/http"
 
+import { ADMIN_BODY_LIMITS, STAFF_ROUTE_ROLES } from "../lib/staff-access/policy"
+import { requireRole } from "../lib/staff-access/require-role"
 import {
   COMMISSION_BODY_LIMITS,
 } from "../lib/security/policy"
 import {
+  adminOriginGuard,
   commissionIdempotencyGuard,
   commissionOriginGuard,
   commissionRateLimitGuard,
@@ -28,8 +31,112 @@ import {
 export const COMMISSION_STORE_ROUTE_MATCHER =
   /^\/store\/custom\/commissions(?:\/.*)?$/i
 
-/** One body ceiling per mutation, so an oversized JSON body is refused while streaming. */
 /**
+ * The Admin family has the same shape and the same anchoring rule, with
+ * `authenticate("user", ["session", "bearer", "api-key"])` instead of a
+ * customer session. Authentication only proves the caller is a user; every route
+ * below additionally runs `requireRole`, which reads the live grant rows, because
+ * `authenticate("user")` is identity and never authority (§8.7.3 G12).
+ */
+export const COMMISSION_ADMIN_ROUTE_MATCHER =
+  /^\/admin\/custom\/commissions(?:\/.*)?$/i
+
+/**
+ * One body ceiling per Admin mutation, mirroring the Store family.
+ *
+ * Same rule as the Store caps: the body-parser registry matches with a plain
+ * `RegExp.test(req.path)` and Express serves `/price`, `/price/` and
+ * `/PRICE` as one route, so every matcher ends `(?:\/+)?$` with the `i` flag.
+ */
+export const COMMISSION_ADMIN_BODY_PARSER_ROUTES = [
+  {
+    matcher: /^\/admin\/custom\/commissions\/[^/]+\/assign(?:\/+)?$/i,
+    methods: ["POST"],
+    bodyParser: { sizeLimit: ADMIN_BODY_LIMITS.assign },
+  },
+  {
+    matcher: /^\/admin\/custom\/commissions\/[^/]+\/transition(?:\/+)?$/i,
+    methods: ["POST"],
+    bodyParser: { sizeLimit: ADMIN_BODY_LIMITS.transition },
+  },
+  {
+    matcher: /^\/admin\/custom\/commissions\/[^/]+\/price(?:\/+)?$/i,
+    methods: ["POST"],
+    bodyParser: { sizeLimit: ADMIN_BODY_LIMITS.price },
+  },
+  {
+    matcher: /^\/admin\/custom\/commissions\/[^/]+\/proof(?:\/+)?$/i,
+    methods: ["POST"],
+    bodyParser: { sizeLimit: ADMIN_BODY_LIMITS.proof },
+  },
+  {
+    matcher: /^\/admin\/custom\/commissions\/[^/]+\/checkout\/balance(?:\/+)?$/i,
+    methods: ["POST"],
+    bodyParser: { sizeLimit: ADMIN_BODY_LIMITS.checkout },
+  },
+  {
+    matcher:
+      /^\/admin\/custom\/commissions\/[^/]+\/charges\/[^/]+\/mismatch(?:\/+)?$/i,
+    methods: ["POST"],
+    bodyParser: { sizeLimit: ADMIN_BODY_LIMITS.mismatch },
+  },
+] satisfies Array<{
+  matcher: RegExp
+  methods: ("POST" | "GET" | "PUT" | "PATCH" | "DELETE" | "OPTIONS" | "HEAD" | "ALL" | "USE")[]
+  bodyParser: { sizeLimit: string }
+}>
+
+/**
+ * The per-route authority checks. Each entry names the action and the roles it
+ * admits — the same table `lib/staff-access/policy.ts` exposes for tests, so a
+ * role change is one edit and the verifier asserts the matcher/role pairing.
+ */
+export const COMMISSION_ADMIN_ROLE_ROUTES = [
+  {
+    matcher: COMMISSION_ADMIN_ROUTE_MATCHER,
+    methods: ["GET"],
+    allowed: STAFF_ROUTE_ROLES.read,
+  },
+  {
+    matcher: /^\/admin\/custom\/commissions\/[^/]+\/assign(?:\/+)?$/i,
+    methods: ["POST"],
+    allowed: STAFF_ROUTE_ROLES.assign,
+  },
+  {
+    matcher: /^\/admin\/custom\/commissions\/[^/]+\/transition(?:\/+)?$/i,
+    methods: ["POST"],
+    allowed: STAFF_ROUTE_ROLES.transition,
+  },
+  {
+    matcher: /^\/admin\/custom\/commissions\/[^/]+\/price(?:\/+)?$/i,
+    methods: ["POST"],
+    allowed: STAFF_ROUTE_ROLES.price,
+  },
+  {
+    matcher: /^\/admin\/custom\/commissions\/[^/]+\/proof(?:\/+)?$/i,
+    methods: ["POST"],
+    allowed: STAFF_ROUTE_ROLES.proof,
+  },
+  {
+    matcher: /^\/admin\/custom\/commissions\/[^/]+\/checkout\/balance(?:\/+)?$/i,
+    methods: ["POST"],
+    allowed: STAFF_ROUTE_ROLES.checkout,
+  },
+  {
+    matcher:
+      /^\/admin\/custom\/commissions\/[^/]+\/charges\/[^/]+\/mismatch(?:\/+)?$/i,
+    methods: ["POST"],
+    allowed: STAFF_ROUTE_ROLES.mismatch,
+  },
+] satisfies Array<{
+  matcher: RegExp
+  methods: ("POST" | "GET" | "PUT" | "PATCH" | "DELETE" | "OPTIONS" | "HEAD" | "ALL" | "USE")[]
+  allowed: readonly ("ops" | "artist" | "finance" | "admin")[]
+}>
+
+/**
+ * One body ceiling per Store mutation, so an oversized JSON body is refused while streaming.
+ *
  * The body-parser registry matches with a plain `RegExp.test(req.path)`, and
  * Express serves `/commissions`, `/commissions/` and `/STORE/CUSTOM/COMMISSIONS`
  * as the same route — so an anchored, case-sensitive matcher silently hands each
@@ -74,6 +181,7 @@ export const COMMISSION_BODY_PARSER_ROUTES = [
 export default defineMiddlewares({
   routes: [
     ...COMMISSION_BODY_PARSER_ROUTES,
+    ...COMMISSION_ADMIN_BODY_PARSER_ROUTES,
     {
       matcher: COMMISSION_STORE_ROUTE_MATCHER,
       middlewares: [
@@ -85,5 +193,19 @@ export default defineMiddlewares({
         commissionIdempotencyGuard,
       ],
     },
+    {
+      // Identity, then the CSRF shape. `requireRole` entries below run after
+      // this one, so they always have an authenticated user to look up.
+      matcher: COMMISSION_ADMIN_ROUTE_MATCHER,
+      middlewares: [
+        authenticate("user", ["session", "bearer", "api-key"]),
+        adminOriginGuard,
+      ],
+    },
+    ...COMMISSION_ADMIN_ROLE_ROUTES.map((route) => ({
+      matcher: route.matcher,
+      methods: route.methods,
+      middlewares: [requireRole(route.allowed)],
+    })),
   ],
 })

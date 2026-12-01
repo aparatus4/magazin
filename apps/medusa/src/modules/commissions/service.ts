@@ -452,6 +452,39 @@ class CommissionsModuleService extends MedusaService({
   }
 
   @InjectManager()
+  async listCommissionsForStaff(
+    input: {
+      status?: CommissionStatus
+      assigned_user_id?: string
+      due_before?: Date
+      limit?: number
+      offset?: number
+    } = {},
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<{ commissions: CommissionRow[]; count: number }> {
+    const where: Record<string, unknown> = {}
+    if (input.status) where.status = input.status
+    if (typeof input.assigned_user_id === "string" && input.assigned_user_id.length > 0) {
+      where.assigned_user_id = input.assigned_user_id
+    }
+    if (input.due_before instanceof Date) {
+      where.requested_deadline = { $lte: input.due_before }
+    }
+
+    const limit = Math.min(Math.max(input.limit ?? 20, 1), 100)
+    const offset = Math.max(input.offset ?? 0, 0)
+
+    const [commissions, count] = await this.commissionRepository_.findAndCount(
+      {
+        where,
+        options: { limit, offset, orderBy: { created_at: "DESC" } },
+      },
+      context
+    )
+    return { commissions, count }
+  }
+
+  @InjectManager()
   async retrieveAssetOrThrow(
     id: string,
     @MedusaContext() context: Context<EntityManager> = {}
@@ -636,6 +669,103 @@ class CommissionsModuleService extends MedusaService({
         aggregateVersion: nextVersion,
         proofRevision: current.proof_revision,
         message: input.reason ?? null,
+      },
+      context
+    )
+
+    const commission = await this.retrieveCommissionOrThrow(input.id, context)
+    return { commission, event }
+  }
+
+  /**
+   * Staff assignment (§9.6 Admin API "assign").
+   *
+   * Not a status transition — the lifecycle stays where it is — but it is still a
+   * row mutation, so it takes a CAS on `aggregate_version` and appends an event.
+   * A stale admin tab therefore cannot overwrite a newer decision, and the trail
+   * answers "who assigned this and why" (§8.7.3 G4).
+   *
+   * Repeating the same assignment is a no-op: no version bump, no event, so a
+   * double-click is not a fabricated audit entry.
+   */
+  @InjectManager()
+  async assignCommission(
+    input: {
+      id: string
+      /** `null` clears the assignment. */
+      assigned_user_id: string | null
+      expected_aggregate_version: number
+      actor: CommissionActor
+      reason?: string | null
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<{ commission: CommissionRow; event: CommissionEventRow | null }> {
+    return await this.assignCommission_(input, context)
+  }
+
+  @InjectTransactionManager()
+  protected async assignCommission_(
+    input: {
+      id: string
+      assigned_user_id: string | null
+      expected_aggregate_version: number
+      actor: CommissionActor
+      reason?: string | null
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<{ commission: CommissionRow; event: CommissionEventRow | null }> {
+    if (input.actor.kind !== "user") {
+      throw new MedusaError(MedusaError.Types.NOT_ALLOWED, "FORBIDDEN_ACTOR")
+    }
+    if (!input.actor.roles.includes("ops") && !input.actor.roles.includes("admin")) {
+      throw new MedusaError(MedusaError.Types.NOT_ALLOWED, "FORBIDDEN_ROLE")
+    }
+
+    const current = await this.retrieveCommissionOrThrow(input.id, context)
+    if (["shipped", "cancelled"].includes(current.status)) {
+      conflict("TERMINAL_COMMISSION")
+    }
+    if (current.aggregate_version !== input.expected_aggregate_version) {
+      conflict("STALE_STATE")
+    }
+
+    let target: string | null = null
+    if (input.assigned_user_id !== null) {
+      const candidate = String(input.assigned_user_id).trim()
+      if (candidate.length === 0 || candidate.length > 128) {
+        throw new MedusaError(MedusaError.Types.INVALID_DATA, "INVALID_ASSIGNEE")
+      }
+      target = candidate
+    }
+
+    if (current.assigned_user_id === target) {
+      return { commission: current, event: null }
+    }
+
+    const nextVersion = current.aggregate_version + 1
+    const manager = context.transactionManager as EntityManager
+    const affected: number = await manager.nativeUpdate(
+      "commission",
+      { id: input.id, aggregate_version: input.expected_aggregate_version },
+      {
+        assigned_user_id: target,
+        aggregate_version: nextVersion,
+        updated_at: new Date(),
+      }
+    )
+    if (affected !== 1) conflict("STALE_STATE")
+
+    const event = await this.appendEvent_(
+      {
+        commission_id: input.id,
+        rule: target === null ? "assignment:cleared" : "assignment:assigned",
+        fromStatus: current.status,
+        toStatus: current.status,
+        actor: input.actor,
+        aggregateVersion: nextVersion,
+        proofRevision: current.proof_revision,
+        message: null,
+        privateNote: input.reason ?? null,
       },
       context
     )
@@ -1929,6 +2059,8 @@ class CommissionsModuleService extends MedusaService({
       aggregateVersion: number
       proofRevision: number
       message?: string | null
+      /** Staff-only note; never part of the customer DTO. */
+      privateNote?: string | null
       paymentEventKey?: string | null
     },
     @MedusaContext() context: Context<EntityManager> = {}
@@ -1947,6 +2079,8 @@ class CommissionsModuleService extends MedusaService({
       aggregateVersion: number
       proofRevision: number
       message?: string | null
+      /** Staff-only note; never part of the customer DTO. */
+      privateNote?: string | null
       paymentEventKey?: string | null
     },
     @MedusaContext() context: Context<EntityManager> = {}
@@ -1962,7 +2096,7 @@ class CommissionsModuleService extends MedusaService({
           actor_id: input.actor.id,
           payment_event_key: input.paymentEventKey ?? null,
           public_message: input.message ?? null,
-          private_note: null,
+          private_note: input.privateNote ?? null,
           aggregate_version: input.aggregateVersion,
           proof_revision: input.proofRevision,
         },

@@ -15,6 +15,8 @@
     "verify:notifications": "medusa exec ./src/scripts/verify-notifications.ts",
     "verify:commissions": "medusa exec ./src/scripts/verify-commissions.ts",
     "verify:route-hardening": "medusa exec ./src/scripts/verify-route-hardening.ts",
+    "verify:staff-access": "medusa exec ./src/scripts/verify-staff-access.ts",
+    "staff-role:grant": "medusa exec ./src/scripts/grant-staff-role.ts",
     "start": "medusa start",
     "dev": "medusa develop",
     "typecheck": "tsc --noEmit",

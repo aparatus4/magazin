@@ -142,6 +142,12 @@ modules.push({
   resolve: "./src/modules/commissions",
 })
 
+// FORMA staff access (§8.7.3 G12, D-29): the ops | artist | finance | admin
+// role grants that every Admin commission route checks with `requireRole`.
+modules.push({
+  resolve: "./src/modules/staff-access",
+})
+
 module.exports = defineConfig({
   projectConfig: {
     databaseUrl: env.DATABASE_URL,
