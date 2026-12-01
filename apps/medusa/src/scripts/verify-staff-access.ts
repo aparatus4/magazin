@@ -5,6 +5,9 @@ import type { ExecArgs } from "@medusajs/framework/types"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 
 import { STAFF_ROLES } from "@forma/contracts/commission"
+import { COMMISSION_STATUSES, COMMISSION_TRANSITIONS } from "@forma/contracts/commission"
+
+import { ADMIN_STATUSES, ADMIN_TRANSITIONS } from "../admin/lib/commission-state"
 
 import {
   COMMISSION_ADMIN_BODY_PARSER_ROUTES,
@@ -235,6 +238,18 @@ export default async function verifyStaffAccess({ container }: ExecArgs) {
     "only ops and admin may assign",
     STAFF_ROUTE_ROLES.assign.join(","),
     "ops,admin"
+  )
+
+  console.log("\nstatic: the board's state mirror")
+  assertEqual(
+    "the board's status list matches the contract",
+    ADMIN_STATUSES.join(","),
+    COMMISSION_STATUSES.join(",")
+  )
+  assertEqual(
+    "the board's transition table matches the contract",
+    JSON.stringify(ADMIN_TRANSITIONS),
+    JSON.stringify(COMMISSION_TRANSITIONS)
   )
 
   console.log("\nstatic: pure role decisions")
@@ -592,6 +607,34 @@ export default async function verifyStaffAccess({ container }: ExecArgs) {
   })
 
   const path = (suffix = "") => `/admin/custom/commissions/${commission.id}${suffix}`
+
+  /**
+   * One private asset row, inserted directly.
+   *
+   * The upload pipeline is proven elsewhere (`verify:commissions`); what the
+   * preview route needs is a row in a chosen state, and going through the
+   * intent/finalize workflows just to reach `available` would re-test them.
+   */
+  const insertAsset = async (commissionId: string, state: string, suffix: string) => {
+    const id = `cast_${run}_${suffix}`
+    await knex("commission_asset").insert({
+      id,
+      commission_id: commissionId,
+      public_asset_id: `pub_${run}_${suffix}`,
+      role: "proof",
+      staging_key: `v1/commissions/${owner}/${suffix}-staging.jpg`,
+      quarantine_key: `v1/commissions/${owner}/${suffix}.jpg`,
+      display_filename: `proof-${suffix}.jpg`,
+      content_type: "image/jpeg",
+      claimed_byte_size: 1024,
+      byte_size: 1024,
+      state,
+      virus_scan_state: "clean",
+      finalize_attempt_count: 1,
+      sign_count: 1,
+    })
+    return id
+  }
 
   try {
     // 1. Identity first.
@@ -1114,6 +1157,204 @@ export default async function verifyStaffAccess({ container }: ExecArgs) {
       body: { assigned_user_id: null, expected_aggregate_version: 7 },
     })
     assertEqual("the key can clear the assignment too", keyUnassign.status, 200)
+
+    // 10. The staff directory the board reads for its artist picker.
+    const staffAnonymous = await call({ method: "GET", path: "/admin/custom/staff" })
+    assertEqual("anonymous staff directory is 401", staffAnonymous.status, 401)
+
+    const staffNoRole = await call({
+      method: "GET",
+      path: "/admin/custom/staff",
+      token: tokens.plain,
+    })
+    assertEqual(
+      "a signed-in user with no staff role cannot read the directory",
+      staffNoRole.status,
+      403
+    )
+
+    const staffDirectory = await call({
+      method: "GET",
+      path: "/admin/custom/staff",
+      token: tokens.admin,
+    })
+    assertEqual("admin may read the staff directory", staffDirectory.status, 200)
+
+    const viewer = staffDirectory.body?.viewer as Json | undefined
+    assertEqual("the directory names the viewer", viewer?.id, adminUser.id)
+    assert(
+      "the viewer's roles come from the guard, not a parameter",
+      ((viewer?.roles ?? []) as string[]).includes("admin")
+    )
+
+    type DirectoryRow = { id?: string; email?: string | null; roles?: string[] }
+    const directoryRows = (staffDirectory.body?.staff ?? []) as DirectoryRow[]
+    const artistDirectoryRow = directoryRows.find((row) => row.id === artistUser.id)
+    assertEqual(
+      "the fixture artist carries exactly the artist role",
+      (artistDirectoryRow?.roles ?? []).join(","),
+      "artist"
+    )
+    const plainDirectoryRow = directoryRows.find((row) => row.id === plainUser.id)
+    assert(
+      "a user with no grant appears with an empty role list",
+      Array.isArray(plainDirectoryRow?.roles) && plainDirectoryRow?.roles.length === 0
+    )
+    assert(
+      "the directory carries no credential-shaped field",
+      directoryRows.every(
+        (row) => !Object.prototype.hasOwnProperty.call(row, "password") &&
+          !Object.prototype.hasOwnProperty.call(row, "token")
+      )
+    )
+
+    const artistOnly = await call({
+      method: "GET",
+      path: "/admin/custom/staff?role=artist",
+      token: tokens.admin,
+    })
+    const artistOnlyRows = (artistOnly.body?.staff ?? []) as DirectoryRow[]
+    assert(
+      "the artist filter is honoured on every row",
+      artistOnlyRows.every((row) => (row.roles ?? []).includes("artist"))
+    )
+    assert(
+      "the artist filter includes the fixture artist",
+      artistOnlyRows.some((row) => row.id === artistUser.id)
+    )
+    assert(
+      "the artist filter drops a user with no role",
+      !artistOnlyRows.some((row) => row.id === plainUser.id)
+    )
+
+    const unknownRoleFilter = await call({
+      method: "GET",
+      path: "/admin/custom/staff?role=root",
+      token: tokens.admin,
+    })
+    assertEqual("an unknown role filter is a 400", unknownRoleFilter.status, 400)
+    assertEqual(
+      "the role filter refusal is coded",
+      codeOf(unknownRoleFilter),
+      "UNKNOWN_STAFF_ROLE"
+    )
+
+    const staffUpper = await call({
+      method: "GET",
+      path: "/ADMIN/CUSTOM/STAFF",
+      token: tokens.admin,
+    })
+    assertEqual("the directory matcher is case-insensitive", staffUpper.status, 200)
+
+    // 11. Asset preview: authority, existence, state, then configuration.
+    const quarantinedAssetId = await insertAsset(commission.id, "quarantined", "quarantined")
+    const availableAssetId = await insertAsset(commission.id, "available", "available")
+    const foreignOwner = `${OWNER_PREFIX}_${run}_other`
+    const foreignCommission = await commissions.createCommission({
+      owner_customer_id: foreignOwner,
+      subject_type: "portrait-bust",
+      style_key: "classic",
+      size_key: "medium",
+      finish_key: "matte",
+      consent_version: "v1",
+      actor: { kind: "customer", id: foreignOwner, roles: [] },
+    })
+    const foreignAssetId = await insertAsset(foreignCommission.id, "available", "foreign")
+    const previewPath = (commissionId: string, assetId: string) =>
+      `/admin/custom/commissions/${commissionId}/assets/${assetId}/preview`
+
+    const previewAnonymous = await call({
+      method: "GET",
+      path: previewPath(commission.id, availableAssetId),
+    })
+    assertEqual("anonymous preview is 401", previewAnonymous.status, 401)
+
+    const previewNoRole = await call({
+      method: "GET",
+      path: previewPath(commission.id, availableAssetId),
+      token: tokens.plain,
+    })
+    assertEqual("a user with no staff role cannot preview", previewNoRole.status, 403)
+
+    const previewMissing = await call({
+      method: "GET",
+      path: previewPath(commission.id, `ast_missing_${run}`),
+      token: tokens.admin,
+    })
+    assertEqual("an unknown asset is 404", previewMissing.status, 404)
+    assertEqual("the unknown asset refusal is coded", codeOf(previewMissing), "ASSET_NOT_FOUND")
+
+    const previewForeign = await call({
+      method: "GET",
+      path: previewPath(commission.id, foreignAssetId),
+      token: tokens.admin,
+    })
+    assertEqual(
+      "an asset from another commission is the same 404",
+      previewForeign.status,
+      previewMissing.status
+    )
+    assertEqual(
+      "a foreign asset is byte-identical to a missing one",
+      previewForeign.text,
+      previewMissing.text
+    )
+
+    const previewQuarantined = await call({
+      method: "GET",
+      path: previewPath(commission.id, quarantinedAssetId),
+      token: tokens.admin,
+    })
+    assertEqual("an unscanned asset is a 409", previewQuarantined.status, 409)
+    assertEqual(
+      "the state refusal is coded",
+      codeOf(previewQuarantined),
+      "ASSET_NOT_AVAILABLE"
+    )
+
+    const previewUnconfigured = await call({
+      method: "GET",
+      path: previewPath(commission.id, availableAssetId),
+      token: tokens.admin,
+    })
+    assertEqual(
+      "with no download signer provisioned the preview fails closed (503)",
+      previewUnconfigured.status,
+      503
+    )
+    assertEqual(
+      "the unconfigured preview is coded",
+      codeOf(previewUnconfigured),
+      "MEDIA_NOT_CONFIGURED"
+    )
+    assertEqual(
+      "the preview answer is never cached",
+      previewUnconfigured.headers.get("cache-control"),
+      "no-store"
+    )
+    assert(
+      "no URL or object key leaves the route when unconfigured",
+      !previewUnconfigured.text.includes("X-Amz-Signature") &&
+        !previewUnconfigured.text.includes("v1/commissions")
+    )
+
+    // 12. The detail projection now carries the linked commerce ids.
+    const linkedDetail = await call({ method: "GET", path: path(), token: tokens.admin })
+    assertEqual("admin may read the detail", linkedDetail.status, 200)
+    const detailCommission = linkedDetail.body?.commission as Json | undefined
+    assert(
+      "the detail carries order_ids as an array",
+      Array.isArray(detailCommission?.order_ids)
+    )
+    assert(
+      "the detail carries cart_ids as an array",
+      Array.isArray(detailCommission?.cart_ids)
+    )
+    assert(
+      "the detail still hides object keys",
+      !linkedDetail.text.includes("quarantine_key") &&
+        !linkedDetail.text.includes("v1/commissions/")
+    )
   } finally {
     await purgeFixtures()
   }

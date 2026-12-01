@@ -124,6 +124,16 @@ export const AdminCommissionDtoSchema = z
     assets: z.array(AdminAssetSchema),
     events: z.array(AdminEventSchema),
     charges: z.array(AdminChargeSchema),
+    /**
+     * The linked commerce records, as ids only.
+     *
+     * A charge's payment anchor is its Payment Collection; the *orders* that
+     * money became are linked to the commission, and staff need to jump from a
+     * charge to the order it paid. Ids are enough for a link, and ordering data
+     * stays in the Order module rather than being copied into this projection.
+     */
+    order_ids: z.array(z.string()),
+    cart_ids: z.array(z.string()),
     created_at: iso,
     updated_at: iso,
   })
@@ -217,7 +227,8 @@ export function toAdminCommissionDto(
   row: CommissionRow,
   assets: CommissionAssetRow[],
   events: CommissionEventRow[],
-  charges: CommissionChargeRow[]
+  charges: CommissionChargeRow[],
+  links: { order_ids?: string[]; cart_ids?: string[] } = {}
 ): AdminCommissionDto {
   const commission = row as WithTimestamps<CommissionRow>
   return AdminCommissionDtoSchema.parse({
@@ -245,6 +256,8 @@ export function toAdminCommissionDto(
     assets: assets.map(toAsset),
     events: events.map(toEvent),
     charges: charges.map(toCharge),
+    order_ids: [...new Set(links.order_ids ?? [])],
+    cart_ids: [...new Set(links.cart_ids ?? [])],
     created_at: toIso(commission.created_at),
     updated_at: toIso(commission.updated_at),
   })

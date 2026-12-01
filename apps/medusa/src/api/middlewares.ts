@@ -42,6 +42,16 @@ export const COMMISSION_ADMIN_ROUTE_MATCHER =
   /^\/admin\/custom\/commissions(?:\/.*)?$/i
 
 /**
+ * The staff directory the commission board reads for its artist picker.
+ *
+ * Same anchoring rule, same guard order. It is a second family rather than a
+ * child of the commission one because a directory has nothing to do with a
+ * specific commission, and role resolution has to happen before any handler can
+ * say which actions to show.
+ */
+export const STAFF_DIRECTORY_ROUTE_MATCHER = /^\/admin\/custom\/staff(?:\/.*)?$/i
+
+/**
  * One body ceiling per Admin mutation, mirroring the Store family.
  *
  * Same rule as the Store caps: the body-parser registry matches with a plain
@@ -207,5 +217,17 @@ export default defineMiddlewares({
       methods: route.methods,
       middlewares: [requireRole(route.allowed)],
     })),
+    {
+      matcher: STAFF_DIRECTORY_ROUTE_MATCHER,
+      middlewares: [
+        authenticate("user", ["session", "bearer", "api-key"]),
+        adminOriginGuard,
+      ],
+    },
+    {
+      matcher: STAFF_DIRECTORY_ROUTE_MATCHER,
+      methods: ["GET"],
+      middlewares: [requireRole(STAFF_ROUTE_ROLES.read)],
+    },
   ],
 })
