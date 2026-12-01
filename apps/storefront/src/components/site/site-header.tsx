@@ -56,7 +56,7 @@ export function SiteHeader() {
           <Suspense fallback={<LocaleSwitcherFallback />}>
             <LocaleSwitcher />
           </Suspense>
-          <Link className="header-action" href="/shop" aria-label={tHeader("search")}>
+          <Link className="header-action" href="/search" aria-label={tHeader("search")}>
             <Search size={18} strokeWidth={1.6} />
           </Link>
           <Link className="header-action" href="/account" aria-label={tHeader("account")}>

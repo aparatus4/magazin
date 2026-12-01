@@ -77,6 +77,16 @@ export function websiteJsonLd({
     name: BRAND_NAME,
     inLanguage: locale === "ro" ? "ro-RO" : "en-GB",
     publisher: { "@id": `${base}/#organization` },
+    // The search route exists (`/{locale}/search`), so a site-search action is
+    // a real capability rather than a claim (PLAN.md §9.5).
+    potentialAction: {
+      "@type": "SearchAction",
+      target: {
+        "@type": "EntryPoint",
+        urlTemplate: `${base}/${locale}/search?q={search_term_string}`,
+      },
+      "query-input": "required name=search_term_string",
+    },
   };
 }
 

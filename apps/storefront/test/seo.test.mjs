@@ -107,12 +107,19 @@ test("organization url is locale-scoped and ids are stable", () => {
   assert.equal(node.address, undefined, "no placeholder address");
 });
 
-test("website record points at the organization", () => {
+test("website record advertises the real search route", () => {
   const node = websiteJsonLd({ siteUrl, locale: "ro" });
   assert.equal(node["@id"], "https://forma.example/#website");
   assert.equal(node.inLanguage, "ro-RO");
   assert.deepEqual(node.publisher, { "@id": "https://forma.example/#organization" });
-  assert.equal(node.potentialAction, undefined, "no SearchAction until /search exists");
+  assert.deepEqual(node.potentialAction, {
+    "@type": "SearchAction",
+    target: {
+      "@type": "EntryPoint",
+      urlTemplate: "https://forma.example/ro/search?q={search_term_string}",
+    },
+    "query-input": "required name=search_term_string",
+  });
 });
 
 // --- breadcrumbs -----------------------------------------------------------

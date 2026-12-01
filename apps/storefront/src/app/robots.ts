@@ -8,6 +8,8 @@ export default function robots(): MetadataRoute.Robots {
     `/${locale}/cart`,
     `/${locale}/checkout`,
     `/${locale}/account`,
+    // A search term is unbounded thin content; the route also sends noindex.
+    `/${locale}/search`,
   ]);
 
   return {
