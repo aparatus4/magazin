@@ -7,6 +7,7 @@ import {
 import { MedusaError } from "@medusajs/framework/utils"
 
 import {
+  CommissionAssetDtoSchema,
   CreateCommissionUploadIntentSchema,
   MAX_SOURCE_BYTE_SIZE,
   UPLOAD_INTENT_TTL_SECONDS,
@@ -139,7 +140,7 @@ const createIntentStep = createStep(
     }
 
     return new StepResponse({
-      asset: {
+      asset: CommissionAssetDtoSchema.parse({
         id: asset.id,
         public_asset_id: asset.public_asset_id,
         role: asset.role,
@@ -149,8 +150,12 @@ const createIntentStep = createStep(
         virus_scan_state: asset.virus_scan_state,
         byte_size: asset.byte_size,
         finalized_at: asset.finalized_at ? asset.finalized_at.toISOString() : null,
-        created_at: new Date().toISOString(),
-      },
+        // The row's real timestamp, so the same asset answers with the same
+        // created_at here and in the detail DTO (lib/commissions/dto.ts).
+        created_at: new Date(
+          (asset as CommissionAssetRow & { created_at?: Date }).created_at ?? Date.now()
+        ).toISOString(),
+      }),
       intent,
     })
   }

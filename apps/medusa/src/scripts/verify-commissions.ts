@@ -17,6 +17,7 @@ import {
 
 import { COMMISSIONS_MODULE } from "../modules/commissions"
 import { COMMISSION_TRANSITION_GUARDS } from "../modules/commissions/service"
+import { toCommissionDto } from "../lib/commissions/dto"
 import { snapshotSha256 } from "../lib/commissions/snapshot"
 import { clearInjectedMediaServices, injectMediaServices } from "../lib/media"
 import { createMemoryMediaQueue, createMemoryMediaStorage } from "../lib/media/testing"
@@ -680,6 +681,23 @@ export default async function verifyCommissions({ container }: ExecArgs) {
   })
 
   await refuse(
+    "a replay whose checksum contradicts the stored bytes is refused",
+    () =>
+      runFinalize(
+        sourceAsset.assetId,
+        { claimed_byte_size: PHOTO.byteLength, client_sha256_claim: "b".repeat(64) },
+        customer
+      ),
+    "CHECKSUM_MISMATCH"
+  )
+
+  await refuse(
+    "a missing commission answers the same code as a foreign one",
+    () => service.retrieveCommissionOrThrow("com_verify_absent"),
+    "COMMISSION_NOT_FOUND"
+  )
+
+  await refuse(
     "an object that did not come through the intent cannot be finalized",
     async () => {
       const intent = await runUploadIntent(customer, "source_photo")
@@ -802,6 +820,54 @@ export default async function verifyCommissions({ container }: ExecArgs) {
     "STALE_PROOF"
   )
 
+  // Ownership is checked before the optimistic tokens, so a stranger cannot use
+  // STALE_STATE/STALE_PROOF as an oracle for a commission that is not theirs:
+  // a wrong version still answers the uniform 404.
+  const stranger = { kind: "customer" as const, id: "cus_verify_stranger", roles: [] as any[] }
+
+  await refuse(
+    "a stranger cannot approve another customer's proof",
+    () =>
+      service.transitionCommission({
+        id,
+        expected_status: "proof_sent",
+        expected_aggregate_version: proof.commission.aggregate_version,
+        to_status: "approved",
+        actor: stranger,
+        proof_revision: 1,
+      }),
+    "COMMISSION_NOT_FOUND"
+  )
+
+  await refuse(
+    "a stranger's stale version still answers 404, not STALE_STATE",
+    () =>
+      service.transitionCommission({
+        id,
+        expected_status: "proof_sent",
+        expected_aggregate_version: proof.commission.aggregate_version + 99,
+        to_status: "approved",
+        actor: stranger,
+        proof_revision: 1,
+      }),
+    "COMMISSION_NOT_FOUND"
+  )
+
+  await refuse(
+    "a stranger cannot request changes on another customer's proof",
+    () =>
+      service.transitionCommission({
+        id,
+        expected_status: "proof_sent",
+        expected_aggregate_version: proof.commission.aggregate_version,
+        to_status: "changes_requested",
+        actor: stranger,
+        reason: "not mine",
+        proof_revision: 1,
+      }),
+    "COMMISSION_NOT_FOUND"
+  )
+
   const approved = (await check("customer approves revision 1", async () =>
     service.transitionCommission({
       id,
@@ -922,6 +988,43 @@ export default async function verifyCommissions({ container }: ExecArgs) {
       }
     }
     if (trail.length < 12) throw new Error(`only ${trail.length} events`)
+  })
+
+  // The storefront projection: the route layer's safe DTO is exercised against
+  // real rows here (assets, the full event trail, both charges), and the private
+  // half of CommissionAsset must not survive the mapping.
+  await check("the customer DTO projects real rows and leaks no private field", async () => {
+    const row = await service.retrieveCommissionOrThrow(id)
+    const [assets, events, charges] = await Promise.all([
+      service.listAssets(id),
+      service.listCommissionEventsFor(id),
+      service.listChargesFor(id),
+    ])
+    const dto = toCommissionDto(row, assets, events, charges)
+    const json = JSON.stringify(dto)
+    for (const forbidden of [
+      "object_key",
+      "staging_key",
+      "quarantine_key",
+      "sha256",
+      "provider_payment_id",
+      "payment_collection_id",
+      "payment_session_id",
+      "client_sha256_claim",
+      "public_derivative_key",
+    ]) {
+      if (json.includes(forbidden)) throw new Error(`the DTO leaked ${forbidden}`)
+    }
+    if (dto.status !== "shipped") throw new Error(`expected shipped, got ${dto.status}`)
+    if (dto.assets.length === 0) throw new Error("expected the uploaded assets")
+    if (dto.charges.length < 2) throw new Error(`expected deposit and balance, got ${dto.charges.length}`)
+    if (dto.events.length < 12) throw new Error(`expected the event trail, got ${dto.events.length}`)
+    if (!dto.events.some((event) => event.event_type.startsWith("status:"))) {
+      throw new Error("expected status events")
+    }
+    if (dto.pricing === null || dto.pricing.total_minor !== TOTAL) {
+      throw new Error("expected the price snapshot")
+    }
   })
 
   await check("fixtures removed", async () => {

@@ -290,6 +290,20 @@ function isActiveCharge(charge: CommissionChargeRow): boolean {
 }
 
 /**
+ * PostgreSQL 23505, however many wrappers sit between us and the driver.
+ * MikroORM surfaces the driver error either as `code` or under `driverError`.
+ */
+function isUniqueViolation(error: unknown): boolean {
+  let current: unknown = error
+  for (let depth = 0; depth < 4 && current; depth += 1) {
+    const candidate = current as { code?: unknown; driverError?: unknown; cause?: unknown }
+    if (candidate.code === "23505") return true
+    current = candidate.driverError ?? candidate.cause
+  }
+  return false
+}
+
+/**
  * The payment-truth system path (reconciler, subscriber, mismatch flagging):
  * the system/worker actor, or a finance/admin user acting with the same
  * authority. A customer actor can never drive it.
@@ -356,7 +370,7 @@ class CommissionsModuleService extends MedusaService({
     @MedusaContext() context: Context<EntityManager> = {}
   ): Promise<CommissionRow> {
     const [row] = await this.commissionRepository_.find({ where: { id } }, context)
-    if (!row) notFound(`commission ${id} not found`)
+    if (!row) notFound("COMMISSION_NOT_FOUND")
     return row
   }
 
@@ -388,7 +402,7 @@ class CommissionsModuleService extends MedusaService({
     @MedusaContext() context: Context<EntityManager> = {}
   ): Promise<CommissionChargeRow> {
     const [row] = await this.commissionChargeRepository_.find({ where: { id } }, context)
-    if (!row) notFound(`commission charge ${id} not found`)
+    if (!row) notFound("CHARGE_NOT_FOUND")
     return row
   }
 
@@ -443,7 +457,7 @@ class CommissionsModuleService extends MedusaService({
     @MedusaContext() context: Context<EntityManager> = {}
   ): Promise<CommissionAssetRow> {
     const [row] = await this.commissionAssetRepository_.find({ where: { id } }, context)
-    if (!row) notFound(`commission asset ${id} not found`)
+    if (!row) notFound("ASSET_NOT_FOUND")
     return row
   }
 
@@ -559,6 +573,18 @@ class CommissionsModuleService extends MedusaService({
     @MedusaContext() context: Context<EntityManager> = {}
   ): Promise<{ commission: CommissionRow; event: CommissionEventRow }> {
     const current = await this.retrieveCommissionOrThrow(input.id, context)
+
+    // Ownership before anything else. The guard table decides which *kind* of
+    // actor may take an edge, but the proof edges (proof_sent>approved,
+    // proof_sent>changes_requested) are customer-driven, so a kind check alone
+    // would let any signed-in customer approve a stranger's sculpture. This is
+    // the same uniform 404 `assertUploadAllowed` and `charge-checkout` answer,
+    // and it runs before the status/version comparisons so a foreign caller
+    // cannot use STALE_STATUS/STALE_STATE as an oracle for a commission that is
+    // not theirs (§8.7.3 G2).
+    if (input.actor.kind === "customer" && input.actor.id !== current.owner_customer_id) {
+      notFound("COMMISSION_NOT_FOUND")
+    }
 
     if (current.status !== input.expected_status) {
       conflict("STALE_STATUS")
@@ -984,23 +1010,34 @@ class CommissionsModuleService extends MedusaService({
     )
     if (existing) conflict("ACTIVE_CHARGE_EXISTS")
 
-    const [created] = await this.commissionChargeRepository_.create(
-      [
-        {
-          commission_id: input.commission_id,
-          purpose: input.purpose,
-          status: "requires_payment",
-          amount_minor: input.amount_minor,
-          currency_code: input.currency_code,
-          pricing_version: input.pricing_version,
-          pricing_snapshot: input.pricing_snapshot,
-          snapshot_sha256: input.snapshot_sha256,
-          commission_aggregate_version_at_creation:
-            input.commission_aggregate_version_at_creation,
-        },
-      ],
-      context
-    )
+    // The partial unique index is the real arbiter: two concurrent checkouts
+    // both pass the read above, and the loser's insert fails with 23505. That
+    // must answer the same coded 409 as the sequential case, not a generic 500,
+    // so the caller's retry takes the replay path (H8).
+    let created: CommissionChargeRow
+    try {
+      const [row] = await this.commissionChargeRepository_.create(
+        [
+          {
+            commission_id: input.commission_id,
+            purpose: input.purpose,
+            status: "requires_payment",
+            amount_minor: input.amount_minor,
+            currency_code: input.currency_code,
+            pricing_version: input.pricing_version,
+            pricing_snapshot: input.pricing_snapshot,
+            snapshot_sha256: input.snapshot_sha256,
+            commission_aggregate_version_at_creation:
+              input.commission_aggregate_version_at_creation,
+          },
+        ],
+        context
+      )
+      created = row
+    } catch (error) {
+      if (isUniqueViolation(error)) conflict("ACTIVE_CHARGE_EXISTS")
+      throw error
+    }
     return created
   }
 

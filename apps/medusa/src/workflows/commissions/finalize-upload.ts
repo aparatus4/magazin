@@ -9,6 +9,7 @@ import {
 import { MedusaError } from "@medusajs/framework/utils"
 
 import {
+  CommissionAssetDtoSchema,
   FinalizeUploadInputSchema,
   MAX_SOURCE_BYTE_SIZE,
   MediaQueueJobSchema,
@@ -100,20 +101,35 @@ const finalizeStep = createStep(
     }
     assertActorMayRequestRole(input.actor, asset.role)
 
-    const toDto = (row: CommissionAssetRow): CommissionAssetDto => ({
-      id: row.id,
-      public_asset_id: row.public_asset_id,
-      role: row.role,
-      display_filename: row.display_filename,
-      content_type: row.content_type,
-      state: row.state,
-      virus_scan_state: row.virus_scan_state,
-      byte_size: row.byte_size,
-      finalized_at: row.finalized_at ? row.finalized_at.toISOString() : null,
-      created_at: new Date().toISOString(),
-    })
+    const toDto = (row: CommissionAssetRow): CommissionAssetDto =>
+      CommissionAssetDtoSchema.parse({
+        id: row.id,
+        public_asset_id: row.public_asset_id,
+        role: row.role,
+        display_filename: row.display_filename,
+        content_type: row.content_type,
+        state: row.state,
+        virus_scan_state: row.virus_scan_state,
+        byte_size: row.byte_size,
+        finalized_at: row.finalized_at ? row.finalized_at.toISOString() : null,
+        // The row's own timestamp, not "now": the same asset must answer with
+        // the same created_at here and in the detail DTO (dto.ts).
+        created_at: new Date(
+          (row as CommissionAssetRow & { created_at?: Date }).created_at ?? Date.now()
+        ).toISOString(),
+      })
 
     if (ALREADY_FINALIZED_STATES.includes(asset.state)) {
+      // A replay must still agree with the bytes the server measured; otherwise
+      // the caller gets 200 for a claim the stored object contradicts
+      // (§8.7.3 B: 200 when the sha256 matches, 409 otherwise).
+      if (
+        input.claim.client_sha256_claim &&
+        asset.sha256 &&
+        !digestsMatch(input.claim.client_sha256_claim, asset.sha256)
+      ) {
+        conflict("CHECKSUM_MISMATCH")
+      }
       return new StepResponse({
         asset: toDto(asset),
         already_finalized: true,

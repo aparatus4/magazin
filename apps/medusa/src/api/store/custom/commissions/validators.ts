@@ -1,0 +1,76 @@
+import { MedusaError } from "@medusajs/framework/utils"
+import { z } from "zod"
+
+import {
+  ApproveProofSchema,
+  CreateCommissionInputSchema,
+  CreateCommissionUploadIntentSchema,
+  FinalizeUploadInputSchema,
+  RequestProofChangesSchema,
+} from "@forma/contracts/commission"
+
+/**
+ * Store-side request schemas.
+ *
+ * Every schema is strict, so a body that tries to set ownership (`customer_id`,
+ * `owner_customer_id`), lifecycle (`status`, `aggregate_version` where the
+ * contract does not carry it as an optimistic token), money (`price`,
+ * `deposit_minor`, `balance_minor`, `amount_minor`), storage (`object_key`,
+ * `staging_key`) or payment fields is a 400 naming the key — never silently
+ * stripped and never trusted.
+ *
+ * The shared contracts stay the single source of truth for the shapes they own;
+ * only the store-only additions are declared here.
+ */
+
+export const CreateCommissionBodySchema = CreateCommissionInputSchema
+
+/**
+ * CreateCommissionUploadIntentSchema plus the source-photo consent block the
+ * customer must have accepted. Server-recorded consent is the only proof the
+ * customer agreed, so it travels beside the intent rather than inside it.
+ */
+export const UploadIntentBodySchema = z
+  .object({
+    ...CreateCommissionUploadIntentSchema.shape,
+    source_photo_consent: z
+      .object({
+        consent_version: z.string().trim().min(1).max(32),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict()
+
+export const FinalizeUploadBodySchema = FinalizeUploadInputSchema
+export const ApproveProofBodySchema = ApproveProofSchema
+export const RequestProofChangesBodySchema = RequestProofChangesSchema
+
+/**
+ * Checkout routes take no input: an absent body is accepted, any supplied key
+ * (an amount, a currency, a customer id) is a 400 naming it.
+ */
+export const EmptyBodySchema = z.object({}).strict()
+
+function describeIssues(error: z.ZodError): string {
+  return error.issues
+    .map((issue) => {
+      const path = issue.path.join(".")
+      return path ? `${path}: ${issue.message}` : issue.message
+    })
+    .join("; ")
+}
+
+/**
+ * Validate inside the handler, not through `validateAndTransformBody`: that
+ * helper validates with `@medusajs/deps`' own zod, which is not this repo's.
+ * A failure is INVALID_DATA (400) naming the failing paths.
+ */
+export function parseBody<T extends z.ZodType>(schema: T, body: unknown): z.output<T> {
+  const parsed = schema.safeParse(body === undefined || body === null ? {} : body)
+  if (parsed.success) return parsed.data
+  throw new MedusaError(
+    MedusaError.Types.INVALID_DATA,
+    `Invalid request body: ${describeIssues(parsed.error)}`
+  )
+}
