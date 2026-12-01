@@ -1,13 +1,29 @@
 {
   "name": "@forma/private-media-worker",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
-  "description": "FORMA private media worker (Phase 3 scaffold)",
+  "description": "FORMA private media worker: quarantined image scanning, normalization, and bounded result reporting",
   "license": "UNLICENSED",
   "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "start": "node --env-file-if-exists=.env dist/index.js",
+    "dev": "node --env-file-if-exists=.env src/index.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test test/",
+    "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\""
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "3.1158.0",
+    "bullmq": "6.7.6",
+    "ioredis": "6.1.0",
+    "sharp": "0.35.5",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/node": "24.10.1",

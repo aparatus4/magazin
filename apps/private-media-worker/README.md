@@ -1,16 +1,115 @@
 # @forma/private-media-worker
 
-Phase 0 placeholder for FORMA's private media worker.
+Private media worker for FORMA commissions (PLAN.md §9.6, Phase 3).
 
-This package intentionally contains no upload, scanning, or parsing logic yet.
-The functional worker is a Phase 3 deliverable and must follow the security
-contracts in `PLAN.md` Section 8.7:
+One job = one quarantined image → verify → scan → decode → re-encode → bounded
+result document. The worker never writes to Medusa's database, never sees an
+admin token, and never receives a customer filename.
 
-- Consume jobs from a dedicated Redis queue.
-- Read customer files only from the private quarantine bucket.
-- Run image and mesh parsing in an isolated sandbox with no R2, Medusa, Redis,
-  database, or application secrets.
-- Apply the pinned limits for source photos and STL/OBJ/3MF files.
-- Emit only a small, versioned JSON result; never a path or executable artifact.
+This package covers **source photographs and staff proofs**. Mesh parsing
+(STL/OBJ/3MF) lands here in Phase 4 and must run under gVisor (`runsc`), not in the
+process boundary described below.
 
 Do not store customer photographs or uploaded files in this repository.
+
+## Pipeline
+
+```
+BullMQ job (Redis)
+      │  job_id, asset_id, kind, object_key, sha256, bytes, declared content type
+      ▼
+supervisor (this process, holds the one R2 credential)
+  1. validate the job with a strict schema              → E_JOB
+  2. re-validate the key shape and owner prefix         → E_KEY
+  3. extension ↔ declared Content-Type                  → E_MIME
+  4. claimed size above 20 MiB                          → E_SIZE
+  5. stream the quarantined object, hashing on the fly  → E_STORE / E_SIZE / E_CHECKSUM
+  6. magic bytes must match the declared format         → E_MAGIC
+  7. ClamAV INSTREAM over the original bytes            → E_INFECTED / E_SCAN / E_SCAN_TIMEOUT
+  8. hand the bytes to the isolated child               → E_* from the child
+      │  read-only input file, one writable output file, scrubbed env, SIGKILL at 15 s
+      ▼
+  normalized WebP preview + versioned JSON result
+```
+
+Every outcome is a `MediaResult` document (`schema_version: 1`) with a stable
+`reason` code and a `retryable` flag. A rejected file is a normal result, not an
+exception, and the handler never throws for bad input — BullMQ `attempts` is 1 on
+purpose, because the attempt budget belongs to Medusa's `parse_attempt_count`
+(PLAN.md §8.7.3 B: at most three jobs).
+
+`E_STORE`, `E_SCAN`, `E_SCAN_TIMEOUT`, and `E_TIMEOUT` are the only retryable
+codes. Everything else is a property of the file or the message.
+
+## Limits (PLAN.md §9.6)
+
+| Limit | Value |
+| --- | --- |
+| Accepted formats | JPEG, PNG, WebP (magic bytes, not extension) |
+| Source size | ≤ 20 MiB |
+| Decoded size | ≤ 40 megapixels, ≤ 65 000 px per side |
+| Frames | single frame only; animated/stacked files rejected |
+| Preview | WebP, longest edge ≤ 3 000 px, ≤ 8 MiB, quality 82 |
+| Wall clock | ≤ 15 s per decode, then SIGKILL |
+| Metadata | EXIF, GPS, ICC, orientation and density stripped, verified after encoding |
+
+They live in `src/image-limits.ts` as constants, not configuration: raising them
+is a resource/security decision, not a deployment knob.
+
+## Configuration
+
+Read once at boot; production refuses plaintext Redis. Values are never logged.
+
+| Variable | Required | Notes |
+| --- | --- | --- |
+| `REDIS_URL` | yes | `rediss://` in production |
+| `QUEUE_NAME` | no | default `forma-private-media-quarantine` |
+| `WORKER_CONCURRENCY` | no | default 2, max 8 |
+| `R2_PRIVATE_ENDPOINT` | yes | https only |
+| `R2_PRIVATE_REGION` | no | default `auto` (R2); B2 takes its region |
+| `R2_UPLOAD_QUARANTINE_BUCKET` | yes | the one bucket this worker may read |
+| `R2_WORKER_ACCESS_KEY_ID` / `R2_WORKER_SECRET_ACCESS_KEY` | yes | read-only quarantine credential |
+| `CLAMAV_HOST` / `CLAMAV_PORT` | no | default `127.0.0.1:3310` |
+| `CLAMAV_TIMEOUT_MS` | no | default 10 000, max 30 000 |
+
+Boot is fail-closed: invalid config, an unreachable `clamd`, or a failed decoder
+probe stops the process before it consumes a single job.
+
+## Run
+
+```bash
+pnpm --filter @forma/private-media-worker typecheck
+pnpm --filter @forma/private-media-worker test      # node --test, no services needed
+pnpm --filter @forma/private-media-worker build
+pnpm --filter @forma/private-media-worker dev       # or: start, from dist
+```
+
+`Dockerfile` builds a two-stage image that runs as UID 10001. Mount a tmpfs at
+`/tmp` (noexec, nosuid, ~768 MB) and keep the root filesystem read-only.
+
+## Tests
+
+`test/*.test.mjs` covers the limits, env rules, key shape, the clamd INSTREAM
+framing/verdicts (against a fake daemon over TCP), real sharp normalisation
+(EXIF stripping, orientation, downscale, 42 MP rejection, truncated input),
+the sandbox boundary (env allowlist, timeout kill, temp-dir cleanup), and the
+whole job state machine with injected store/scanner/sandbox.
+
+The S3 store was verified once by hand against the B2 bucket already configured
+for public assets: a 3.6 MB object streamed with a digest identical to an
+independent download, `maxBytes` → `E_SIZE`, wrong digest → `E_CHECKSUM`,
+missing key → `E_STORE`.
+
+## Not wired yet (deliberately)
+
+- **Result sink.** The normalized bytes are returned to the caller and currently
+  dropped; nothing posts them to Medusa. The commission upload-intent pipeline
+  (PLAN.md §9.6 "Use the private image pipeline") adds the authenticated result
+  callback and the derivative object key.
+- **Quarantine bucket.** `R2_UPLOAD_QUARANTINE_*` / `R2_WORKER_*` are still
+  placeholders in `apps/medusa/.env`; the buckets are created with that pipeline.
+- **Redis.** No live queue run yet on this checkout (no local Redis); the handler
+  itself is covered by tests.
+- **Container image.** `Dockerfile` is authored but not built here — the local
+  Docker socket is not accessible to this user.
+- **Mesh parsing.** Phase 4; requires `runsc` isolation per §8.7.3 E1.
