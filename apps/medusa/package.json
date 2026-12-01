@@ -13,6 +13,7 @@
     "verify:payment-truth": "medusa exec ./src/scripts/verify-payment-truth.ts",
     "verify:files": "medusa exec ./src/scripts/verify-files.ts",
     "verify:notifications": "medusa exec ./src/scripts/verify-notifications.ts",
+    "verify:commissions": "medusa exec ./src/scripts/verify-commissions.ts",
     "start": "medusa start",
     "dev": "medusa develop",
     "typecheck": "tsc --noEmit",

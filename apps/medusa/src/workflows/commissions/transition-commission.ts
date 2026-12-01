@@ -1,0 +1,90 @@
+import {
+  StepResponse,
+  createStep,
+  createWorkflow,
+  WorkflowResponse,
+} from "@medusajs/framework/workflows-sdk"
+import { MedusaError } from "@medusajs/framework/utils"
+
+import {
+  CommissionStatusSchema,
+  isCommissionTransitionAllowed,
+  type CommissionStatus,
+} from "@forma/contracts/commission"
+
+import { resolveCommissions } from "../../lib/commissions/container"
+import type {
+  CommissionActor,
+  CommissionEventRow,
+  CommissionRow,
+} from "../../modules/commissions/service"
+
+export type TransitionCommissionWorkflowInput = {
+  id: string
+  expected_status: CommissionStatus
+  expected_aggregate_version: number
+  to_status: CommissionStatus
+  actor: CommissionActor
+  reason?: string | null
+  /** Required for `proof_sent>approved` / `proof_sent>changes_requested`. */
+  proof_revision?: number | null
+}
+
+const guardInputStep = createStep(
+  "guard-commission-transition",
+  async (input: TransitionCommissionWorkflowInput) => {
+    if (!CommissionStatusSchema.safeParse(input.to_status).success) {
+      throw new MedusaError(MedusaError.Types.INVALID_DATA, "Unknown target status")
+    }
+    if (!isCommissionTransitionAllowed(input.expected_status, input.to_status)) {
+      throw new MedusaError(
+        MedusaError.Types.CONFLICT,
+        `ILLEGAL_TRANSITION ${input.expected_status}>${input.to_status}`
+      )
+    }
+    if (!Number.isInteger(input.expected_aggregate_version) || input.expected_aggregate_version < 1) {
+      throw new MedusaError(
+        MedusaError.Types.INVALID_DATA,
+        "expected_aggregate_version must be a positive integer"
+      )
+    }
+    return new StepResponse(true)
+  }
+)
+
+const transitionStep = createStep(
+  "transition-commission",
+  async (input: TransitionCommissionWorkflowInput, { container }) => {
+    const service = resolveCommissions(container)
+    const result: { commission: CommissionRow; event: CommissionEventRow } =
+      await service.transitionCommission({
+        id: input.id,
+        expected_status: input.expected_status,
+        expected_aggregate_version: input.expected_aggregate_version,
+        to_status: input.to_status,
+        actor: input.actor,
+        reason: input.reason ?? null,
+        proof_revision: input.proof_revision ?? null,
+      })
+    return new StepResponse(result)
+  }
+)
+
+/**
+ * The single state-changing entry point exposed to API routes.
+ *
+ * There is deliberately no compensation: every transition appends an immutable
+ * `CommissionEvent` and the forward edge is the record. Reversing a state would
+ * need its own guarded edge and audit reason, not a silent rollback — a rolled
+ * back production step is exactly what §8.7.3 G4 forbids.
+ */
+export const transitionCommissionWorkflow = createWorkflow(
+  "transition-commission",
+  (input: TransitionCommissionWorkflowInput) => {
+    guardInputStep(input)
+    const result = transitionStep(input)
+    return new WorkflowResponse(result)
+  }
+)
+
+export default transitionCommissionWorkflow

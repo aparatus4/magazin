@@ -1,0 +1,354 @@
+/**
+ * Contract tests for the commission module.
+ *
+ * Run against the built output (`pnpm --filter @forma/contracts test` builds
+ * first) so the package is exercised exactly as consumers consume it.
+ */
+const assert = require("node:assert/strict")
+const { createHash } = require("node:crypto")
+const { test, describe } = require("node:test")
+
+const {
+  COMMISSION_STATUSES,
+  COMMISSION_TERMINAL_STATUSES,
+  COMMISSION_TRANSITIONS,
+  COMMISSION_TRANSITION_EDGES,
+  isCommissionTransitionAllowed,
+  CommissionStatusTransitionSchema,
+  CommissionPriceSnapshotSchema,
+  CommissionChargeSnapshotSchema,
+  CreateCommissionInputSchema,
+  CreateCommissionUploadIntentSchema,
+  FinalizeUploadInputSchema,
+  ApproveProofSchema,
+  RequestProofChangesSchema,
+  CommissionDtoSchema,
+  canonicalJson,
+  MAX_SOURCE_BYTE_SIZE,
+} = require("../dist/commission.js")
+
+describe("state machine", () => {
+  test("declares the exact status tuple", () => {
+    assert.deepEqual(COMMISSION_STATUSES, [
+      "brief_received",
+      "review",
+      "quote_sent",
+      "deposit_pending",
+      "sculpting",
+      "proof_sent",
+      "changes_requested",
+      "approved",
+      "printing",
+      "finishing",
+      "balance_pending",
+      "shipped",
+      "cancelled",
+    ])
+  })
+
+  test("matches the plan's edge list one-for-one", () => {
+    const expected = [
+      "brief_received>review",
+      "brief_received>cancelled",
+      "review>quote_sent",
+      "review>cancelled",
+      "quote_sent>deposit_pending",
+      "quote_sent>review",
+      "quote_sent>cancelled",
+      "deposit_pending>sculpting",
+      "deposit_pending>cancelled",
+      "sculpting>proof_sent",
+      "sculpting>cancelled",
+      "proof_sent>changes_requested",
+      "proof_sent>approved",
+      "proof_sent>cancelled",
+      "changes_requested>sculpting",
+      "changes_requested>cancelled",
+      "approved>printing",
+      "approved>cancelled",
+      "printing>finishing",
+      "printing>cancelled",
+      "finishing>balance_pending",
+      "finishing>shipped",
+      "finishing>cancelled",
+      "balance_pending>shipped",
+      "balance_pending>cancelled",
+    ]
+    assert.deepEqual([...COMMISSION_TRANSITION_EDGES].sort(), expected.sort())
+  })
+
+  test("terminal states have no outgoing edge", () => {
+    for (const status of COMMISSION_TERMINAL_STATUSES) {
+      assert.deepEqual(COMMISSION_TRANSITIONS[status], [])
+    }
+  })
+
+  test("rejects illegal and unknown transitions", () => {
+    assert.equal(isCommissionTransitionAllowed("shipped", "cancelled"), false)
+    assert.equal(isCommissionTransitionAllowed("brief_received", "approved"), false)
+    assert.equal(isCommissionTransitionAllowed("nonsense", "review"), false)
+    assert.equal(isCommissionTransitionAllowed("brief_received", "review"), true)
+  })
+
+  test("transition schema fails closed on an illegal edge", () => {
+    const bad = CommissionStatusTransitionSchema.safeParse({
+      from: "approved",
+      to: "sculpting",
+    })
+    assert.equal(bad.success, false)
+    const good = CommissionStatusTransitionSchema.safeParse({
+      from: "finishing",
+      to: "shipped",
+    })
+    assert.equal(good.success, true)
+  })
+})
+
+describe("price snapshot", () => {
+  const valid = {
+    schema_version: 1,
+    pricing_version: "2026-12-a",
+    currency_code: "ron",
+    total_minor: 42000,
+    deposit_minor: 12600,
+    balance_minor: 29400,
+  }
+
+  test("accepts a split that sums to the total", () => {
+    assert.equal(CommissionPriceSnapshotSchema.safeParse(valid).success, true)
+  })
+
+  test("rejects deposit plus balance drift", () => {
+    const result = CommissionPriceSnapshotSchema.safeParse({
+      ...valid,
+      balance_minor: valid.balance_minor - 1,
+    })
+    assert.equal(result.success, false)
+  })
+
+  test("rejects fractional minor units and extra fields", () => {
+    assert.equal(
+      CommissionPriceSnapshotSchema.safeParse({ ...valid, total_minor: 420.5 }).success,
+      false
+    )
+    assert.equal(
+      CommissionPriceSnapshotSchema.safeParse({ ...valid, discount_minor: 0 }).success,
+      false
+    )
+  })
+
+  test("rejects a zero total and a non-lowercase currency", () => {
+    assert.equal(
+      CommissionPriceSnapshotSchema.safeParse({ ...valid, total_minor: 0 }).success,
+      false
+    )
+    assert.equal(
+      CommissionPriceSnapshotSchema.safeParse({ ...valid, currency_code: "RON" }).success,
+      false
+    )
+  })
+})
+
+describe("charge snapshot", () => {
+  const valid = {
+    schema_version: 1,
+    commission_id: "com_123",
+    purpose: "deposit",
+    amount_minor: 12600,
+    currency_code: "ron",
+    pricing_version: "2026-12-a",
+    commission_snapshot_sha256: "a".repeat(64),
+    commission_aggregate_version_at_creation: 3,
+  }
+
+  test("accepts a complete charge snapshot", () => {
+    assert.equal(CommissionChargeSnapshotSchema.safeParse(valid).success, true)
+  })
+
+  test("rejects a short or non-hex digest", () => {
+    assert.equal(
+      CommissionChargeSnapshotSchema.safeParse({ ...valid, commission_snapshot_sha256: "abc" }).success,
+      false
+    )
+    assert.equal(
+      CommissionChargeSnapshotSchema.safeParse({ ...valid, commission_snapshot_sha256: "z".repeat(64) }).success,
+      false
+    )
+  })
+
+  test("rejects an unknown purpose", () => {
+    assert.equal(
+      CommissionChargeSnapshotSchema.safeParse({ ...valid, purpose: "refund" }).success,
+      false
+    )
+  })
+})
+
+describe("create brief input", () => {
+  const valid = {
+    subject_type: "person",
+    style_key: "classical",
+    size_key: "24cm",
+    finish_key: "sandstone",
+    source_photo_consent: { accepted: true, consent_version: "v1" },
+  }
+
+  test("accepts the documented shape", () => {
+    assert.equal(CreateCommissionInputSchema.safeParse(valid).success, true)
+  })
+
+  test("rejects server-owned fields from the browser", () => {
+    for (const injected of [
+      { customer_id: "cus_1" },
+      { status: "approved" },
+      { total_minor: 1 },
+      { deposit_minor: 1 },
+      { owner_customer_id: "cus_1" },
+      { object_key: "v1/x" },
+      { aggregate_version: 9 },
+    ]) {
+      assert.equal(
+        CreateCommissionInputSchema.safeParse({ ...valid, ...injected }).success,
+        false,
+        `expected ${Object.keys(injected)[0]} to be rejected`
+      )
+    }
+  })
+
+  test("requires accepted processing consent", () => {
+    assert.equal(
+      CreateCommissionInputSchema.safeParse({
+        ...valid,
+        source_photo_consent: { accepted: false, consent_version: "v1" },
+      }).success,
+      false
+    )
+  })
+
+  test("bounds the gift note at 500 characters", () => {
+    assert.equal(
+      CreateCommissionInputSchema.safeParse({ ...valid, gift_note: "x".repeat(501) }).success,
+      false
+    )
+    assert.equal(
+      CreateCommissionInputSchema.safeParse({ ...valid, gift_note: "x".repeat(500) }).success,
+      true
+    )
+  })
+})
+
+describe("upload inputs", () => {
+  test("accepts only raster content types and bounded sizes", () => {
+    const base = {
+      role: "source_photo",
+      content_type: "image/jpeg",
+      display_filename: "portrait.jpg",
+      claimed_byte_size: 1024,
+    }
+    assert.equal(CreateCommissionUploadIntentSchema.safeParse(base).success, true)
+    assert.equal(
+      CreateCommissionUploadIntentSchema.safeParse({ ...base, content_type: "image/svg+xml" }).success,
+      false
+    )
+    assert.equal(
+      CreateCommissionUploadIntentSchema.safeParse({ ...base, role: "thumbnail" }).success,
+      false
+    )
+    assert.equal(
+      CreateCommissionUploadIntentSchema.safeParse({
+        ...base,
+        claimed_byte_size: MAX_SOURCE_BYTE_SIZE + 1,
+      }).success,
+      false
+    )
+  })
+
+  test("finalize accepts an optional lowercase digest only", () => {
+    assert.equal(
+      FinalizeUploadInputSchema.safeParse({ claimed_byte_size: 10 }).success,
+      true
+    )
+    assert.equal(
+      FinalizeUploadInputSchema.safeParse({
+        claimed_byte_size: 10,
+        client_sha256_claim: "A".repeat(64),
+      }).success,
+      false
+    )
+  })
+})
+
+describe("proof actions", () => {
+  test("require the exact revision being acted on", () => {
+    assert.equal(
+      ApproveProofSchema.safeParse({ expected_aggregate_version: 4, proof_revision: 2 }).success,
+      true
+    )
+    assert.equal(
+      ApproveProofSchema.safeParse({ expected_aggregate_version: 4 }).success,
+      false
+    )
+    assert.equal(
+      ApproveProofSchema.safeParse({
+        expected_aggregate_version: 4,
+        proof_revision: 2,
+        status: "approved",
+      }).success,
+      false
+    )
+    assert.equal(
+      RequestProofChangesSchema.safeParse({
+        expected_aggregate_version: 4,
+        proof_revision: 2,
+        message: "  ",
+      }).success,
+      false
+    )
+  })
+})
+
+describe("public DTO", () => {
+  test("has no field for a private key, hash or claim", () => {
+    const shape = CommissionDtoSchema._def.shape
+    const keys =
+      typeof shape === "function" ? Object.keys(shape()) : Object.keys(shape)
+    for (const forbidden of ["staging_key", "quarantine_key", "object_key", "sha256", "snapshot_sha256"]) {
+      assert.equal(keys.includes(forbidden), false)
+    }
+  })
+})
+
+describe("canonical json", () => {
+  test("sorts keys deterministically regardless of insertion order", () => {
+    assert.equal(canonicalJson({ b: 1, a: 2 }), '{"a":2,"b":1}')
+    assert.equal(canonicalJson({ a: 2, b: 1 }), '{"a":2,"b":1}')
+    assert.equal(
+      canonicalJson({ z: { y: 1, x: [3, { b: 1, a: 2 }] } }),
+      '{"z":{"x":[3,{"a":2,"b":1}],"y":1}}'
+    )
+  })
+
+  test("drops undefined object entries but keeps array holes as null", () => {
+    assert.equal(canonicalJson({ a: 1, b: undefined }), '{"a":1}')
+    assert.equal(canonicalJson([1, undefined]), "[1,null]")
+  })
+
+  test("rejects non-finite numbers", () => {
+    assert.throws(() => canonicalJson({ a: Number.POSITIVE_INFINITY }), TypeError)
+    assert.throws(() => canonicalJson({ a: Number.NaN }), TypeError)
+  })
+
+  test("produces a stable digest for the same logical snapshot", () => {
+    const one = createHash("sha256")
+      .update(canonicalJson({ total_minor: 42000, currency_code: "ron" }))
+      .digest("hex")
+    const two = createHash("sha256")
+      .update(canonicalJson({ currency_code: "ron", total_minor: 42000 }))
+      .digest("hex")
+    assert.equal(one, two)
+    assert.equal(
+      one,
+      createHash("sha256").update('{"currency_code":"ron","total_minor":42000}').digest("hex")
+    )
+  })
+})

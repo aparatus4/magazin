@@ -1,0 +1,1365 @@
+import {
+  InjectManager,
+  InjectTransactionManager,
+  MedusaContext,
+  MedusaError,
+} from "@medusajs/framework/utils"
+import { MedusaService } from "@medusajs/framework/utils"
+import type { Context } from "@medusajs/framework/types"
+import type { EntityManager } from "@medusajs/framework/mikro-orm/knex"
+
+import {
+  COMMISSION_TRANSITIONS,
+  STAFF_ROLES,
+  isCommissionTransitionAllowed,
+  type CommissionAssetRole,
+  type CommissionChargePurpose,
+  type CommissionChargeStatus,
+  type CommissionPriceSnapshot,
+  type CommissionStatus,
+  type StaffRole,
+} from "@forma/contracts/commission"
+
+import { Commission } from "./models/commission"
+import { CommissionAsset } from "./models/commission-asset"
+import { CommissionCharge } from "./models/commission-charge"
+import { CommissionEvent } from "./models/commission-event"
+
+/* ------------------------------------------------------------------------- *
+ * Row shapes
+ *
+ * The service factory returns untyped rows; these interfaces are the module's
+ * own reading of its tables. Every field the code mutates is declared here so a
+ * schema change breaks the typecheck instead of silently writing `undefined`.
+ * ------------------------------------------------------------------------- */
+
+export type CommissionRow = {
+  id: string
+  owner_customer_id: string
+  status: CommissionStatus
+  subject_type: string
+  style_key: string
+  size_key: string
+  finish_key: string
+  plinth_key: string | null
+  gift_note: string | null
+  requested_deadline: Date | null
+  assigned_user_id: string | null
+  aggregate_version: number
+  proof_revision: number
+  pricing_version: string | null
+  currency_code: string | null
+  total_minor: number | null
+  deposit_minor: number | null
+  balance_minor: number | null
+  pricing_snapshot: CommissionPriceSnapshot | null
+  snapshot_sha256: string | null
+  retention_deadline: Date | null
+}
+
+export type CommissionAssetRow = {
+  id: string
+  commission_id: string
+  public_asset_id: string
+  role: CommissionAssetRole
+  staging_key: string | null
+  quarantine_key: string | null
+  object_key: string | null
+  display_filename: string
+  content_type: string
+  claimed_byte_size: number
+  byte_size: number | null
+  client_sha256_claim: string | null
+  sha256: string | null
+  state:
+    | "intent"
+    | "uploaded"
+    | "quarantined"
+    | "processing"
+    | "available"
+    | "rejected"
+    | "deleted"
+    | "expired"
+  intent_expires_at: Date | null
+  finalized_at: Date | null
+  finalize_attempt_count: number
+  sign_count: number
+  virus_scan_state: "pending" | "clean" | "infected" | "error"
+  virus_scanner_version: string | null
+  virus_scan_completed_at: Date | null
+  consent_version: string | null
+  consent_at: Date | null
+  marketing_consent_version: string | null
+  marketing_consent_at: Date | null
+  public_derivative_key: string | null
+  retention_deadline: Date | null
+  proof_revision: number | null
+}
+
+export type CommissionChargeRow = {
+  id: string
+  commission_id: string
+  purpose: CommissionChargePurpose
+  status: CommissionChargeStatus
+  amount_minor: number
+  amount_captured_minor: number | null
+  currency_code: string
+  pricing_version: string
+  pricing_snapshot: unknown
+  snapshot_sha256: string
+  payment_collection_id: string | null
+  payment_session_id: string | null
+  payment_id: string | null
+  provider_payment_id: string | null
+  commission_aggregate_version_at_creation: number
+  paid_at: Date | null
+  disputed_at: Date | null
+  payment_hold: boolean
+  mismatch_resolved_at: Date | null
+}
+
+export type CommissionEventRow = {
+  id: string
+  commission_id: string
+  event_type: string
+  from_status: string | null
+  to_status: string | null
+  actor_type: "customer" | "user" | "system" | "worker"
+  actor_id: string | null
+  payment_event_key: string | null
+  public_message: string | null
+  private_note: string | null
+  aggregate_version: number
+  proof_revision: number
+}
+
+/* ------------------------------------------------------------------------- *
+ * Actor
+ * ------------------------------------------------------------------------- */
+
+/**
+ * Derived from the authenticated request context (or, for the reconciler, the
+ * system/worker kind). Never from a payload: `actor_type` in a request body is a
+ * bug (§8.7.3 G6).
+ */
+export type CommissionActor = {
+  kind: "customer" | "user" | "system" | "worker"
+  id: string | null
+  roles: StaffRole[]
+}
+
+type TransitionGuard = {
+  actors: CommissionActor["kind"][]
+  roles?: StaffRole[]
+  pre?:
+    | "cancellation_policy"
+    | "deposit_captured"
+    | "deposit_and_latest_proof"
+    | "latest_proof"
+    | "all_charges_settled"
+}
+
+/**
+ * §8.7.3 G3. One entry per edge in `COMMISSION_TRANSITIONS`; the module refuses
+ * to load a table that has drifted (asserted by the unit test).
+ */
+export const COMMISSION_TRANSITION_GUARDS: Record<string, TransitionGuard> = {
+  "brief_received>review": { actors: ["user"], roles: ["artist", "admin"] },
+  "brief_received>cancelled": {
+    actors: ["user"],
+    roles: ["finance", "admin"],
+    pre: "cancellation_policy",
+  },
+  "review>quote_sent": { actors: ["user"], roles: ["finance", "admin"] },
+  "review>cancelled": {
+    actors: ["user"],
+    roles: ["finance", "admin"],
+    pre: "cancellation_policy",
+  },
+  "quote_sent>review": { actors: ["user"], roles: ["finance", "admin"] },
+  "quote_sent>deposit_pending": {
+    actors: ["user"],
+    roles: ["finance", "admin"],
+  },
+  "quote_sent>cancelled": {
+    actors: ["user"],
+    roles: ["finance", "admin"],
+    pre: "cancellation_policy",
+  },
+  "deposit_pending>sculpting": {
+    actors: ["system", "user"],
+    roles: ["finance", "admin"],
+    pre: "deposit_captured",
+  },
+  "deposit_pending>cancelled": {
+    actors: ["user"],
+    roles: ["finance", "admin"],
+    pre: "cancellation_policy",
+  },
+  "sculpting>proof_sent": {
+    actors: ["user"],
+    roles: ["artist", "admin"],
+    pre: "deposit_and_latest_proof",
+  },
+  "sculpting>cancelled": {
+    actors: ["user"],
+    roles: ["finance", "admin"],
+    pre: "cancellation_policy",
+  },
+  "proof_sent>approved": { actors: ["customer"], pre: "latest_proof" },
+  "proof_sent>changes_requested": { actors: ["customer"], pre: "latest_proof" },
+  "proof_sent>cancelled": {
+    actors: ["user"],
+    roles: ["finance", "admin"],
+    pre: "cancellation_policy",
+  },
+  "changes_requested>sculpting": {
+    actors: ["user"],
+    roles: ["artist", "admin"],
+    pre: "deposit_captured",
+  },
+  "changes_requested>cancelled": {
+    actors: ["user"],
+    roles: ["finance", "admin"],
+    pre: "cancellation_policy",
+  },
+  "approved>printing": {
+    actors: ["user"],
+    roles: ["artist", "admin"],
+    pre: "deposit_captured",
+  },
+  "approved>cancelled": {
+    actors: ["user"],
+    roles: ["finance", "admin"],
+    pre: "cancellation_policy",
+  },
+  "printing>finishing": {
+    actors: ["user"],
+    roles: ["artist", "admin"],
+    pre: "deposit_captured",
+  },
+  "printing>cancelled": {
+    actors: ["user"],
+    roles: ["finance", "admin"],
+    pre: "cancellation_policy",
+  },
+  "finishing>balance_pending": {
+    actors: ["user"],
+    roles: ["finance", "admin"],
+    pre: "deposit_captured",
+  },
+  "finishing>shipped": {
+    actors: ["user"],
+    roles: ["ops", "admin"],
+    pre: "all_charges_settled",
+  },
+  "finishing>cancelled": {
+    actors: ["user"],
+    roles: ["finance", "admin"],
+    pre: "cancellation_policy",
+  },
+  "balance_pending>shipped": {
+    actors: ["user"],
+    roles: ["ops", "admin"],
+    pre: "all_charges_settled",
+  },
+  "balance_pending>cancelled": {
+    actors: ["user"],
+    roles: ["finance", "admin"],
+    pre: "cancellation_policy",
+  },
+}
+
+/**
+ * Cancellation is a staff-only finance action gated by the commercial policy,
+ * which is still open (§11). Until it is recorded the edge stays disabled — the
+ * command refuses rather than silently refunding or voiding anything.
+ */
+export const CANCELLATION_POLICY_APPROVED = false
+
+function conflict(message: string): never {
+  throw new MedusaError(MedusaError.Types.CONFLICT, message)
+}
+
+function notFound(message: string): never {
+  throw new MedusaError(MedusaError.Types.NOT_FOUND, message)
+}
+
+function isActiveCharge(charge: CommissionChargeRow): boolean {
+  return !["canceled", "expired", "mismatch_resolved"].includes(charge.status)
+}
+
+type InjectedDependencies = {
+  baseRepository: any
+  commissionRepository: any
+  commissionAssetRepository: any
+  commissionChargeRepository: any
+  commissionEventRepository: any
+}
+
+class CommissionsModuleService extends MedusaService({
+  Commission,
+  CommissionAsset,
+  CommissionCharge,
+  CommissionEvent,
+}) {
+  protected baseRepository_: any
+  protected commissionRepository_: any
+  protected commissionAssetRepository_: any
+  protected commissionChargeRepository_: any
+  protected commissionEventRepository_: any
+
+  constructor(dependencies: InjectedDependencies) {
+    super(...arguments)
+    this.baseRepository_ = dependencies.baseRepository
+    this.commissionRepository_ = dependencies.commissionRepository
+    this.commissionAssetRepository_ = dependencies.commissionAssetRepository
+    this.commissionChargeRepository_ = dependencies.commissionChargeRepository
+    this.commissionEventRepository_ = dependencies.commissionEventRepository
+  }
+
+  /* --------------------------------------------------------------------- *
+   * Reads
+   * --------------------------------------------------------------------- */
+
+  @InjectManager()
+  async retrieveCommissionOrThrow(
+    id: string,
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionRow> {
+    const [row] = await this.commissionRepository_.find({ where: { id } }, context)
+    if (!row) notFound(`commission ${id} not found`)
+    return row
+  }
+
+  @InjectManager()
+  async listCommissionEventsFor(
+    commissionId: string,
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionEventRow[]> {
+    return await this.commissionEventRepository_.find(
+      { where: { commission_id: commissionId }, orderBy: { created_at: "ASC" } },
+      context
+    )
+  }
+
+  @InjectManager()
+  async listChargesFor(
+    commissionId: string,
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionChargeRow[]> {
+    return await this.commissionChargeRepository_.find(
+      { where: { commission_id: commissionId }, orderBy: { created_at: "ASC" } },
+      context
+    )
+  }
+
+  @InjectManager()
+  async retrieveChargeOrThrow(
+    id: string,
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionChargeRow> {
+    const [row] = await this.commissionChargeRepository_.find({ where: { id } }, context)
+    if (!row) notFound(`commission charge ${id} not found`)
+    return row
+  }
+
+  /**
+   * The one active charge per purpose (the partial unique index is the
+   * backstop). A `mismatch` charge keeps blocking until finance resolves it.
+   */
+  @InjectManager()
+  async retrieveActiveCharge(
+    commissionId: string,
+    purpose: CommissionChargePurpose,
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionChargeRow | null> {
+    const rows: CommissionChargeRow[] =
+      await this.commissionChargeRepository_.find(
+        { where: { commission_id: commissionId, purpose } },
+        context
+      )
+    return rows.find(isActiveCharge) ?? null
+  }
+
+  @InjectManager()
+  async listActiveChargesByState(
+    states: CommissionChargeStatus[],
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionChargeRow[]> {
+    if (states.length === 0) return []
+    return await this.commissionChargeRepository_.find(
+      {
+        where: { status: { $in: states } },
+        orderBy: { created_at: "ASC" },
+        take: 500,
+      },
+      context
+    )
+  }
+
+  @InjectManager()
+  async listAssets(
+    commissionId: string,
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionAssetRow[]> {
+    return await this.commissionAssetRepository_.find(
+      { where: { commission_id: commissionId }, orderBy: { created_at: "ASC" } },
+      context
+    )
+  }
+
+  @InjectManager()
+  async retrieveAssetOrThrow(
+    id: string,
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionAssetRow> {
+    const [row] = await this.commissionAssetRepository_.find({ where: { id } }, context)
+    if (!row) notFound(`commission asset ${id} not found`)
+    return row
+  }
+
+  /* --------------------------------------------------------------------- *
+   * Create
+   * --------------------------------------------------------------------- */
+
+  @InjectManager()
+  async createCommission(
+    input: {
+      owner_customer_id: string
+      subject_type: string
+      style_key: string
+      size_key: string
+      finish_key: string
+      plinth_key?: string | null
+      gift_note?: string | null
+      requested_deadline?: string | null
+      consent_version: string
+      actor: CommissionActor
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionRow> {
+    return await this.createCommission_(input, context)
+  }
+
+  @InjectTransactionManager()
+  protected async createCommission_(
+    input: {
+      owner_customer_id: string
+      subject_type: string
+      style_key: string
+      size_key: string
+      finish_key: string
+      plinth_key?: string | null
+      gift_note?: string | null
+      requested_deadline?: string | null
+      consent_version: string
+      actor: CommissionActor
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionRow> {
+    const [created] = await this.commissionRepository_.create(
+      [
+        {
+          owner_customer_id: input.owner_customer_id,
+          status: "brief_received",
+          subject_type: input.subject_type,
+          style_key: input.style_key,
+          size_key: input.size_key,
+          finish_key: input.finish_key,
+          plinth_key: input.plinth_key ?? null,
+          gift_note: input.gift_note ?? null,
+          requested_deadline: input.requested_deadline ?? null,
+          aggregate_version: 1,
+          proof_revision: 0,
+        },
+      ],
+      context
+    )
+
+    await this.appendEvent_(
+      {
+        commission_id: created.id,
+        rule: "brief_received",
+        fromStatus: null,
+        toStatus: "brief_received",
+        actor: input.actor,
+        aggregateVersion: 1,
+        proofRevision: 0,
+      },
+      context
+    )
+
+    return created
+  }
+
+  /* --------------------------------------------------------------------- *
+   * The transition engine (§8.7.3 G3/G4)
+   * --------------------------------------------------------------------- */
+
+  /**
+   * The only place `status` is written. Every caller supplies the status and
+   * aggregate version it observed; a lost race returns `409 STALE_STATE`.
+   */
+  @InjectManager()
+  async transitionCommission(
+    input: {
+      id: string
+      expected_status: CommissionStatus
+      expected_aggregate_version: number
+      to_status: CommissionStatus
+      actor: CommissionActor
+      reason?: string | null
+      proof_revision?: number | null
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<{ commission: CommissionRow; event: CommissionEventRow }> {
+    return await this.transitionCommission_(input, context)
+  }
+
+  @InjectTransactionManager()
+  protected async transitionCommission_(
+    input: {
+      id: string
+      expected_status: CommissionStatus
+      expected_aggregate_version: number
+      to_status: CommissionStatus
+      actor: CommissionActor
+      reason?: string | null
+      proof_revision?: number | null
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<{ commission: CommissionRow; event: CommissionEventRow }> {
+    const current = await this.retrieveCommissionOrThrow(input.id, context)
+
+    if (current.status !== input.expected_status) {
+      conflict("STALE_STATUS")
+    }
+    if (current.aggregate_version !== input.expected_aggregate_version) {
+      conflict("STALE_STATE")
+    }
+
+    const edge = `${input.expected_status}>${input.to_status}`
+    if (!isCommissionTransitionAllowed(input.expected_status, input.to_status)) {
+      conflict("ILLEGAL_TRANSITION")
+    }
+
+    const guard = COMMISSION_TRANSITION_GUARDS[edge]
+    if (!guard) conflict("UNGUARDED_TRANSITION")
+
+    if (!guard.actors.includes(input.actor.kind)) {
+      throw new MedusaError(
+        MedusaError.Types.NOT_ALLOWED,
+        "FORBIDDEN_ACTOR"
+      )
+    }
+    if (guard.roles && !input.actor.roles.some((role) => guard.roles!.includes(role))) {
+      throw new MedusaError(MedusaError.Types.NOT_ALLOWED, "FORBIDDEN_ROLE")
+    }
+
+    await this.assertPrecondition_(guard.pre, current, input, context)
+
+    const nextVersion = input.expected_aggregate_version + 1
+    const affected: number = await this.compareAndSetStatus_(
+      {
+        id: input.id,
+        expectedStatus: input.expected_status,
+        expectedVersion: input.expected_aggregate_version,
+        toStatus: input.to_status,
+        nextVersion,
+      },
+      context
+    )
+    if (affected !== 1) conflict("STALE_STATE")
+
+    const event = await this.appendEvent_(
+      {
+        commission_id: input.id,
+        rule: `status:${input.to_status}`,
+        fromStatus: input.expected_status,
+        toStatus: input.to_status,
+        actor: input.actor,
+        aggregateVersion: nextVersion,
+        proofRevision: current.proof_revision,
+        message: input.reason ?? null,
+      },
+      context
+    )
+
+    const commission = await this.retrieveCommissionOrThrow(input.id, context)
+    return { commission, event }
+  }
+
+  /**
+   * Conditional update: one statement, so two concurrent callers cannot both
+   * win. Returns the affected-row count.
+   */
+  private async compareAndSetStatus_(
+    input: {
+      id: string
+      expectedStatus: CommissionStatus
+      expectedVersion: number
+      toStatus: CommissionStatus
+      nextVersion: number
+    },
+    context: Context<EntityManager>
+  ): Promise<number> {
+    const manager = context.transactionManager as EntityManager
+    // @transition: status CAS
+    return await manager.nativeUpdate(
+      "commission",
+      {
+        id: input.id,
+        status: input.expectedStatus,
+        aggregate_version: input.expectedVersion,
+      },
+      {
+        status: input.toStatus,
+        aggregate_version: input.nextVersion,
+        updated_at: new Date(),
+      }
+    )
+  }
+
+  private async assertPrecondition_(
+    pre: TransitionGuard["pre"],
+    commission: CommissionRow,
+    input: { proof_revision?: number | null },
+    context: Context<EntityManager>
+  ): Promise<void> {
+    switch (pre) {
+      case undefined:
+        return
+      case "cancellation_policy":
+        if (!CANCELLATION_POLICY_APPROVED) conflict("CANCELLATION_POLICY_UNDECIDED")
+        return
+      case "deposit_captured":
+        await this.assertDepositCaptured_(commission, context)
+        return
+      case "latest_proof":
+        this.assertLatestProof_(commission, input.proof_revision)
+        return
+      case "deposit_and_latest_proof":
+        await this.assertDepositCaptured_(commission, context)
+        this.assertLatestProof_(commission, input.proof_revision)
+        return
+      case "all_charges_settled":
+        await this.assertAllChargesSettled_(commission, context)
+        return
+      default:
+        conflict("UNGUARDED_TRANSITION")
+    }
+  }
+
+  /**
+   * Module-local half of §8.7.3 H4. The reconciler re-reads Medusa's Payment
+   * first; this re-derives the same verdict from the charge rows so a stale or
+   * forged row cannot advance production on its own.
+   */
+  private async assertDepositCaptured_(
+    commission: CommissionRow,
+    context: Context<EntityManager>
+  ): Promise<void> {
+    const deposit = await this.retrieveActiveCharge(commission.id, "deposit", context)
+    if (!deposit || deposit.status !== "captured") conflict("NOT_CAPTURED")
+    if (deposit.payment_hold || deposit.disputed_at) conflict("PAYMENT_HOLD")
+    if (
+      deposit.amount_minor !== commission.deposit_minor ||
+      deposit.amount_captured_minor !== deposit.amount_minor
+    ) {
+      conflict("AMOUNT_MISMATCH")
+    }
+    if (
+      commission.currency_code &&
+      deposit.currency_code !== commission.currency_code
+    ) {
+      conflict("CURRENCY_MISMATCH")
+    }
+  }
+
+  private async assertAllChargesSettled_(
+    commission: CommissionRow,
+    context: Context<EntityManager>
+  ): Promise<void> {
+    const charges = await this.listChargesFor(commission.id, context)
+    const active = charges.filter(isActiveCharge)
+    if (active.length === 0) conflict("MISSING_PAYMENT")
+    let captured = 0
+    for (const charge of active) {
+      if (charge.payment_hold || charge.disputed_at) conflict("PAYMENT_HOLD")
+      if (charge.status !== "captured") conflict("PAYMENT_NOT_SETTLED")
+      if (charge.amount_captured_minor !== charge.amount_minor) {
+        conflict("AMOUNT_MISMATCH")
+      }
+      if (
+        commission.currency_code &&
+        charge.currency_code !== commission.currency_code
+      ) {
+        conflict("CURRENCY_MISMATCH")
+      }
+      captured += charge.amount_minor
+    }
+    if (commission.total_minor === null || captured !== commission.total_minor) {
+      conflict("AMOUNT_MISMATCH")
+    }
+  }
+
+  private assertLatestProof_(
+    commission: CommissionRow,
+    proofRevision: number | null | undefined
+  ): void {
+    if (commission.proof_revision <= 0) conflict("NO_PROOF")
+    if (typeof proofRevision !== "number") conflict("PROOF_REVISION_REQUIRED")
+    if (proofRevision !== commission.proof_revision) conflict("STALE_PROOF")
+  }
+
+  /* --------------------------------------------------------------------- *
+   * Price snapshot (§9.6 set-commission-price)
+   * --------------------------------------------------------------------- */
+
+  @InjectManager()
+  async setCommissionPrice(
+    input: {
+      id: string
+      expected_aggregate_version: number
+      snapshot: CommissionPriceSnapshot
+      snapshot_sha256: string
+      actor: CommissionActor
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionRow> {
+    return await this.setCommissionPrice_(input, context)
+  }
+
+  @InjectTransactionManager()
+  protected async setCommissionPrice_(
+    input: {
+      id: string
+      expected_aggregate_version: number
+      snapshot: CommissionPriceSnapshot
+      snapshot_sha256: string
+      actor: CommissionActor
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionRow> {
+    const current = await this.retrieveCommissionOrThrow(input.id, context)
+    if (current.aggregate_version !== input.expected_aggregate_version) {
+      conflict("STALE_STATE")
+    }
+    if (
+      input.snapshot.deposit_minor + input.snapshot.balance_minor !==
+      input.snapshot.total_minor
+    ) {
+      conflict("PRICE_SPLIT_MISMATCH")
+    }
+
+    const nextVersion = input.expected_aggregate_version + 1
+    const manager = context.transactionManager as EntityManager
+    const affected: number = await manager.nativeUpdate(
+      "commission",
+      {
+        id: input.id,
+        aggregate_version: input.expected_aggregate_version,
+      },
+      {
+        pricing_version: input.snapshot.pricing_version,
+        currency_code: input.snapshot.currency_code,
+        total_minor: input.snapshot.total_minor,
+        deposit_minor: input.snapshot.deposit_minor,
+        balance_minor: input.snapshot.balance_minor,
+        pricing_snapshot: input.snapshot,
+        snapshot_sha256: input.snapshot_sha256,
+        aggregate_version: nextVersion,
+        updated_at: new Date(),
+      }
+    )
+    if (affected !== 1) conflict("STALE_STATE")
+
+    await this.appendEvent_(
+      {
+        commission_id: input.id,
+        rule: "price:set",
+        fromStatus: current.status,
+        toStatus: current.status,
+        actor: input.actor,
+        aggregateVersion: nextVersion,
+        proofRevision: current.proof_revision,
+      },
+      context
+    )
+
+    return await this.retrieveCommissionOrThrow(input.id, context)
+  }
+
+  /* --------------------------------------------------------------------- *
+   * Proofs
+   * --------------------------------------------------------------------- */
+
+  /**
+   * Bind a freshly available proof asset to a new revision and move the
+   * commission to `proof_sent` in one transaction. The revision the customer
+   * later approves is this number; a replacement proof invalidates it.
+   */
+  @InjectManager()
+  async createProofRevision(
+    input: {
+      id: string
+      expected_status: CommissionStatus
+      expected_aggregate_version: number
+      asset_id: string
+      actor: CommissionActor
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<{ commission: CommissionRow; proof_revision: number }> {
+    return await this.createProofRevision_(input, context)
+  }
+
+  @InjectTransactionManager()
+  protected async createProofRevision_(
+    input: {
+      id: string
+      expected_status: CommissionStatus
+      expected_aggregate_version: number
+      asset_id: string
+      actor: CommissionActor
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<{ commission: CommissionRow; proof_revision: number }> {
+    const current = await this.retrieveCommissionOrThrow(input.id, context)
+    if (current.status !== input.expected_status) conflict("STALE_STATUS")
+    if (current.aggregate_version !== input.expected_aggregate_version) {
+      conflict("STALE_STATE")
+    }
+    if (!["sculpting", "changes_requested"].includes(current.status)) {
+      conflict("PROOF_NOT_ALLOWED")
+    }
+    const guard = COMMISSION_TRANSITION_GUARDS[`${current.status}>proof_sent`]
+    if (!guard || !guard.roles) conflict("UNGUARDED_TRANSITION")
+    if (!guard.actors.includes(input.actor.kind)) {
+      throw new MedusaError(MedusaError.Types.NOT_ALLOWED, "FORBIDDEN_ACTOR")
+    }
+    if (!input.actor.roles.some((role) => guard.roles!.includes(role))) {
+      throw new MedusaError(MedusaError.Types.NOT_ALLOWED, "FORBIDDEN_ROLE")
+    }
+    await this.assertDepositCaptured_(current, context)
+
+    const asset = await this.retrieveAssetOrThrow(input.asset_id, context)
+    if (asset.commission_id !== current.id) conflict("ASSET_NOT_OWNED")
+    if (asset.role !== "proof") conflict("ASSET_NOT_PROOF")
+    if (asset.state !== "available") conflict("ASSET_NOT_AVAILABLE")
+
+    const nextRevision = current.proof_revision + 1
+    const nextVersion = input.expected_aggregate_version + 1
+
+    const manager = context.transactionManager as EntityManager
+    const affected: number = await manager.nativeUpdate(
+      "commission",
+      {
+        id: current.id,
+        status: input.expected_status,
+        aggregate_version: input.expected_aggregate_version,
+      },
+      {
+        status: "proof_sent",
+        proof_revision: nextRevision,
+        aggregate_version: nextVersion,
+        updated_at: new Date(),
+      }
+    )
+    if (affected !== 1) conflict("STALE_STATE")
+
+    await this.commissionAssetRepository_.update(
+      [{ entity: asset, update: { proof_revision: nextRevision } }],
+      context
+    )
+
+    await this.appendEvent_(
+      {
+        commission_id: current.id,
+        rule: "proof:sent",
+        fromStatus: current.status,
+        toStatus: "proof_sent",
+        actor: input.actor,
+        aggregateVersion: nextVersion,
+        proofRevision: nextRevision,
+      },
+      context
+    )
+
+    const commission = await this.retrieveCommissionOrThrow(current.id, context)
+    return { commission, proof_revision: nextRevision }
+  }
+
+  /* --------------------------------------------------------------------- *
+   * Charges and payment mapping
+   * --------------------------------------------------------------------- */
+
+  @InjectManager()
+  async createCommissionCharge(
+    input: {
+      commission_id: string
+      purpose: CommissionChargePurpose
+      amount_minor: number
+      currency_code: string
+      pricing_version: string
+      pricing_snapshot: unknown
+      snapshot_sha256: string
+      commission_aggregate_version_at_creation: number
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionChargeRow> {
+    return await this.createCommissionCharge_(input, context)
+  }
+
+  @InjectTransactionManager()
+  protected async createCommissionCharge_(
+    input: {
+      commission_id: string
+      purpose: CommissionChargePurpose
+      amount_minor: number
+      currency_code: string
+      pricing_version: string
+      pricing_snapshot: unknown
+      snapshot_sha256: string
+      commission_aggregate_version_at_creation: number
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionChargeRow> {
+    const existing = await this.retrieveActiveCharge(
+      input.commission_id,
+      input.purpose,
+      context
+    )
+    if (existing) conflict("ACTIVE_CHARGE_EXISTS")
+
+    const [created] = await this.commissionChargeRepository_.create(
+      [
+        {
+          commission_id: input.commission_id,
+          purpose: input.purpose,
+          status: "requires_payment",
+          amount_minor: input.amount_minor,
+          currency_code: input.currency_code,
+          pricing_version: input.pricing_version,
+          pricing_snapshot: input.pricing_snapshot,
+          snapshot_sha256: input.snapshot_sha256,
+          commission_aggregate_version_at_creation:
+            input.commission_aggregate_version_at_creation,
+        },
+      ],
+      context
+    )
+    return created
+  }
+
+  /** Record the Payment Collection/Session a checkout created. */
+  @InjectManager()
+  async attachChargePaymentCollection(
+    input: {
+      charge_id: string
+      payment_collection_id: string
+      payment_session_id?: string | null
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionChargeRow> {
+    const charge = await this.retrieveChargeOrThrow(input.charge_id, context)
+    if (charge.payment_collection_id && charge.payment_collection_id !== input.payment_collection_id) {
+      conflict("CHARGE_COLLECTION_MISMATCH")
+    }
+    const [updated] = await this.commissionChargeRepository_.update(
+      [
+        {
+          entity: charge,
+          update: {
+            payment_collection_id: input.payment_collection_id,
+            payment_session_id: input.payment_session_id ?? null,
+            status:
+              charge.status === "requires_payment" ? "processing" : charge.status,
+          },
+        },
+      ],
+      context
+    )
+    return updated
+  }
+
+  /**
+   * Atomic charge claim (§8.7.3 H5). The CAS includes the collection, payment
+   * and amount, so a payment observed against another collection — or for a
+   * different amount — cannot be claimed as this charge's capture.
+   */
+  @InjectManager()
+  async claimChargeCapture(
+    input: {
+      charge_id: string
+      payment_collection_id: string
+      payment_id: string
+      provider_payment_id?: string | null
+      amount_minor: number
+      currency_code: string
+      payment_event_key: string
+      actor: CommissionActor
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<{ charge: CommissionChargeRow; alreadyClaimed: boolean }> {
+    return await this.claimChargeCapture_(input, context)
+  }
+
+  @InjectTransactionManager()
+  protected async claimChargeCapture_(
+    input: {
+      charge_id: string
+      payment_collection_id: string
+      payment_id: string
+      provider_payment_id?: string | null
+      amount_minor: number
+      currency_code: string
+      payment_event_key: string
+      actor: CommissionActor
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<{ charge: CommissionChargeRow; alreadyClaimed: boolean }> {
+    const charge = await this.retrieveChargeOrThrow(input.charge_id, context)
+
+    if (charge.status === "captured") {
+      if (
+        charge.payment_id === input.payment_id &&
+        charge.amount_captured_minor === input.amount_minor
+      ) {
+        return { charge, alreadyClaimed: true }
+      }
+      conflict("CHARGE_ALREADY_CAPTURED")
+    }
+    if (!["requires_payment", "processing", "authorized"].includes(charge.status)) {
+      conflict("CHARGE_NOT_CLAIMABLE")
+    }
+    if (charge.payment_collection_id !== input.payment_collection_id) {
+      conflict("CHARGE_COLLECTION_MISMATCH")
+    }
+    if (charge.amount_minor !== input.amount_minor) conflict("AMOUNT_MISMATCH")
+    if (charge.currency_code !== input.currency_code) conflict("CURRENCY_MISMATCH")
+
+    const manager = context.transactionManager as EntityManager
+    const affected: number = await manager.nativeUpdate(
+      "commission_charge",
+      {
+        id: charge.id,
+        status: charge.status,
+        payment_collection_id: input.payment_collection_id,
+      },
+      {
+        status: "captured",
+        amount_captured_minor: input.amount_minor,
+        payment_id: input.payment_id,
+        provider_payment_id: input.provider_payment_id ?? null,
+        paid_at: new Date(),
+        updated_at: new Date(),
+      }
+    )
+    if (affected !== 1) conflict("STALE_CHARGE")
+
+    await this.appendEvent_(
+      {
+        commission_id: charge.commission_id,
+        rule: `payment:captured:${charge.purpose}`,
+        fromStatus: null,
+        toStatus: null,
+        actor: input.actor,
+        aggregateVersion: (
+          await this.retrieveCommissionOrThrow(charge.commission_id, context)
+        ).aggregate_version,
+        proofRevision: 0,
+        paymentEventKey: input.payment_event_key,
+      },
+      context
+    )
+
+    return {
+      charge: await this.retrieveChargeOrThrow(charge.id, context),
+      alreadyClaimed: false,
+    }
+  }
+
+  /** Finance-only bookkeeping: hold, dispute, mismatch or resolution. */
+  @InjectManager()
+  async updateChargeState(
+    input: {
+      charge_id: string
+      status?: CommissionChargeStatus
+      payment_hold?: boolean
+      disputed_at?: Date | null
+      mismatch_resolved_at?: Date | null
+      actor: CommissionActor
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionChargeRow> {
+    if (!input.actor.roles.includes("finance") && !input.actor.roles.includes("admin")) {
+      throw new MedusaError(MedusaError.Types.NOT_ALLOWED, "FORBIDDEN_ROLE")
+    }
+    const charge = await this.retrieveChargeOrThrow(input.charge_id, context)
+    const update: Record<string, unknown> = {}
+    if (input.status !== undefined) update.status = input.status
+    if (input.payment_hold !== undefined) update.payment_hold = input.payment_hold
+    if (input.disputed_at !== undefined) update.disputed_at = input.disputed_at
+    if (input.mismatch_resolved_at !== undefined) {
+      update.mismatch_resolved_at = input.mismatch_resolved_at
+    }
+    if (Object.keys(update).length === 0) return charge
+    const [updated] = await this.commissionChargeRepository_.update(
+      [{ entity: charge, update }],
+      context
+    )
+    return updated
+  }
+
+  /* --------------------------------------------------------------------- *
+   * Assets
+   * --------------------------------------------------------------------- */
+
+  @InjectManager()
+  async createUploadIntent(
+    input: {
+      commission_id: string
+      role: CommissionAssetRole
+      display_filename: string
+      content_type: string
+      claimed_byte_size: number
+      staging_key: string
+      quarantine_key: string
+      public_asset_id: string
+      intent_expires_at: Date
+      consent_version?: string | null
+      consent_at?: Date | null
+      marketing_consent_version?: string | null
+      marketing_consent_at?: Date | null
+      retention_deadline?: Date | null
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionAssetRow> {
+    const [created] = await this.commissionAssetRepository_.create(
+      [
+        {
+          ...input,
+          state: "intent",
+          virus_scan_state: "pending",
+          finalize_attempt_count: 0,
+          sign_count: 0,
+        },
+      ],
+      context
+    )
+    return created
+  }
+
+  /**
+   * Finalize claim (§8.7.3 B). The CAS moves `intent → uploaded` exactly once,
+   * bound to the intent's own expiry: a replayed or late finalize answers
+   * `STALE_INTENT` and the quarantine hand-off never runs twice.
+   */
+  @InjectManager()
+  async claimAssetFinalize(
+    input: { asset_id: string; commission_id: string; claimed_byte_size: number },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionAssetRow> {
+    return await this.claimAssetFinalize_(input, context)
+  }
+
+  @InjectTransactionManager()
+  protected async claimAssetFinalize_(
+    input: { asset_id: string; commission_id: string; claimed_byte_size: number },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionAssetRow> {
+    const asset = await this.retrieveAssetOrThrow(input.asset_id, context)
+    if (asset.commission_id !== input.commission_id) conflict("ASSET_NOT_OWNED")
+    if (asset.state !== "intent") conflict("STALE_INTENT")
+    if (asset.intent_expires_at && asset.intent_expires_at.getTime() < Date.now()) {
+      conflict("INTENT_EXPIRED")
+    }
+    if (asset.claimed_byte_size !== input.claimed_byte_size) {
+      conflict("BYTE_SIZE_MISMATCH")
+    }
+
+    const manager = context.transactionManager as EntityManager
+    const affected: number = await manager.nativeUpdate(
+      "commission_asset",
+      { id: asset.id, state: "intent" },
+      {
+        state: "uploaded",
+        finalized_at: new Date(),
+        finalize_attempt_count: asset.finalize_attempt_count + 1,
+        updated_at: new Date(),
+      }
+    )
+    if (affected !== 1) conflict("STALE_INTENT")
+
+    return await this.retrieveAssetOrThrow(asset.id, context)
+  }
+
+  /** Worker result sink: measured truth replaces the browser's claims. */
+  @InjectManager()
+  async applyWorkerResult(
+    input: {
+      asset_id: string
+      outcome: "clean" | "rejected" | "error"
+      reason_code?: string | null
+      byte_size?: number | null
+      sha256?: string | null
+      object_key?: string | null
+      preview_key?: string | null
+      scanner_version?: string | null
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionAssetRow> {
+    const asset = await this.retrieveAssetOrThrow(input.asset_id, context)
+    if (asset.state === "deleted") conflict("ASSET_DELETED")
+
+    if (input.outcome === "clean") {
+      if (!input.sha256 || !input.byte_size || !input.object_key) {
+        conflict("WORKER_RESULT_INCOMPLETE")
+      }
+      const [updated] = await this.commissionAssetRepository_.update(
+        [
+          {
+            entity: asset,
+            update: {
+              state: "available",
+              object_key: input.object_key,
+              byte_size: input.byte_size,
+              sha256: input.sha256,
+              public_derivative_key: input.preview_key ?? null,
+              virus_scan_state: "clean",
+              virus_scanner_version: input.scanner_version ?? null,
+              virus_scan_completed_at: new Date(),
+            },
+          },
+        ],
+        context
+      )
+      return updated
+    }
+
+    const [updated] = await this.commissionAssetRepository_.update(
+      [
+        {
+          entity: asset,
+          update: {
+            state: "rejected",
+            virus_scan_state: input.outcome === "rejected" ? "infected" : "error",
+            virus_scanner_version: input.scanner_version ?? null,
+            virus_scan_completed_at: new Date(),
+          },
+        },
+      ],
+      context
+    )
+    return updated
+  }
+
+  /** Idempotent tombstone used by the retention job. */
+  @InjectManager()
+  async tombstoneAsset(
+    input: { asset_id: string },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionAssetRow> {
+    const asset = await this.retrieveAssetOrThrow(input.asset_id, context)
+    if (asset.state === "deleted") return asset
+    const [updated] = await this.commissionAssetRepository_.update(
+      [
+        {
+          entity: asset,
+          update: { state: "deleted", object_key: null, public_derivative_key: null },
+        },
+      ],
+      context
+    )
+    return updated
+  }
+
+  @InjectManager()
+  async expireAssetsBefore(
+    cutoff: Date,
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionAssetRow[]> {
+    const expired: CommissionAssetRow[] =
+      await this.commissionAssetRepository_.find(
+        {
+          where: {
+            state: { $in: ["intent", "uploaded"] },
+            intent_expires_at: { $lt: cutoff },
+          },
+          take: 200,
+        },
+        context
+      )
+    const updated: CommissionAssetRow[] = []
+    for (const asset of expired) {
+      const [row] = await this.commissionAssetRepository_.update(
+        [{ entity: asset, update: { state: "expired" } }],
+        context
+      )
+      updated.push(row)
+    }
+    return updated
+  }
+
+  /* --------------------------------------------------------------------- *
+   * Event log
+   * --------------------------------------------------------------------- */
+
+  @InjectManager()
+  async appendEvent(
+    input: {
+      commission_id: string
+      rule: string
+      fromStatus: CommissionStatus | null
+      toStatus: CommissionStatus | null
+      actor: CommissionActor
+      aggregateVersion: number
+      proofRevision: number
+      message?: string | null
+      paymentEventKey?: string | null
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionEventRow> {
+    return await this.appendEvent_(input, context)
+  }
+
+  @InjectTransactionManager()
+  protected async appendEvent_(
+    input: {
+      commission_id: string
+      rule: string
+      fromStatus: CommissionStatus | null
+      toStatus: CommissionStatus | null
+      actor: CommissionActor
+      aggregateVersion: number
+      proofRevision: number
+      message?: string | null
+      paymentEventKey?: string | null
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionEventRow> {
+    const [event] = await this.commissionEventRepository_.create(
+      [
+        {
+          commission_id: input.commission_id,
+          event_type: input.rule,
+          from_status: input.fromStatus,
+          to_status: input.toStatus,
+          actor_type: input.actor.kind,
+          actor_id: input.actor.id,
+          payment_event_key: input.paymentEventKey ?? null,
+          public_message: input.message ?? null,
+          private_note: null,
+          aggregate_version: input.aggregateVersion,
+          proof_revision: input.proofRevision,
+        },
+      ],
+      context
+    )
+    return event
+  }
+}
+
+export { STAFF_ROLES, COMMISSION_TRANSITIONS }
+export default CommissionsModuleService

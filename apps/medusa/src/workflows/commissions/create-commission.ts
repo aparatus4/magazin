@@ -1,0 +1,110 @@
+import {
+  StepResponse,
+  createStep,
+  createWorkflow,
+  WorkflowResponse,
+} from "@medusajs/framework/workflows-sdk"
+import { MedusaError } from "@medusajs/framework/utils"
+
+import {
+  CreateCommissionInputSchema,
+  type CreateCommissionInput,
+} from "@forma/contracts/commission"
+
+import { resolveCommissions } from "../../lib/commissions/container"
+import type {
+  CommissionActor,
+  CommissionRow,
+} from "../../modules/commissions/service"
+
+export type CreateCommissionWorkflowInput = CreateCommissionInput & {
+  /** Derived from `req.auth_context.actor_id`; never accepted from the body. */
+  owner_customer_id: string
+  actor: CommissionActor
+}
+
+const validateBriefStep = createStep(
+  "validate-commission-brief",
+  async (input: CreateCommissionWorkflowInput) => {
+    if (!input.owner_customer_id) {
+      throw new MedusaError(
+        MedusaError.Types.UNAUTHORIZED,
+        "A signed-in customer is required to start a commission"
+      )
+    }
+    if (input.actor.kind !== "customer" || input.actor.id !== input.owner_customer_id) {
+      throw new MedusaError(
+        MedusaError.Types.UNAUTHORIZED,
+        "Commission owner must match the authenticated actor"
+      )
+    }
+
+    const parsed = CreateCommissionInputSchema.safeParse({
+      subject_type: input.subject_type,
+      style_key: input.style_key,
+      size_key: input.size_key,
+      finish_key: input.finish_key,
+      plinth_key: input.plinth_key,
+      gift_note: input.gift_note,
+      requested_deadline: input.requested_deadline,
+      source_photo_consent: input.source_photo_consent,
+    })
+    if (!parsed.success) {
+      throw new MedusaError(
+        MedusaError.Types.INVALID_DATA,
+        `Invalid commission brief: ${parsed.error.issues
+          .map((issue) => `${issue.path.join(".")} ${issue.message}`)
+          .join("; ")}`
+      )
+    }
+
+    return new StepResponse(parsed.data)
+  }
+)
+
+const createCommissionStep = createStep(
+  "create-commission",
+  async (input: CreateCommissionWorkflowInput, { container }) => {
+    const service = resolveCommissions(container)
+
+    const commission: CommissionRow = await service.createCommission({
+      owner_customer_id: input.owner_customer_id,
+      subject_type: input.subject_type,
+      style_key: input.style_key,
+      size_key: input.size_key,
+      finish_key: input.finish_key,
+      plinth_key: input.plinth_key ?? null,
+      gift_note: input.gift_note ?? null,
+      requested_deadline: input.requested_deadline ?? null,
+      consent_version: input.source_photo_consent.consent_version,
+      actor: input.actor,
+    })
+
+    return new StepResponse(commission, { commissionId: commission.id })
+  },
+  async (compensation, { container }) => {
+    if (!compensation?.commissionId) return
+    // A brief that failed later in the workflow has no financial record yet, so
+    // the row is hard-deleted instead of tombstoned: nothing downstream (assets,
+    // charges, links) can exist for it.
+    const service = resolveCommissions(container)
+    await service.deleteCommissions([compensation.commissionId])
+  }
+)
+
+/**
+ * Creates the brief in `brief_received` with `aggregate_version = 1` and
+ * `proof_revision = 0`, server-side. The customer cannot set status, price or
+ * ownership: the contract is strict and the owner comes from the request
+ * context (§8.7.3 G2/G6).
+ */
+export const createCommissionWorkflow = createWorkflow(
+  "create-commission",
+  (input: CreateCommissionWorkflowInput) => {
+    validateBriefStep(input)
+    const commission = createCommissionStep(input)
+    return new WorkflowResponse(commission)
+  }
+)
+
+export default createCommissionWorkflow

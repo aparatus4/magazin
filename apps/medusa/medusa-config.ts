@@ -135,6 +135,13 @@ if (
   })
 }
 
+// FORMA commissions (§9.6). Registered in every environment: the module owns
+// its own tables, and the Store/Admin routes plus the payment reconciler depend
+// on it being resolvable. Its migration is applied with `medusa db:migrate`.
+modules.push({
+  resolve: "./src/modules/commissions",
+})
+
 module.exports = defineConfig({
   projectConfig: {
     databaseUrl: env.DATABASE_URL,
