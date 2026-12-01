@@ -447,7 +447,7 @@ export default async function seedFormaData({ container }: ExecArgs) {
   // --- Products ------------------------------------------------------------
   const existingProducts = await productService.listProducts(
     { handle: seed.products.map((product) => product.handle) },
-    { select: ["id", "handle", "metadata"] },
+    { select: ["id", "handle", "metadata", "thumbnail"], relations: ["images"] },
   )
   const existingProductHandles = new Set(
     existingProducts.map((product) => product.handle),
@@ -455,6 +455,10 @@ export default async function seedFormaData({ container }: ExecArgs) {
 
   // Copy fixes to `metadata.forma` (such as bilingual lead-time labels) must
   // reach products that already exist, so sync the seeded metadata in place.
+  // The same pass repoints thumbnail and image URLs when the public asset base
+  // changes (local `/renders` in development, the bucket in staging), so a
+  // re-seed after switching `PUBLIC_ASSET_BASE_URL` fixes existing products
+  // instead of only new ones.
   for (const existing of existingProducts) {
     const seeded = seed.products.find(
       (product) => product.handle === existing.handle,
@@ -463,10 +467,38 @@ export default async function seedFormaData({ container }: ExecArgs) {
 
     const current = (existing.metadata ?? {}) as Record<string, unknown>
     const next = { ...current, forma: seeded.metadata.forma }
-    if (canonicalJson(current) === canonicalJson(next)) continue
+    const metadataChanged = canonicalJson(current) !== canonicalJson(next)
 
-    await productService.updateProducts(existing.id, { metadata: next })
-    logger.info(`FORMA seed: refreshed metadata for ${existing.handle}.`)
+    const expectedThumbnail = assetUrl(seeded.thumbnail_path)
+    const thumbnailChanged = existing.thumbnail !== expectedThumbnail
+
+    const existingImages = [...(existing.images ?? [])].sort(
+      (a, b) => (a.rank ?? 0) - (b.rank ?? 0),
+    )
+    const expectedImages = seeded.images.map((image, index) => ({
+      url: assetUrl(image.path),
+      metadata: { alt: image.alt, rank: index },
+    }))
+    const imagesChanged =
+      existingImages.length !== expectedImages.length ||
+      expectedImages.some((image, index) => existingImages[index]?.url !== image.url)
+
+    if (!metadataChanged && !thumbnailChanged && !imagesChanged) continue
+
+    await productService.updateProducts(existing.id, {
+      ...(metadataChanged ? { metadata: next } : {}),
+      ...(thumbnailChanged ? { thumbnail: expectedThumbnail } : {}),
+      ...(imagesChanged
+        ? {
+            images: expectedImages.map((image, index) =>
+              existingImages[index]
+                ? { id: existingImages[index].id, ...image }
+                : image,
+            ),
+          }
+        : {}),
+    })
+    logger.info(`FORMA seed: refreshed ${existing.handle}.`)
   }
 
   const productsToCreate = seed.products

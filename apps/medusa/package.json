@@ -18,7 +18,9 @@
     "typecheck": "tsc --noEmit",
     "test:integration:http": "cross-env TEST_TYPE=integration:http NODE_OPTIONS=--experimental-vm-modules jest --silent=false --runInBand --forceExit",
     "test:integration:modules": "cross-env TEST_TYPE=integration:modules NODE_OPTIONS=--experimental-vm-modules jest --silent=false --runInBand --forceExit",
-    "test:unit": "cross-env TEST_TYPE=unit NODE_OPTIONS=--experimental-vm-modules jest --silent --runInBand --forceExit"
+    "test:unit": "cross-env TEST_TYPE=unit NODE_OPTIONS=--experimental-vm-modules jest --silent --runInBand --forceExit",
+    "admin:deploy": "node --env-file-if-exists=.env scripts/deploy-admin.mjs",
+    "public-assets:upload": "node --env-file-if-exists=.env scripts/upload-public-assets.mjs --apply"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1158.0",
