@@ -742,6 +742,16 @@ class CommissionsModuleService extends MedusaService({
     },
     @MedusaContext() context: Context<EntityManager> = {}
   ): Promise<CommissionRow> {
+    if (
+      input.actor.kind !== "user" ||
+      (!input.actor.roles.includes("finance") &&
+        !input.actor.roles.includes("admin"))
+    ) {
+      // Role enforcement lives here as well as in the workflow: a caller that
+      // reaches the service directly still cannot price a commission.
+      throw new MedusaError(MedusaError.Types.NOT_ALLOWED, "FORBIDDEN_ROLE")
+    }
+
     const current = await this.retrieveCommissionOrThrow(input.id, context)
     if (current.aggregate_version !== input.expected_aggregate_version) {
       conflict("STALE_STATE")
@@ -962,6 +972,18 @@ class CommissionsModuleService extends MedusaService({
     },
     @MedusaContext() context: Context<EntityManager> = {}
   ): Promise<CommissionChargeRow> {
+    return await this.attachChargePaymentCollection_(input, context)
+  }
+
+  @InjectTransactionManager()
+  protected async attachChargePaymentCollection_(
+    input: {
+      charge_id: string
+      payment_collection_id: string
+      payment_session_id?: string | null
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionChargeRow> {
     const charge = await this.retrieveChargeOrThrow(input.charge_id, context)
     if (charge.payment_collection_id && charge.payment_collection_id !== input.payment_collection_id) {
       conflict("CHARGE_COLLECTION_MISMATCH")
@@ -1093,6 +1115,21 @@ class CommissionsModuleService extends MedusaService({
     },
     @MedusaContext() context: Context<EntityManager> = {}
   ): Promise<CommissionChargeRow> {
+    return await this.updateChargeState_(input, context)
+  }
+
+  @InjectTransactionManager()
+  protected async updateChargeState_(
+    input: {
+      charge_id: string
+      status?: CommissionChargeStatus
+      payment_hold?: boolean
+      disputed_at?: Date | null
+      mismatch_resolved_at?: Date | null
+      actor: CommissionActor
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionChargeRow> {
     if (!input.actor.roles.includes("finance") && !input.actor.roles.includes("admin")) {
       throw new MedusaError(MedusaError.Types.NOT_ALLOWED, "FORBIDDEN_ROLE")
     }
@@ -1118,6 +1155,29 @@ class CommissionsModuleService extends MedusaService({
 
   @InjectManager()
   async createUploadIntent(
+    input: {
+      commission_id: string
+      role: CommissionAssetRole
+      display_filename: string
+      content_type: string
+      claimed_byte_size: number
+      staging_key: string
+      quarantine_key: string
+      public_asset_id: string
+      intent_expires_at: Date
+      consent_version?: string | null
+      consent_at?: Date | null
+      marketing_consent_version?: string | null
+      marketing_consent_at?: Date | null
+      retention_deadline?: Date | null
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionAssetRow> {
+    return await this.createUploadIntent_(input, context)
+  }
+
+  @InjectTransactionManager()
+  protected async createUploadIntent_(
     input: {
       commission_id: string
       role: CommissionAssetRole
@@ -1210,6 +1270,23 @@ class CommissionsModuleService extends MedusaService({
     },
     @MedusaContext() context: Context<EntityManager> = {}
   ): Promise<CommissionAssetRow> {
+    return await this.applyWorkerResult_(input, context)
+  }
+
+  @InjectTransactionManager()
+  protected async applyWorkerResult_(
+    input: {
+      asset_id: string
+      outcome: "clean" | "rejected" | "error"
+      reason_code?: string | null
+      byte_size?: number | null
+      sha256?: string | null
+      object_key?: string | null
+      preview_key?: string | null
+      scanner_version?: string | null
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionAssetRow> {
     const asset = await this.retrieveAssetOrThrow(input.asset_id, context)
     if (asset.state === "deleted") conflict("ASSET_DELETED")
 
@@ -1261,6 +1338,14 @@ class CommissionsModuleService extends MedusaService({
     input: { asset_id: string },
     @MedusaContext() context: Context<EntityManager> = {}
   ): Promise<CommissionAssetRow> {
+    return await this.tombstoneAsset_(input, context)
+  }
+
+  @InjectTransactionManager()
+  protected async tombstoneAsset_(
+    input: { asset_id: string },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionAssetRow> {
     const asset = await this.retrieveAssetOrThrow(input.asset_id, context)
     if (asset.state === "deleted") return asset
     const [updated] = await this.commissionAssetRepository_.update(
@@ -1277,6 +1362,14 @@ class CommissionsModuleService extends MedusaService({
 
   @InjectManager()
   async expireAssetsBefore(
+    cutoff: Date,
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionAssetRow[]> {
+    return await this.expireAssetsBefore_(cutoff, context)
+  }
+
+  @InjectTransactionManager()
+  protected async expireAssetsBefore_(
     cutoff: Date,
     @MedusaContext() context: Context<EntityManager> = {}
   ): Promise<CommissionAssetRow[]> {
@@ -1300,6 +1393,39 @@ class CommissionsModuleService extends MedusaService({
       updated.push(row)
     }
     return updated
+  }
+
+  /* --------------------------------------------------------------------- *
+   * Draft cleanup
+   * --------------------------------------------------------------------- */
+
+  /**
+   * Removes a brief that never reached a financial state — the compensating
+   * action of `create-commission`. It refuses once a charge exists: from that
+   * point the row and its event trail are the accounting record and a
+   * cancellation is a guarded transition, not a delete.
+   */
+  @InjectManager()
+  async purgeCommissionDraft(
+    id: string,
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<void> {
+    await this.purgeCommissionDraft_(id, context)
+  }
+
+  @InjectTransactionManager()
+  protected async purgeCommissionDraft_(
+    id: string,
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<void> {
+    const charges = await this.listChargesFor(id, context)
+    if (charges.length > 0) conflict("COMMISSION_HAS_CHARGES")
+    const assets = await this.listAssets(id, context)
+    for (const asset of assets) {
+      await this.commissionAssetRepository_.delete({ id: asset.id }, context)
+    }
+    await this.commissionEventRepository_.delete({ commission_id: id }, context)
+    await this.commissionRepository_.delete({ id }, context)
   }
 
   /* --------------------------------------------------------------------- *

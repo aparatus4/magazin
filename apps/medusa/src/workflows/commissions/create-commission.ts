@@ -85,10 +85,10 @@ const createCommissionStep = createStep(
   async (compensation, { container }) => {
     if (!compensation?.commissionId) return
     // A brief that failed later in the workflow has no financial record yet, so
-    // the row is hard-deleted instead of tombstoned: nothing downstream (assets,
-    // charges, links) can exist for it.
+    // the draft (and the event it wrote) is removed instead of tombstoned. The
+    // service refuses once a charge exists.
     const service = resolveCommissions(container)
-    await service.deleteCommissions([compensation.commissionId])
+    await service.purgeCommissionDraft(compensation.commissionId)
   }
 )
 
