@@ -8,6 +8,13 @@ export const metadata: Metadata = {
 };
 
 /**
+ * This route completes the cart and redirects on a payment return, so it reads
+ * request-only state (the cart cookie) and has no static UI to prerender.
+ */
+export const instant = false;
+
+
+/**
  * Stripe redirects here after a payment that needed a 3D Secure challenge or
  * another redirect-based method. The cart is completed server-side, so a
  * client-side "success" can never create an order on its own.
