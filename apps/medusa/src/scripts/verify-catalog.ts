@@ -45,15 +45,37 @@ export default async function verifyCatalog({ container }: ExecArgs) {
     ],
   })
 
+  // The hidden commission-charge product (§9.6, §8.7.3 G11) is a service line
+  // item, not catalogue: it carries `metadata.data_status: "internal"` and is
+  // offered only in the internal sales channel the storefront's publishable
+  // key never scopes. Counting it here would shift every catalogue assertion
+  // by one, so the catalogue is the non-internal subset — and the internal
+  // product is asserted separately so it cannot silently disappear.
+  const internalProducts = products.filter(
+    (product) =>
+      (product.metadata as Record<string, unknown> | null | undefined)?.data_status === "internal",
+  )
+  const catalogue = products.filter((product) => !internalProducts.includes(product))
+
   check(
-    products.length === seed.products.length,
-    `expected ${seed.products.length} products, found ${products.length}`,
+    catalogue.length === seed.products.length,
+    `expected ${seed.products.length} products, found ${catalogue.length}`,
   )
 
-  const productsByHandle = new Map(products.map((product) => [product.handle, product]))
+  check(
+    internalProducts.length === 1 &&
+      internalProducts[0].handle === "commission-charge" &&
+      internalProducts[0].status === "published",
+    `expected exactly one published internal commission-charge product, found ${
+      internalProducts.length
+    }`,
+  )
+
+  const productsByHandle = new Map(catalogue.map((product) => [product.handle, product]))
   const variantsBySku = new Map<string, (typeof products)[number]["variants"][number]>()
 
-  for (const product of products) {
+
+  for (const product of catalogue) {
     for (const variant of product.variants) {
       if (variant.sku) variantsBySku.set(variant.sku, variant)
     }
@@ -359,6 +381,6 @@ export default async function verifyCatalog({ container }: ExecArgs) {
   }
 
   logger.info(
-    `Catalogue verification passed: ${products.length} products, ${categories.length} categories, ${collections.length} collections, ${inventoryLevels.length} inventory levels, 21% VAT, 25 RON shipping.`,
+    `Catalogue verification passed: ${catalogue.length} products (+${internalProducts.length} internal service product), ${categories.length} categories, ${collections.length} collections, ${inventoryLevels.length} inventory levels, 21% VAT, 25 RON shipping.`,
   )
 }

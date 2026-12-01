@@ -289,6 +289,34 @@ function isActiveCharge(charge: CommissionChargeRow): boolean {
   return !["canceled", "expired", "mismatch_resolved"].includes(charge.status)
 }
 
+/**
+ * The payment-truth system path (reconciler, subscriber, mismatch flagging):
+ * the system/worker actor, or a finance/admin user acting with the same
+ * authority. A customer actor can never drive it.
+ */
+function assertSystemOrFinanceActor(actor: CommissionActor): void {
+  if (actor.kind === "customer") {
+    throw new MedusaError(MedusaError.Types.NOT_ALLOWED, "FORBIDDEN_ACTOR")
+  }
+  if (
+    (actor.kind === "user" || actor.kind === "system") &&
+    !actor.roles.includes("finance") &&
+    !actor.roles.includes("admin")
+  ) {
+    throw new MedusaError(MedusaError.Types.NOT_ALLOWED, "FORBIDDEN_ROLE")
+  }
+}
+
+/** Finance/admin accountability path: holds, hold clearing, mismatch resolution. */
+function assertFinanceActor(actor: CommissionActor): void {
+  if (actor.kind !== "user") {
+    throw new MedusaError(MedusaError.Types.NOT_ALLOWED, "FINANCE_ONLY")
+  }
+  if (!actor.roles.includes("finance") && !actor.roles.includes("admin")) {
+    throw new MedusaError(MedusaError.Types.NOT_ALLOWED, "FINANCE_ONLY")
+  }
+}
+
 type InjectedDependencies = {
   baseRepository: any
   commissionRepository: any
@@ -661,8 +689,22 @@ class CommissionsModuleService extends MedusaService({
     context: Context<EntityManager>
   ): Promise<void> {
     const deposit = await this.retrieveActiveCharge(commission.id, "deposit", context)
-    if (!deposit || deposit.status !== "captured") conflict("NOT_CAPTURED")
+    if (!deposit) conflict("NOT_CAPTURED")
+    // An open hold or dispute is the actionable reason the edge is blocked, so
+    // it is reported before the status verdict: a refunded deposit is
+    // `partially_refunded`/`refunded` *and* held, and telling finance
+    // `PAYMENT_HOLD` is what they can act on (same order as
+    // `assertAllChargesSettled_`).
     if (deposit.payment_hold || deposit.disputed_at) conflict("PAYMENT_HOLD")
+    // `partially_refunded` is admitted only once the hold is gone: the refund
+    // set the hold, so reaching here means finance accepted the shortfall in
+    // an audited `clearChargeHold`. The gross capture is still asserted to
+    // equal the deposit below, and a fully `refunded` charge (net zero) never
+    // satisfies this edge. Every other status — mismatch, authorized,
+    // processing, requires_payment — is `NOT_CAPTURED`.
+    if (!["captured", "partially_refunded"].includes(deposit.status)) {
+      conflict("NOT_CAPTURED")
+    }
     if (
       deposit.amount_minor !== commission.deposit_minor ||
       deposit.amount_captured_minor !== deposit.amount_minor
@@ -1147,6 +1189,360 @@ class CommissionsModuleService extends MedusaService({
       context
     )
     return updated
+  }
+
+  /* --------------------------------------------------------------------- *
+   * System-path charge state (§8.7.3 H4/H6/H7)
+   *
+   * `updateChargeState` above stays the finance-only manual tool. The
+   * helpers below are the payment-truth paths the reconciler and the
+   * mismatch-resolution workflow drive: every write is a conditional
+   * single-statement CAS inside the InjectManager/InjectTransactionManager
+   * pair, and each one appends the audit event in the same transaction as
+   * the row change. Payment truth is re-read by the caller (through
+   * `readPaymentTruth`); these methods never invent a state of their own.
+   * --------------------------------------------------------------------- */
+
+  /** Read helper: the recorded result of a payment event identity (D6). */
+  @InjectManager()
+  async findEventByPaymentKey(
+    payment_event_key: string,
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionEventRow | null> {
+    return await this.findEventByPaymentKey_(payment_event_key, context)
+  }
+
+  protected async findEventByPaymentKey_(
+    payment_event_key: string,
+    context: Context<EntityManager>
+  ): Promise<CommissionEventRow | null> {
+    const [row] = await this.commissionEventRepository_.find(
+      { where: { payment_event_key }, take: 1 },
+      context
+    )
+    return row ?? null
+  }
+
+  /**
+   * Fail-closed mismatch flag (D5). Set by the system (reconciler or
+   * subscriber) — or by finance/admin review — when Medusa Payment truth
+   * disagrees with the charge. It blocks until `resolveChargeMismatch`.
+   */
+  @InjectManager()
+  async flagChargeMismatch(
+    input: {
+      charge_id: string
+      reason_code: string
+      actor: CommissionActor
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<{ charge: CommissionChargeRow; alreadyFlagged: boolean }> {
+    return await this.flagChargeMismatch_(input, context)
+  }
+
+  @InjectTransactionManager()
+  protected async flagChargeMismatch_(
+    input: {
+      charge_id: string
+      reason_code: string
+      actor: CommissionActor
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<{ charge: CommissionChargeRow; alreadyFlagged: boolean }> {
+    assertSystemOrFinanceActor(input.actor)
+
+    const charge = await this.retrieveChargeOrThrow(input.charge_id, context)
+    if (charge.status === "mismatch") {
+      return { charge, alreadyFlagged: true }
+    }
+    if (["canceled", "expired", "mismatch_resolved"].includes(charge.status)) {
+      conflict("CHARGE_NOT_FLAGGABLE")
+    }
+
+    const manager = context.transactionManager as EntityManager
+    const affected: number = await manager.nativeUpdate(
+      "commission_charge",
+      { id: charge.id, status: charge.status },
+      { status: "mismatch", updated_at: new Date() }
+    )
+    if (affected !== 1) conflict("STALE_CHARGE")
+
+    const commission = await this.retrieveCommissionOrThrow(
+      charge.commission_id,
+      context
+    )
+    await this.appendEvent_(
+      {
+        commission_id: charge.commission_id,
+        rule: "payment:mismatch",
+        fromStatus: commission.status,
+        toStatus: commission.status,
+        actor: input.actor,
+        aggregateVersion: commission.aggregate_version,
+        proofRevision: commission.proof_revision,
+        message: input.reason_code,
+      },
+      context
+    )
+
+    return {
+      charge: await this.retrieveChargeOrThrow(charge.id, context),
+      alreadyFlagged: false,
+    }
+  }
+
+  /**
+   * Refund bookkeeping (H7). Recomputes the charge from the refund state the
+   * caller re-read through Medusa: net captured zero means `refunded`, a
+   * partial refund means `partially_refunded`, and either way the charge
+   * carries a `payment_hold` that only a finance/admin workflow may clear.
+   *
+   * Idempotent on the refund identity: the `refund:<refund_id>` event key is
+   * unique on `CommissionEvent`, so a replayed or overlapping reconciler tick
+   * cannot write a second row.
+   */
+  @InjectManager()
+  async applyChargeRefundState(
+    input: {
+      charge_id: string
+      /** Captured minus refunded, in minor units, re-read from Medusa. */
+      net_captured_minor: number
+      refund_event_key: string
+      actor: CommissionActor
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<{ charge: CommissionChargeRow; alreadyRecorded: boolean }> {
+    return await this.applyChargeRefundState_(input, context)
+  }
+
+  @InjectTransactionManager()
+  protected async applyChargeRefundState_(
+    input: {
+      charge_id: string
+      net_captured_minor: number
+      refund_event_key: string
+      actor: CommissionActor
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<{ charge: CommissionChargeRow; alreadyRecorded: boolean }> {
+    assertSystemOrFinanceActor(input.actor)
+
+    const charge = await this.retrieveChargeOrThrow(input.charge_id, context)
+    if (!["captured", "partially_refunded", "refunded"].includes(charge.status)) {
+      conflict("CHARGE_NOT_REFUNDABLE")
+    }
+
+    const existing = await this.findEventByPaymentKey_(
+      input.refund_event_key,
+      context
+    )
+    if (existing) {
+      return { charge, alreadyRecorded: true }
+    }
+
+    const toStatus: CommissionChargeStatus =
+      input.net_captured_minor <= 0 ? "refunded" : "partially_refunded"
+
+    const manager = context.transactionManager as EntityManager
+    // CAS on the status just read (the refundable set was validated above).
+    // A nested `$in` operator is not supportable here: `nativeUpdate` goes
+    // through MikroORM's ObjectCriteriaNode, which dereferences entity
+    // metadata for an operator object and throws on a raw table name.
+    const affected: number = await manager.nativeUpdate(
+      "commission_charge",
+      { id: charge.id, status: charge.status },
+      {
+        status: toStatus,
+        payment_hold: true,
+        updated_at: new Date(),
+      }
+    )
+    if (affected !== 1) conflict("STALE_CHARGE")
+
+    const commission = await this.retrieveCommissionOrThrow(
+      charge.commission_id,
+      context
+    )
+    await this.appendEvent_(
+      {
+        commission_id: charge.commission_id,
+        rule: `payment:refunded:${charge.purpose}`,
+        fromStatus: commission.status,
+        toStatus: commission.status,
+        actor: input.actor,
+        aggregateVersion: commission.aggregate_version,
+        proofRevision: commission.proof_revision,
+        paymentEventKey: input.refund_event_key,
+      },
+      context
+    )
+
+    return {
+      charge: await this.retrieveChargeOrThrow(charge.id, context),
+      alreadyRecorded: false,
+    }
+  }
+
+  /** Set a hold from the payment-truth path (H7): CAS, idempotent, audited. */
+  @InjectManager()
+  async setChargeHold(
+    input: { charge_id: string; reason_code: string; actor: CommissionActor },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<{ charge: CommissionChargeRow; alreadyHeld: boolean }> {
+    return await this.setChargeHold_(input, context)
+  }
+
+  @InjectTransactionManager()
+  protected async setChargeHold_(
+    input: { charge_id: string; reason_code: string; actor: CommissionActor },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<{ charge: CommissionChargeRow; alreadyHeld: boolean }> {
+    assertSystemOrFinanceActor(input.actor)
+
+    const charge = await this.retrieveChargeOrThrow(input.charge_id, context)
+    if (charge.payment_hold) return { charge, alreadyHeld: true }
+
+    const manager = context.transactionManager as EntityManager
+    const affected: number = await manager.nativeUpdate(
+      "commission_charge",
+      { id: charge.id, payment_hold: false },
+      { payment_hold: true, updated_at: new Date() }
+    )
+    if (affected !== 1) conflict("STALE_CHARGE")
+
+    const commission = await this.retrieveCommissionOrThrow(
+      charge.commission_id,
+      context
+    )
+    await this.appendEvent_(
+      {
+        commission_id: charge.commission_id,
+        rule: "payment:hold",
+        fromStatus: commission.status,
+        toStatus: commission.status,
+        actor: input.actor,
+        aggregateVersion: commission.aggregate_version,
+        proofRevision: commission.proof_revision,
+        message: input.reason_code,
+      },
+      context
+    )
+
+    return {
+      charge: await this.retrieveChargeOrThrow(charge.id, context),
+      alreadyHeld: false,
+    }
+  }
+
+  /**
+   * Clear a hold (H7): finance/admin only, after re-reading authoritative
+   * Medusa state. The audit event records who cleared it and why.
+   */
+  @InjectManager()
+  async clearChargeHold(
+    input: { charge_id: string; note?: string | null; actor: CommissionActor },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionChargeRow> {
+    return await this.clearChargeHold_(input, context)
+  }
+
+  @InjectTransactionManager()
+  protected async clearChargeHold_(
+    input: { charge_id: string; note?: string | null; actor: CommissionActor },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionChargeRow> {
+    assertFinanceActor(input.actor)
+
+    const charge = await this.retrieveChargeOrThrow(input.charge_id, context)
+    if (!charge.payment_hold) return charge
+
+    const manager = context.transactionManager as EntityManager
+    const affected: number = await manager.nativeUpdate(
+      "commission_charge",
+      { id: charge.id, payment_hold: true },
+      { payment_hold: false, updated_at: new Date() }
+    )
+    if (affected !== 1) conflict("STALE_CHARGE")
+
+    const commission = await this.retrieveCommissionOrThrow(
+      charge.commission_id,
+      context
+    )
+    await this.appendEvent_(
+      {
+        commission_id: charge.commission_id,
+        rule: "payment:hold_cleared",
+        fromStatus: commission.status,
+        toStatus: commission.status,
+        actor: input.actor,
+        aggregateVersion: commission.aggregate_version,
+        proofRevision: commission.proof_revision,
+        message: input.note ?? null,
+      },
+      context
+    )
+
+    return await this.retrieveChargeOrThrow(charge.id, context)
+  }
+
+  /**
+   * Finance/admin mismatch resolution (D5, H6). Requires the caller to be a
+   * finance/admin user — a system path can never resolve a mismatch — and
+   * moves `mismatch → mismatch_resolved` with `mismatch_resolved_at` and an
+   * audit event, in one transaction. The active-charge unique index excludes
+   * `mismatch_resolved`, so only after this may a corrected charge exist.
+   */
+  @InjectManager()
+  async resolveChargeMismatch(
+    input: { charge_id: string; note?: string | null; actor: CommissionActor },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionChargeRow> {
+    return await this.resolveChargeMismatch_(input, context)
+  }
+
+  @InjectTransactionManager()
+  protected async resolveChargeMismatch_(
+    input: { charge_id: string; note?: string | null; actor: CommissionActor },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionChargeRow> {
+    assertFinanceActor(input.actor)
+
+    const charge = await this.retrieveChargeOrThrow(input.charge_id, context)
+    if (charge.status !== "mismatch") conflict("NOT_MISMATCH")
+
+    const manager = context.transactionManager as EntityManager
+    const affected: number = await manager.nativeUpdate(
+      "commission_charge",
+      { id: charge.id, status: "mismatch" },
+      {
+        status: "mismatch_resolved",
+        mismatch_resolved_at: new Date(),
+        updated_at: new Date(),
+      }
+    )
+    // Zero rows is either a concurrent resolution (already `mismatch_resolved`)
+    // or a status change — both answer NOT_MISMATCH.
+    if (affected !== 1) conflict("NOT_MISMATCH")
+
+    const commission = await this.retrieveCommissionOrThrow(
+      charge.commission_id,
+      context
+    )
+    await this.appendEvent_(
+      {
+        commission_id: charge.commission_id,
+        rule: "payment:mismatch_resolved",
+        fromStatus: commission.status,
+        toStatus: commission.status,
+        actor: input.actor,
+        aggregateVersion: commission.aggregate_version,
+        proofRevision: commission.proof_revision,
+        message: input.note ?? null,
+      },
+      context
+    )
+
+    return await this.retrieveChargeOrThrow(charge.id, context)
   }
 
   /* --------------------------------------------------------------------- *

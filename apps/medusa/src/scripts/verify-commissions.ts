@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto"
+import { existsSync, readFileSync } from "node:fs"
+import { join } from "node:path"
 
 import { ExecArgs } from "@medusajs/framework/types"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
@@ -21,6 +23,8 @@ import { createMemoryMediaQueue, createMemoryMediaStorage } from "../lib/media/t
 import { createUploadIntentWorkflow } from "../workflows/commissions/create-upload-intent"
 import { finalizeUploadWorkflow } from "../workflows/commissions/finalize-upload"
 import { deleteExpiredAssetsWorkflow } from "../workflows/commissions/delete-expired-assets"
+import { config as reconcilerJobConfig } from "../jobs/reconcile-commission-payments"
+import { config as paymentSubscriberConfig } from "../subscribers/commission-payment"
 
 /* eslint-disable no-console */
 
@@ -116,6 +120,72 @@ export default async function verifyCommissions({ container }: ExecArgs) {
   for (const status of ["shipped", "cancelled"] as const) {
     if (COMMISSION_TRANSITIONS[status].length !== 0) fail(`terminal ${status}`, "has edges")
   }
+
+  /* ------------------------------------------------------------------ *
+   * §9.6 wiring: one idempotent reconciliation, two wake-up paths
+   * ------------------------------------------------------------------ */
+
+  const staticCheck = (ok: boolean, name: string, detail = "failed") => {
+    if (ok) pass(name)
+    else fail(name, detail)
+  }
+
+  staticCheck(
+    reconcilerJobConfig.name === "reconcile-commission-payments" &&
+      reconcilerJobConfig.schedule === "* * * * *",
+    "reconciler runs every 60 seconds",
+    `name=${reconcilerJobConfig.name} schedule=${reconcilerJobConfig.schedule}`
+  )
+
+  const subscribedEvents = ([] as string[]).concat(
+    paymentSubscriberConfig.event as string | string[]
+  )
+  staticCheck(
+    subscribedEvents.includes("payment.captured") &&
+      subscribedEvents.includes("payment.refunded"),
+    "payment subscriber wakes on capture and refund",
+    subscribedEvents.join(",")
+  )
+
+  // A second implementation of the reconciliation is how the two paths drift;
+  // both must drive the one workflow.
+  const srcDir = join(process.cwd(), "src")
+  const sharedWorkflow = "reconcileCommissionPaymentWorkflow"
+  staticCheck(
+    readFileSync(join(srcDir, "jobs/reconcile-commission-payments.ts"), "utf8").includes(
+      sharedWorkflow
+    ) &&
+      readFileSync(join(srcDir, "subscribers/commission-payment.ts"), "utf8").includes(
+        sharedWorkflow
+      ),
+    "job and subscriber share one reconciliation workflow"
+  )
+
+  const workflowFiles = [
+    "create-commission",
+    "create-upload-intent",
+    "finalize-upload",
+    "transition-commission",
+    "set-commission-price",
+    "send-deposit-checkout",
+    "record-payment-captured",
+    "reconcile-commission-payment",
+    "resolve-charge-mismatch",
+    "create-proof-revision",
+    "approve-proof",
+    "request-proof-changes",
+    "create-balance-checkout",
+    "cancel-commission",
+    "delete-expired-assets",
+  ]
+  const missingWorkflows = workflowFiles.filter(
+    (file) => !existsSync(join(srcDir, "workflows/commissions", `${file}.ts`))
+  )
+  staticCheck(
+    missingWorkflows.length === 0,
+    `all ${workflowFiles.length} commission workflow files exist`,
+    missingWorkflows.join(",")
+  )
 
   const service = container.resolve(COMMISSIONS_MODULE) as any
   const knex = container.resolve(ContainerRegistrationKeys.PG_CONNECTION) as any

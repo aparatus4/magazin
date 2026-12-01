@@ -22,6 +22,12 @@ import catalogData from "../data/catalog.json"
 import categoriesData from "../data/categories.json"
 import collectionsData from "../data/collections.json"
 import { validateSeedData } from "../data/schema"
+import {
+  COMMISSION_CHARGE_MINIMUM_MINOR,
+  COMMISSION_CHARGE_PRODUCT_HANDLE,
+  COMMISSION_CHARGE_SALES_CHANNEL_NAME,
+  COMMISSION_CHARGE_VARIANT_SKU,
+} from "../lib/commissions/charge-checkout"
 
 /**
  * FORMA seed data.
@@ -560,6 +566,93 @@ export default async function seedFormaData({ container }: ExecArgs) {
     logger.info(`FORMA seed: created ${productsToCreate.length} products.`)
   } else {
     logger.info("FORMA seed: all products already exist.")
+  }
+
+  // --- Hidden commission-charge product (§9.6, §8.7.3 G11) -------------------
+  //
+  // The deposit/balance checkout workflows add the server-computed charge to
+  // a cart as ONE line item on this hidden variant at a custom `unit_price`
+  // (Medusa's sanctioned custom-item pricing). What keeps it safe:
+  //
+  // - The product MUST be `published`: Medusa 2.23.1 refuses `addToCart` for a
+  //   variant whose product is not published.
+  // - It MUST NOT sit in the FORMA Storefront channel: the storefront lists
+  //   every published product in the publishable key's channels, so a listed
+  //   service product would change the /shop counts the e2e matrix asserts.
+  //   It lives in a dedicated internal channel that no publishable key
+  //   scopes, so it is purchasable from server workflows but never listed.
+  // - The variant carries the commission floor as its real price (G11): a
+  //   customer who adds it through the native Store API, bypassing the
+  //   commission checkout, pays the floor instead of 0.
+  // - `manage_inventory: false` + `allow_backorder: true` so stock
+  //   confirmation never refuses the charge item; the checkout's line item
+  //   additionally passes `requires_shipping: false` per item, so a
+  //   non-merchandised charge cart never demands a shipping option.
+  let [internalSalesChannel] = await salesChannelService.listSalesChannels({
+    name: COMMISSION_CHARGE_SALES_CHANNEL_NAME,
+  })
+
+  if (!internalSalesChannel) {
+    const { result } = await createSalesChannelsWorkflow(container).run({
+      input: {
+        salesChannelsData: [
+          {
+            name: COMMISSION_CHARGE_SALES_CHANNEL_NAME,
+            description: "Internal commission charges (never listed publicly)",
+          },
+        ],
+      },
+    })
+    internalSalesChannel = result[0]
+    logger.info(`FORMA seed: created internal sales channel ${internalSalesChannel.id}.`)
+  }
+
+  const [existingChargeProduct] = await productService.listProducts(
+    { handle: COMMISSION_CHARGE_PRODUCT_HANDLE },
+    { select: ["id", "handle"] },
+  )
+
+  if (!existingChargeProduct) {
+    await createProductsWorkflow(container).run({
+      input: {
+        products: [
+          {
+            title: "Commission charge",
+            subtitle: null,
+            description:
+              "Internal line item for a portrait commission deposit or balance. " +
+              "The charged amount is set by the server per commission; the listed " +
+              "price is the safe floor (§8.7.3 G11).",
+            handle: COMMISSION_CHARGE_PRODUCT_HANDLE,
+            status: ProductStatus.PUBLISHED,
+            options: [{ title: "Charge", values: ["Commission"] }],
+            variants: [
+              {
+                title: "Commission charge",
+                sku: COMMISSION_CHARGE_VARIANT_SKU,
+                options: { Charge: "Commission" },
+                manage_inventory: false,
+                allow_backorder: true,
+                prices: [
+                  {
+                    amount: COMMISSION_CHARGE_MINIMUM_MINOR,
+                    currency_code: CURRENCY_CODE,
+                  },
+                ],
+              },
+            ],
+            sales_channels: [{ id: internalSalesChannel.id }],
+            metadata: {
+              data_status: "internal",
+              forma: { internal: true, availability: "custom" },
+            },
+          },
+        ],
+      },
+    })
+    logger.info("FORMA seed: created the hidden commission-charge product.")
+  } else {
+    logger.info("FORMA seed: the hidden commission-charge product already exists.")
   }
 
   // --- Inventory levels ----------------------------------------------------
