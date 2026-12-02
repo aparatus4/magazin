@@ -5,6 +5,7 @@ import { connection } from "next/server";
 import { CommissionForm } from "@/components/portrait/commission-form";
 import { PageHero } from "@/components/ui/page-hero";
 import { getCustomerSession } from "@/lib/auth/session";
+import { getTurnstileSiteKey } from "@/lib/env";
 import {
   COMMISSION_OPTIONS,
   MAX_SOURCE_PHOTOS,
@@ -94,6 +95,7 @@ export default async function PortraitStartPage({
         <div className="container commission-page">
           <CommissionForm
             locale={locale}
+            turnstileSiteKey={getTurnstileSiteKey()}
             options={options}
             labels={{
               stepOne: t("stepOne"),
@@ -115,6 +117,7 @@ export default async function PortraitStartPage({
               continueToCommission: t("continueToCommission"),
               createdTitle: t("createdTitle"),
               createdCopy: t("createdCopy"),
+              challengeNote: t("challengeNote"),
               errors,
               fallback: t("errorGeneric"),
               uploader: {

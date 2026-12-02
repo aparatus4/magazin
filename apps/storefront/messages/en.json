@@ -651,7 +651,12 @@
     "errorNotFound": "That commission was not found.",
     "errorMessageRequired": "Tell us what you would like changed.",
     "uploaderDetailTitle": "Add photographs",
-    "uploaderDetailCopy": "Photographs can be added at any time until the proof is approved."
+    "uploaderDetailCopy": "Photographs can be added at any time until the proof is approved.",
+    "errorQuota": "You have reached the daily upload limit (500 MB or 40 photographs). Come back tomorrow or write to the studio.",
+    "errorChallengeRequired": "The security check is missing. Reload the page and try again.",
+    "errorChallengeFailed": "The security check did not pass. Try again.",
+    "errorChallengeUnavailable": "The security check is unavailable right now. Try again in a few minutes.",
+    "challengeNote": "Security check"
   },
   "Commissions": {
     "label": "Portrait Studio",

@@ -7,6 +7,7 @@ import {
   requireCustomerActor,
   sendCommissionError,
 } from "../../../../lib/commissions/http"
+import { assertTurnstileForCreation } from "../../../../lib/security/turnstile-guard"
 import { createCommissionWorkflow } from "../../../../workflows/commissions/create-commission"
 import { CreateCommissionBodySchema, StoreListQuerySchema, parseBody, parseQuery } from "./validators"
 
@@ -51,9 +52,19 @@ export async function POST(req: MedusaRequest, res: MedusaResponse): Promise<voi
     const { actor, customerId } = requireCustomerActor(req)
     const parsed = parseBody(CreateCommissionBodySchema, req.body)
 
+    // A brand-new account must solve a challenge before it can start a brief
+    // (§8.7.3 I). The token is a body field but never reaches the workflow.
+    const { turnstile_token: turnstileToken, ...brief } = parsed
+    await assertTurnstileForCreation({
+      container: req.scope,
+      customerId,
+      token: turnstileToken ?? null,
+      remoteIp: req.ip ?? null,
+    })
+
     // The create workflow records the accepted consent version, so a brief
     // without the block would fail deeper in with no actionable message.
-    if (!parsed.source_photo_consent) {
+    if (!brief.source_photo_consent) {
       throw new MedusaError(
         MedusaError.Types.INVALID_DATA,
         "Invalid request body: source_photo_consent: required to start a commission"
@@ -61,7 +72,7 @@ export async function POST(req: MedusaRequest, res: MedusaResponse): Promise<voi
     }
 
     const { result } = await createCommissionWorkflow(req.scope).run({
-      input: { ...parsed, owner_customer_id: customerId, actor },
+      input: { ...brief, owner_customer_id: customerId, actor },
     })
 
     const service = resolveCommissions(req.scope)

@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 
@@ -37,6 +37,8 @@ import { clearInjectedMediaServices, injectMediaServices } from "../lib/media"
 import { injectMediaObjectReader } from "../lib/media/download-signer"
 import { resolveDeliverableAsset } from "../lib/media/asset-delivery"
 import { GET as downloadAssetContent } from "../api/store/custom/commissions/assets/[public_asset_id]/content/route"
+import { POST as createCommissionRoute } from "../api/store/custom/commissions/route"
+import { sendCommissionError } from "../lib/commissions/http"
 import { createMemoryMediaQueue, createMemoryMediaStorage } from "../lib/media/testing"
 import { createUploadIntentWorkflow } from "../workflows/commissions/create-upload-intent"
 import { finalizeUploadWorkflow } from "../workflows/commissions/finalize-upload"
@@ -1158,7 +1160,15 @@ export default async function verifyCommissions({ container }: ExecArgs) {
       // Payment events record the current version without bumping it, so the
       // trail is non-decreasing; a status event must however always advance.
       if (versions[index] < versions[index - 1]) {
-        throw new Error(`versions ${versions.join(",")}`)
+        const detail = trail
+          .map(
+            (event: any) =>
+              `${event.commission_id}/${event.event_type}/${event.aggregate_version}@${new Date(
+                event.created_at
+              ).toISOString()}`
+          )
+          .join(" ")
+        throw new Error(`versions ${versions.join(",")} :: ${detail}`)
       }
     }
     const statusVersions = trail
@@ -2153,6 +2163,230 @@ export default async function verifyCommissions({ container }: ExecArgs) {
     if (unconfigured.status !== 503) throw new Error(String(unconfigured.status))
     const code = JSON.parse(unconfigured.body.toString("utf8")).code
     if (code !== "MEDIA_NOT_CONFIGURED") throw new Error(code)
+  })
+
+  /* ------------------------------------------------------------------ *
+   * §8.7.3 I: daily upload quota, and the Turnstile gate on creation
+   * ------------------------------------------------------------------ */
+
+  const insertQuotaAssets = async (commissionId: string, count: number, bytesEach: number) => {
+    const rows = Array.from({ length: count }, () => ({
+      id: `asset_quota_${randomUUID()}`,
+      public_asset_id: randomUUID(),
+      role: "source_photo",
+      display_filename: "quota.png",
+      content_type: "image/png",
+      claimed_byte_size: bytesEach,
+      byte_size: bytesEach,
+      state: "available",
+      virus_scan_state: "clean",
+      commission_id: commissionId,
+    }))
+    await knex("commission_asset").insert(rows)
+  }
+
+  await check("the 41st photograph in a day is refused QUOTA_EXCEEDED, before a row exists", async () => {
+    const quotaOwner = `${OWNER_PREFIX}_quota_${Date.now()}`
+    const quotaCommission = await service.createCommission({
+      owner_customer_id: quotaOwner,
+      subject_type: "person",
+      style_key: "classical",
+      size_key: "24cm",
+      finish_key: "sandstone",
+      consent_version: "verify-v1",
+      actor: { kind: "customer" as const, id: quotaOwner, roles: [] as any[] },
+    })
+    await createCommissionCustomerLink(container, quotaCommission.id, quotaOwner)
+    await insertQuotaAssets(quotaCommission.id, 40, 1024)
+
+    const { result, errors } = await createUploadIntentWorkflow(container).run({
+      input: {
+        commission_id: quotaCommission.id,
+        actor: { kind: "customer" as const, id: quotaOwner, roles: [] as any[] },
+        request: {
+          role: "source_photo",
+          content_type: "image/png",
+          display_filename: "one-more.png",
+          claimed_byte_size: 1024,
+        },
+        source_photo_consent: { consent_version: SOURCE_PHOTO_CONSENT.version },
+      },
+      throwOnError: false,
+    })
+    if (result) throw new Error("the 41st intent was signed")
+    const message = String((errors?.[0]?.error as Error)?.message ?? "")
+    if (!message.includes("QUOTA_EXCEEDED")) throw new Error(`refused with "${message}"`)
+
+    const [{ count }] = await knex("commission_asset")
+      .where({ commission_id: quotaCommission.id })
+      .count()
+    if (Number(count) !== 40) throw new Error(`${count} rows — a refused intent left one behind`)
+
+    const error = (errors?.[0]?.error ?? {}) as any
+    if (typeof error.retry_after_seconds !== "number" || error.retry_after_seconds < 1) {
+      throw new Error("the refusal carries no retry hint")
+    }
+    if (!String(error.reset_at ?? "").endsWith("T00:00:00.000Z")) {
+      throw new Error(`reset_at is ${error.reset_at}`)
+    }
+  })
+
+  await check("the byte budget refuses before the object budget does", async () => {
+    const quotaOwner = `${OWNER_PREFIX}_bytes_${Date.now()}`
+    const quotaCommission = await service.createCommission({
+      owner_customer_id: quotaOwner,
+      subject_type: "person",
+      style_key: "classical",
+      size_key: "24cm",
+      finish_key: "sandstone",
+      consent_version: "verify-v1",
+      actor: { kind: "customer" as const, id: quotaOwner, roles: [] as any[] },
+    })
+    await createCommissionCustomerLink(container, quotaCommission.id, quotaOwner)
+    await insertQuotaAssets(quotaCommission.id, 1, 500 * 1024 * 1024)
+
+    const { result, errors } = await createUploadIntentWorkflow(container).run({
+      input: {
+        commission_id: quotaCommission.id,
+        actor: { kind: "customer" as const, id: quotaOwner, roles: [] as any[] },
+        request: {
+          role: "source_photo",
+          content_type: "image/png",
+          display_filename: "too-big.png",
+          claimed_byte_size: 2048,
+        },
+        source_photo_consent: { consent_version: SOURCE_PHOTO_CONSENT.version },
+      },
+      throwOnError: false,
+    })
+    if (result) throw new Error("a 500 MiB day still accepted bytes")
+    const message = String((errors?.[0]?.error as Error)?.message ?? "")
+    if (!message.includes("QUOTA_EXCEEDED")) throw new Error(`refused with "${message}"`)
+  })
+
+  await check("the quota refusal reaches HTTP as 429 with Retry-After", async () => {
+    const out = { status: 200, headers: {} as Record<string, string>, json: null as any }
+    const res: any = {
+      status(code: number) {
+        out.status = code
+        return res
+      },
+      setHeader(name: string, value: string) {
+        out.headers[name.toLowerCase()] = String(value)
+        return res
+      },
+      json(payload: unknown) {
+        out.json = payload
+        return res
+      },
+    }
+    const error = new Error("QUOTA_EXCEEDED") as any
+    error.type = "rate_limited"
+    error.message = "QUOTA_EXCEEDED"
+    error.code = "QUOTA_EXCEEDED"
+    error.retry_after_seconds = 3600
+    error.reset_at = new Date().toISOString()
+    sendCommissionError(res, error)
+
+    if (out.status !== 429) throw new Error(`status ${out.status}`)
+    if (out.headers["retry-after"] !== "3600") throw new Error(`retry-after ${out.headers["retry-after"]}`)
+    if (!out.json?.reset_at) throw new Error("no reset_at in the body")
+    if (out.json?.code !== "QUOTA_EXCEEDED") throw new Error(`code ${out.json?.code}`)
+  })
+
+  /** The create route's own req/res contract, as the delete fixture does. */
+  const createBriefWith = async (body: Record<string, unknown>) => {
+    const out = { status: 200, headers: {} as Record<string, string>, json: null as any }
+    const res: any = {
+      status(code: number) {
+        out.status = code
+        return res
+      },
+      setHeader(name: string, value: string) {
+        out.headers[name.toLowerCase()] = String(value)
+        return res
+      },
+      json(payload: unknown) {
+        out.json = payload
+        return res
+      },
+    }
+    const req: any = {
+      scope: container,
+      body,
+      headers: {},
+      ip: "203.0.113.7",
+      auth_context: { actor_id: owner, actor_type: "customer" },
+    }
+    await createCommissionRoute(req, res)
+    return out
+  }
+
+  const briefBody = {
+    subject_type: "person",
+    style_key: "classical",
+    size_key: "24cm",
+    finish_key: "sandstone",
+    source_photo_consent: { accepted: true, consent_version: SOURCE_PHOTO_CONSENT.version },
+  }
+
+  await check("a new account without a challenge is refused 400 and creates nothing", async () => {
+    const before = await knex("commission").where({ owner_customer_id: owner }).count()
+    process.env.TURNSTILE_SECRET_KEY = "0x4AAAAAAA_verify_turnstile_secret"
+    try {
+      const out = await createBriefWith({ ...briefBody })
+      if (out.status !== 400) throw new Error(`status ${out.status}`)
+      if (out.json?.code !== "TURNSTILE_REQUIRED") throw new Error(`code ${out.json?.code}`)
+    } finally {
+      delete process.env.TURNSTILE_SECRET_KEY
+    }
+    const after = await knex("commission").where({ owner_customer_id: owner }).count()
+    if (Number(after[0].count) !== Number(before[0].count)) {
+      throw new Error("a challenge-less brief reached the database")
+    }
+  })
+
+  await check("a solved challenge lets a new account through, a failed one is 403", async () => {
+    const realFetch = globalThis.fetch
+    process.env.TURNSTILE_SECRET_KEY = "0x4AAAAAAA_verify_turnstile_secret"
+    try {
+      let seen: { url: string; body: string } = { url: "", body: "" }
+      globalThis.fetch = (async (url: string, init: RequestInit) => {
+        seen = { url: String(url), body: String(init.body) }
+        return new Response(JSON.stringify({ success: true }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        })
+      }) as unknown as typeof fetch
+
+      const accepted = await createBriefWith({ ...briefBody, turnstile_token: "solved-token" })
+      if (accepted.status !== 201) throw new Error(`solved → ${accepted.status}`)
+      if (!seen.url.includes("challenges.cloudflare.com")) {
+        throw new Error(
+          `siteverify was not called (status=${accepted.status} code=${accepted.json?.code} secret=${process.env.TURNSTILE_SECRET_KEY ? "set" : "unset"})`
+        )
+      }
+      if (!seen.body.includes("response=solved-token")) throw new Error("the token was not sent")
+
+      globalThis.fetch = (async () =>
+        new Response(JSON.stringify({ success: false }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        })) as unknown as typeof fetch
+      const rejected = await createBriefWith({ ...briefBody, turnstile_token: "bad-token" })
+      if (rejected.status !== 403) throw new Error(`failed → ${rejected.status}`)
+      if (rejected.json?.code !== "TURNSTILE_FAILED") throw new Error(`code ${rejected.json?.code}`)
+
+      globalThis.fetch = (async () => {
+        throw new TypeError("fetch failed")
+      }) as unknown as typeof fetch
+      const down = await createBriefWith({ ...briefBody, turnstile_token: "any-token" })
+      if (down.status !== 503) throw new Error(`unreachable → ${down.status}`)
+      if (down.json?.code !== "TURNSTILE_UNAVAILABLE") throw new Error(`code ${down.json?.code}`)
+    } finally {
+      globalThis.fetch = realFetch
+      delete process.env.TURNSTILE_SECRET_KEY
+    }
   })
 
   await check("fixtures removed", async () => {

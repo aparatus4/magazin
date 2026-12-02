@@ -421,13 +421,22 @@ class CommissionsModuleService extends MedusaService({
     return row
   }
 
+  /**
+   * The append-only trail, oldest first.
+   *
+   * `id` is the tiebreaker and not decoration: several events can land inside the
+   * same millisecond (a scan audit row and the transition that follows it), and a
+   * `created_at`-only sort then returns them in whatever order the planner likes
+   * — which reads as a version going backwards. Medusa ids are ULIDs, so their
+   * lexicographic order is the order they were created.
+   */
   @InjectManager()
   async listCommissionEventsFor(
     commissionId: string,
     @MedusaContext() context: Context<EntityManager> = {}
   ): Promise<CommissionEventRow[]> {
     return await this.commissionEventRepository_.find(
-      { where: { commission_id: commissionId }, orderBy: { created_at: "ASC" } },
+      { where: { commission_id: commissionId }, orderBy: { created_at: "ASC", id: "ASC" } },
       context
     )
   }
@@ -514,6 +523,42 @@ class CommissionsModuleService extends MedusaService({
       { orderBy: { id: "ASC" }, take, skip },
       context
     )
+  }
+
+  /**
+   * The customer's private-storage usage inside one window (§8.7.3 I).
+   *
+   * Two reads rather than a join: an asset row knows its commission and a
+   * commission knows its owner, and the module's repositories are the only way
+   * in. A row is charged at `byte_size ?? claimed_byte_size` — a finalize that
+   * never ran still reserved the bytes, and a rejected file still travelled.
+   */
+  @InjectManager()
+  async ownerUploadUsage(
+    input: { owner_customer_id: string; since: Date },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<{ objects: number; bytes: number }> {
+    const commissions = await this.commissionRepository_.find(
+      { where: { owner_customer_id: input.owner_customer_id } },
+      context
+    )
+    if (commissions.length === 0) return { objects: 0, bytes: 0 }
+
+    const assets = await this.commissionAssetRepository_.find(
+      {
+        where: {
+          commission_id: { $in: commissions.map((commission) => commission.id) },
+          created_at: { $gte: input.since },
+        },
+      },
+      context
+    )
+
+    let bytes = 0
+    for (const asset of assets) {
+      bytes += asset.byte_size ?? asset.claimed_byte_size ?? 0
+    }
+    return { objects: assets.length, bytes }
   }
 
   @InjectManager()

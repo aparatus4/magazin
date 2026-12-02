@@ -23,7 +23,17 @@ import {
  * only the store-only additions are declared here.
  */
 
-export const CreateCommissionBodySchema = CreateCommissionInputSchema
+/**
+ * The brief, plus the one browser-supplied field that is not part of the brief.
+ *
+ * `turnstile_token` is the challenge answer for a new account (§8.7.3 I). It is
+ * declared here rather than in the shared contract because it is a transport
+ * concern of this route; the handler strips it before the workflow so nothing
+ * downstream can mistake it for commission data.
+ */
+export const CreateCommissionBodySchema = CreateCommissionInputSchema.extend({
+  turnstile_token: z.string().trim().min(1).max(4096).optional(),
+})
 
 /**
  * CreateCommissionUploadIntentSchema plus the source-photo consent block the

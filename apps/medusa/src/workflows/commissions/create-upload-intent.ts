@@ -22,6 +22,11 @@ import {
 } from "../../lib/media/upload-keys"
 import { mintIntentToken } from "../../lib/media/intent-token"
 import { resolveIntentSecret, resolveMediaStorage } from "../../lib/media"
+import {
+  decideUploadQuota,
+  quotaExceeded,
+  quotaWindowStart,
+} from "../../lib/media/upload-quota"
 import { assertUploadAllowed } from "../../lib/media/upload-policy"
 import { hasMatchingCustomerLink } from "../../lib/commissions/customer-link"
 import {
@@ -123,6 +128,25 @@ const createIntentStep = createStep(
     }
     const marketingConsentAt =
       request.role === "source_photo" && input.marketing_consent ? new Date() : null
+
+    // §8.7.3 I: a customer's own photographs are metered — 500 MiB and 40 objects
+    // per UTC day. Checked before a row exists, so a refused intent costs nothing
+    // and cannot be retried into existence by a Race against the expiry sweep.
+    // Staff proofs and finals are studio work, not customer uploads, and are not
+    // metered against the commission's owner.
+    if (input.actor.kind === "customer" && request.role === "source_photo") {
+      const now = new Date()
+      const usage = await service.ownerUploadUsage({
+        owner_customer_id: commission.owner_customer_id,
+        since: quotaWindowStart(now),
+      })
+      const quota = decideUploadQuota({
+        usage,
+        requested_bytes: Math.min(request.claimed_byte_size, MAX_SOURCE_BYTE_SIZE),
+        now,
+      })
+      if (!quota.allowed) throw quotaExceeded(quota)
+    }
 
     // Server-generated keys: the display filename never becomes a path.
     const keys = buildUploadKeys({

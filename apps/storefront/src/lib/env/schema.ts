@@ -43,6 +43,8 @@ export interface DeploymentEnv {
   newsletter: { apiKey: string | null; audienceId: string | null };
   search: { meilisearchHost: string | null; meilisearchApiKey: string | null };
   publicStripeKey: string | null;
+  /** Cloudflare Turnstile site key, or null when the challenge is not configured. */
+  turnstileSiteKey: string | null;
 }
 
 export interface PublicEnv {
@@ -51,6 +53,7 @@ export interface PublicEnv {
   siteUrl: string | null;
   assetBaseUrl: string | null;
   stripePublishableKey: string | null;
+  turnstileSiteKey: string | null;
 }
 
 export const PUBLIC_ENV_ALLOWLIST = [
@@ -59,6 +62,9 @@ export const PUBLIC_ENV_ALLOWLIST = [
   "NEXT_PUBLIC_SITE_URL",
   "NEXT_PUBLIC_ASSET_BASE_URL",
   "NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY",
+  // Public by design: the site key is what the browser challenge is rendered
+  // with. The secret it pairs with stays in Medusa.
+  "NEXT_PUBLIC_TURNSTILE_SITE_KEY",
 ] as const;
 
 const LOOPBACK_FALLBACK = "http://localhost:3000";
@@ -97,6 +103,7 @@ const shape = z.strictObject({
   NEXT_PUBLIC_SITE_URL: optionalText,
   NEXT_PUBLIC_ASSET_BASE_URL: optionalText,
   NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: optionalText,
+  NEXT_PUBLIC_TURNSTILE_SITE_KEY: optionalText,
   EUR_TO_RON_DISPLAY_RATE: optionalText,
   EUR_TO_RON_DISPLAY_RATE_DATE: optionalText,
   WHATSAPP_BUSINESS_PHONE: optionalText,
@@ -434,6 +441,18 @@ export function parseDeploymentEnv(
     }
   }
 
+  // A Turnstile site key is public and optional: it selects which challenge the
+  // browser renders. The secret it pairs with is Medusa's, and a placeholder
+  // here disables the widget rather than shipping a broken challenge.
+  const rawTurnstileKey = env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
+  const turnstileSiteKey: string | null =
+    rawTurnstileKey && !PLACEHOLDER_PATTERN.test(rawTurnstileKey) && rawTurnstileKey.startsWith("0x")
+      ? rawTurnstileKey
+      : null;
+  if (rawTurnstileKey && !turnstileSiteKey) {
+    addIssue("NEXT_PUBLIC_TURNSTILE_SITE_KEY", "must be a Turnstile site key (0x...)");
+  }
+
   const stripeKey = env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY;
   if (stripeKey) {
     if (PLACEHOLDER_PATTERN.test(stripeKey)) {
@@ -464,6 +483,7 @@ export function parseDeploymentEnv(
       meilisearchApiKey: meiliApiKey,
     },
     publicStripeKey: stripeKey ?? null,
+    turnstileSiteKey: turnstileSiteKey ?? null,
   };
 }
 
@@ -483,5 +503,6 @@ export function parsePublicEnv(
     siteUrl: deployment.site.siteUrl,
     assetBaseUrl: deployment.site.assetBaseUrl,
     stripePublishableKey: deployment.publicStripeKey,
+    turnstileSiteKey: deployment.turnstileSiteKey,
   };
 }

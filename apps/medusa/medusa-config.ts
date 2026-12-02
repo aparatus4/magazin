@@ -1,4 +1,8 @@
+import type { Logger } from "@medusajs/framework/types"
+import { logger as baseLogger } from "@medusajs/framework/logger"
 import { defineConfig, loadEnv } from "@medusajs/framework/utils"
+
+import { createRedactingLogger } from "./src/lib/security/redact"
 
 import {
   assertRuntimeEnv,
@@ -147,6 +151,13 @@ modules.push({
 })
 
 module.exports = defineConfig({
+  // §8.7.3 J: every log line Medusa emits passes through this wrapper, so a
+  // presigned URL, a bearer header, a client secret or an email address is
+  // scrubbed before it reaches stdout — including the framework's own lines,
+  // which a pino redact list could not reach because Medusa takes a Logger
+  // instance here rather than pino options. `logger` is a top-level key, not a
+  // `projectConfig` one.
+  logger: createRedactingLogger(baseLogger as unknown as Logger),
   projectConfig: {
     databaseUrl: env.DATABASE_URL,
     http: {

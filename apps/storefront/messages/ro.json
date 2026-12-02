@@ -651,7 +651,12 @@
     "errorNotFound": "Comanda nu a fost găsită.",
     "errorMessageRequired": "Scrie ce vrei să schimbăm.",
     "uploaderDetailTitle": "Adaugă fotografii",
-    "uploaderDetailCopy": "Fotografiile pot fi adăugate oricând până la aprobarea machetei."
+    "uploaderDetailCopy": "Fotografiile pot fi adăugate oricând până la aprobarea machetei.",
+    "errorQuota": "Ai atins limita zilnică de încărcare (500 MB sau 40 de fotografii). Revino mâine sau scrie-ne la studio.",
+    "errorChallengeRequired": "Verificarea de securitate lipsește. Reîncarcă pagina și încearcă din nou.",
+    "errorChallengeFailed": "Verificarea de securitate nu a trecut. Încearcă din nou.",
+    "errorChallengeUnavailable": "Verificarea de securitate este indisponibilă momentan. Încearcă din nou în câteva minute.",
+    "challengeNote": "Verificare de securitate"
   },
   "Commissions": {
     "label": "Studioul de portrete",

@@ -438,6 +438,10 @@ const ERROR_KEYS: Record<string, string> = {
   CANCELLATION_POLICY_UNDECIDED: "errorCancellationUndecided",
   AUTHENTICATION_REQUIRED: "errorSessionExpired",
   RATE_LIMITED: "errorRateLimited",
+  QUOTA_EXCEEDED: "errorQuota",
+  TURNSTILE_REQUIRED: "errorChallengeRequired",
+  TURNSTILE_FAILED: "errorChallengeFailed",
+  TURNSTILE_UNAVAILABLE: "errorChallengeUnavailable",
   COMMISSION_NOT_FOUND: "errorNotFound",
 };
 

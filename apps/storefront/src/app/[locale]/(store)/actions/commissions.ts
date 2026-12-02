@@ -117,6 +117,11 @@ export async function createBriefAction(
       accepted: true as const,
       consent_version: PORTRAIT_CONSENT_VERSION,
     },
+    // Absent when the widget is not configured; the Medusa route decides whether
+    // a challenge was required for this account (§8.7.3 I).
+    ...(readField(formData, "turnstileToken")
+      ? { turnstile_token: readField(formData, "turnstileToken") }
+      : {}),
   });
 
   if (!result.ok) {

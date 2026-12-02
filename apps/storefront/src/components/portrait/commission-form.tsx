@@ -9,6 +9,7 @@ import {
 } from "@/app/[locale]/(store)/actions/commissions";
 import { COMMISSION_OPTIONS, MIN_SOURCE_PHOTOS } from "@/lib/commissions/policy";
 import { PhotoUploader, type PhotoUploaderLabels } from "./photo-uploader";
+import { TurnstileField } from "./turnstile-field";
 
 /**
  * The brief: one screen of choices, then the photographs.
@@ -43,17 +44,26 @@ export interface CommissionFormLabels {
   createdTitle: string;
   createdCopy: string;
   uploader: PhotoUploaderLabels;
+  /** Shown under the challenge widget when it fails to load. */
+  challengeNote: string;
 }
 
 export interface CommissionFormProps {
   locale: string;
   labels: CommissionFormLabels;
   options: Record<string, Record<string, string>>;
+  /** Null when the challenge is not configured: no widget, no token submitted. */
+  turnstileSiteKey?: string | null;
 }
 
 const IDLE: BriefActionState = { status: "idle" };
 
-export function CommissionForm({ locale, labels, options }: CommissionFormProps) {
+export function CommissionForm({
+  locale,
+  labels,
+  options,
+  turnstileSiteKey = null,
+}: CommissionFormProps) {
   const router = useRouter();
   const [state, submit, pending] = useActionState(createBriefAction, IDLE);
   const [uploaded, setUploaded] = useState(0);
@@ -204,6 +214,8 @@ export function CommissionForm({ locale, labels, options }: CommissionFormProps)
         </label>
         <p className="commission-form__consent-copy">{labels.consentCopy}</p>
       </div>
+
+      <TurnstileField siteKey={turnstileSiteKey ?? ""} label={labels.challengeNote} />
 
       {errorMessage ? (
         <p className="commission-form__error" role="alert">

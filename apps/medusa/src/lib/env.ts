@@ -121,6 +121,13 @@ export const RuntimeEnvSchema = z
      */
     MEDIA_RESULT_KEYS: z.preprocess(emptyToUndefined, z.string().trim().min(1).optional()),
 
+    /**
+     * Cloudflare Turnstile secret (§8.7.3 I). Required in production: without it
+     * a brand-new account can post briefs unchallenged, and the guard logs that
+     * once instead of pretending the check exists.
+     */
+    TURNSTILE_SECRET_KEY: optionalString,
+
     RESEND_API_KEY: optionalString,
     RESEND_FROM: optionalString,
   })
@@ -170,6 +177,7 @@ const PRODUCTION_REQUIRED = [
   "RESEND_API_KEY",
   "RESEND_FROM",
   "MEDIA_RESULT_KEYS",
+  "TURNSTILE_SECRET_KEY",
 ] as const
 
 /**

@@ -120,6 +120,22 @@ export function getStripePublishableKey(): string | null {
   }
 }
 
+/**
+ * The Turnstile site key, or null when the challenge is not configured.
+ *
+ * Public by design — it only selects which challenge the browser renders. A
+ * null value renders no widget at all, which is the honest state: the Medusa
+ * side is what refuses a new account without a token.
+ */
+export function getTurnstileSiteKey(): string | null {
+  try {
+    return parseCurrentEnv().turnstileSiteKey;
+  } catch (error) {
+    if (error instanceof EnvironmentError) return null;
+    throw error;
+  }
+}
+
 export function getCurrencyDisplay(): { rate: number | null; rateDate: string | null } {
   try {
     return parseCurrentEnv().currency;
