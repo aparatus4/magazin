@@ -26,9 +26,15 @@ import { CommissionCharge } from "./models/commission-charge"
 import { CommissionEvent } from "./models/commission-event"
 import {
   TERMINAL_COMMISSION_STATUSES,
+  isSupportedMarketingConsentVersion,
   isTerminalCommissionStatus,
   retentionDeadlineFor,
 } from "../../config/commission-consent"
+import {
+  PUBLIC_GALLERY_LIMIT,
+  decideMarketingPublication,
+  isPubliclyPublished,
+} from "../../lib/commissions/marketing"
 
 /** The actor recorded on an audit row the sweep writes on a customer's behalf. */
 const RETENTION_ACTOR: CommissionActor = {
@@ -47,6 +53,15 @@ export const MEDIA_WORKER_ACTOR: CommissionActor = {
   id: "private-media-worker",
   roles: [],
 }
+
+/**
+ * Who may publish a photograph for marketing (§11 D-39 decision 7).
+ *
+ * Publication is a studio/business act. An artist may preview proofs and send
+ * them to a customer, but showing the work in public is a decision the studio
+ * makes; `ops` runs the studio and `admin` may do everything.
+ */
+export const MARKETING_PUBLISH_ROLES: StaffRole[] = ["ops", "admin"]
 
 /* ------------------------------------------------------------------------- *
  * Row shapes
@@ -114,7 +129,12 @@ export type CommissionAssetRow = {
   consent_at: Date | null
   marketing_consent_version: string | null
   marketing_consent_at: Date | null
+  /** The worker's normalized preview — private, not publication state. */
+  preview_key: string | null
+  /** Publication state: set only by a consent-checked publish. */
   public_derivative_key: string | null
+  marketing_published_at: Date | null
+  marketing_display_name: string | null
   retention_deadline: Date | null
   proof_revision: number | null
 }
@@ -330,6 +350,10 @@ function conflict(message: string): never {
 
 function notFound(message: string): never {
   throw new MedusaError(MedusaError.Types.NOT_FOUND, message)
+}
+
+function forbidden(message: string): never {
+  throw new MedusaError(MedusaError.Types.FORBIDDEN, message)
 }
 
 function isActiveCharge(charge: CommissionChargeRow): boolean {
@@ -2251,7 +2275,10 @@ class CommissionsModuleService extends MedusaService({
               object_key: input.object_key,
               byte_size: input.byte_size,
               sha256: input.sha256,
-              public_derivative_key: input.preview_key ?? null,
+              // The derivative is private until a publish gate says otherwise
+              // (§9.6 item 2355, D-39). `public_derivative_key` stays null: it
+              // is publication state, not "a preview exists".
+              preview_key: input.preview_key ?? null,
               virus_scan_state: "clean",
               virus_scanner_version: input.scanner_version ?? null,
               virus_scan_completed_at: new Date(),
@@ -2290,6 +2317,398 @@ class CommissionsModuleService extends MedusaService({
     return updated
   }
 
+  /* --------------------------------------------------------------------- *
+   * Marketing publication (§9.6 item 2355, D-39)
+   * --------------------------------------------------------------------- */
+
+  /**
+   * Publish one asset's derivative for the public gallery.
+   *
+   * The gate is the asset's **own** recorded marketing consent, a version this
+   * checkout still supports, `available` state and a non-null `preview_key`.
+   * `preview_key` and `public_derivative_key` end up equal because the
+   * published object *is* the preview — no copy is made.
+   *
+   * Idempotent: a second publish of the same asset answers the row and writes
+   * no second event. That matters for a staff retry after a timeout, where a
+   * duplicate event would read as two publications in the audit trail.
+   */
+  @InjectManager()
+  async publishAssetForMarketing(
+    input: {
+      asset_id: string
+      commission_id?: string | null
+      display_name?: string | null
+      actor: CommissionActor
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionAssetRow> {
+    return await this.publishAssetForMarketing_(input, context)
+  }
+
+  @InjectTransactionManager()
+  protected async publishAssetForMarketing_(
+    input: {
+      asset_id: string
+      commission_id?: string | null
+      display_name?: string | null
+      actor: CommissionActor
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionAssetRow> {
+    this.assertMarketingPublisher_(input.actor)
+
+    const asset = await this.retrieveAssetOrThrow(input.asset_id, context)
+    // A foreign asset answers exactly like a missing one.
+    if (input.commission_id && asset.commission_id !== input.commission_id) {
+      notFound("ASSET_NOT_FOUND")
+    }
+
+    const decision = decideMarketingPublication({
+      asset,
+      display_name: input.display_name,
+      isSupportedConsentVersion: isSupportedMarketingConsentVersion,
+    })
+    if (decision.kind === "refuse") {
+      if (decision.code === "INVALID_DISPLAY_NAME") {
+        throw new MedusaError(MedusaError.Types.INVALID_DATA, decision.code)
+      }
+      conflict(decision.code)
+    }
+    if (decision.kind === "already_published") return asset
+
+    const commission = await this.retrieveCommissionOrThrow(asset.commission_id, context)
+    const manager = context.transactionManager as EntityManager
+    const publishedAt = new Date()
+    const affected: number = await manager.nativeUpdate(
+      "commission_asset",
+      /*
+       * Flat where, no nested operators. Every column the gate read is
+       * re-asserted, because the read and the write are not one transaction:
+       *
+       * - `state` — the asset may have left `available` (rejected, deleted by a
+       *   request, expired) between the two;
+       * - `preview_key` — the derivative the decision was made about;
+       * - `marketing_consent_version` — the customer may have withdrawn consent
+       *   in that window, and a withdrawal on a never-published asset clears the
+       *   consent but keeps the preview, so without this term the publish would
+       *   win and leave a published row that no longer consents (the exact race
+       *   the gate exists to prevent);
+       * - `public_derivative_key: null` — two concurrent publishes must not both
+       *   match. The loser sees `affected = 0`, re-reads, finds the winner's key
+       *   and returns it without appending a second event.
+       */
+      {
+        id: asset.id,
+        state: "available",
+        preview_key: decision.preview_key,
+        marketing_consent_version: decision.consent_version,
+        public_derivative_key: null,
+      },
+      {
+        public_derivative_key: decision.preview_key,
+        marketing_published_at: publishedAt,
+        marketing_display_name: decision.display_name,
+        updated_at: publishedAt,
+      }
+    )
+
+    if (affected !== 1) {
+      const reread = await this.freshAsset_(asset.id, context)
+      // A concurrent publish that won the race is still a success; this caller
+      // must not append the event a second time.
+      if (reread.public_derivative_key && reread.marketing_published_at) return reread
+      conflict("ASSET_NOT_AVAILABLE")
+    }
+
+    const updated = await this.freshAsset_(asset.id, context)
+
+    await this.appendEvent_(
+      {
+        commission_id: commission.id,
+        rule: "asset_marketing_published",
+        fromStatus: null,
+        toStatus: null,
+        actor: input.actor,
+        aggregateVersion: commission.aggregate_version,
+        proofRevision: commission.proof_revision,
+        message: null,
+        // The note names the opaque id only — never an object key (§8.7.3 J).
+        privateNote: `marketing: asset ${asset.public_asset_id} published`,
+      },
+      context
+    )
+
+    return updated
+  }
+
+  /**
+   * Take one asset out of the gallery, by staff.
+   *
+   * This is an **editorial** takedown, not a revocation of permission, and the
+   * two are deliberately different (D-39):
+   *
+   * - unpublishing clears `public_derivative_key`, `marketing_published_at` and
+   *   the display name, and keeps the private preview and the recorded consent,
+   *   so the studio can publish the same consented asset again without asking
+   *   the worker to re-derive anything;
+   * - a **customer withdrawal** of promotional consent purges the derivative and
+   *   clears the consent (see `withdrawMarketingConsentForCustomer`) — after
+   *   that, republishing is impossible until the customer agrees again, which is
+   *   the point of withdrawing.
+   *
+   * Purging here would leave a permanently unpublishable asset behind a single
+   * mis-click: nothing in the pipeline can mint a preview for an `available` row
+   * (finalize refuses it and a worker result only writes from `processing`).
+   */
+  @InjectManager()
+  async withdrawAssetMarketingWithStaff(
+    input: {
+      asset_id: string
+      commission_id?: string | null
+      actor: CommissionActor
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionAssetRow> {
+    return await this.withdrawAssetMarketingWithStaff_(input, context)
+  }
+
+  @InjectTransactionManager()
+  protected async withdrawAssetMarketingWithStaff_(
+    input: {
+      asset_id: string
+      commission_id?: string | null
+      actor: CommissionActor
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionAssetRow> {
+    this.assertMarketingPublisher_(input.actor)
+
+    const asset = await this.retrieveAssetOrThrow(input.asset_id, context)
+    if (input.commission_id && asset.commission_id !== input.commission_id) {
+      notFound("ASSET_NOT_FOUND")
+    }
+
+    // Already private: success, and no second event.
+    if (asset.public_derivative_key === null && asset.marketing_published_at === null) {
+      return asset
+    }
+
+    return await this.clearPublication_(asset, {
+      actor: input.actor,
+      context,
+    })
+  }
+
+  /**
+   * The owning customer's withdrawal (§11 D-39 decision 8).
+   *
+   * It clears the recorded promotional permission **and** un-publishes, in that
+   * order: the object is purged first, then the row loses both the permission
+   * and the publication. A second call is a no-op with no event — a customer
+   * pressing the control twice must not write two audit rows.
+   */
+  @InjectManager()
+  async withdrawMarketingConsentForCustomer(
+    input: {
+      asset_id: string
+      commission_id?: string | null
+      actor: CommissionActor
+      purgeObject: (key: string) => Promise<number>
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionAssetRow> {
+    return await this.withdrawMarketingConsentForCustomer_(input, context)
+  }
+
+  @InjectTransactionManager()
+  protected async withdrawMarketingConsentForCustomer_(
+    input: {
+      asset_id: string
+      commission_id?: string | null
+      actor: CommissionActor
+      purgeObject: (key: string) => Promise<number>
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionAssetRow> {
+    if (input.actor.kind !== "customer" || !input.actor.id) forbidden("FORBIDDEN_ROLE")
+
+    const asset = await this.retrieveAssetOrThrow(input.asset_id, context)
+    if (input.commission_id && asset.commission_id !== input.commission_id) {
+      notFound("ASSET_NOT_FOUND")
+    }
+
+    const commission = await this.retrieveCommissionOrThrow(asset.commission_id, context)
+    if (commission.owner_customer_id !== input.actor.id) notFound("ASSET_NOT_FOUND")
+
+    const nothingToWithdraw =
+      asset.marketing_consent_version === null &&
+      asset.public_derivative_key === null &&
+      asset.marketing_published_at === null
+    if (nothingToWithdraw) return asset
+
+    // Only a *published* object is erased here. Withdrawing permission is not
+    // deleting the photograph: an asset that was never published keeps its
+    // private preview for the ordinary retention window. When it was published,
+    // the published bytes are the preview (D-39), so both pointers go with the
+    // object — see `withdrawAssetMarketingWithStaff_`.
+    const publishedKey = asset.public_derivative_key ?? asset.preview_key
+    const hadPublishedObject = asset.public_derivative_key !== null
+    if (hadPublishedObject && publishedKey) {
+      await input.purgeObject(publishedKey)
+    }
+
+    const manager = context.transactionManager as EntityManager
+    const withdrawal = {
+      marketing_consent_version: null,
+      marketing_consent_at: null,
+      public_derivative_key: null,
+      marketing_published_at: null,
+      marketing_display_name: null,
+      updated_at: new Date(),
+      // The published bytes are the preview (D-39), so a purge takes the
+      // pointer with it; an unpublished asset keeps its private preview.
+      ...(hadPublishedObject ? { preview_key: null } : {}),
+    }
+    const affected: number = await manager.nativeUpdate(
+      "commission_asset",
+      { id: asset.id },
+      withdrawal
+    )
+    if (affected !== 1) conflict("STALE_ASSET")
+
+    // `nativeUpdate` bypasses the identity map, so the row is re-read with
+    // `refresh`: a stale managed entity would answer the route with a
+    // publication the database no longer has.
+    const updated = await this.freshAsset_(asset.id, context)
+
+    await this.appendEvent_(
+      {
+        commission_id: commission.id,
+        rule: "asset_marketing_withdrawn",
+        fromStatus: null,
+        toStatus: null,
+        actor: input.actor,
+        aggregateVersion: commission.aggregate_version,
+        proofRevision: commission.proof_revision,
+        message: null,
+        privateNote: `marketing: asset ${asset.public_asset_id} withdrawn by owner`,
+      },
+      context
+    )
+
+    return updated
+  }
+
+  /**
+   * The public gallery read: only rows that are published *and* still
+   * available, newest first, hard-capped. Consent-withdrawn, tombstoned and
+   * consented-but-unpublished rows have no `marketing_published_at`, so the
+   * query excludes them without a second condition.
+   */
+  @InjectManager()
+  async listPublishedMarketingAssets(
+    limit: number = PUBLIC_GALLERY_LIMIT,
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionAssetRow[]> {
+    const take = Math.min(Math.max(Math.trunc(limit) || PUBLIC_GALLERY_LIMIT, 1), PUBLIC_GALLERY_LIMIT)
+    const rows: CommissionAssetRow[] = await this.commissionAssetRepository_.find(
+      {
+        where: { state: "available", marketing_published_at: { $ne: null } },
+        orderBy: { marketing_published_at: "DESC" },
+        take,
+      },
+      context
+    )
+    return rows.filter(isPubliclyPublished)
+  }
+
+  /**
+   * Resolve a gallery id to a published row. Unknown, unpublished, withdrawn
+   * and tombstoned all raise the one coded `ASSET_NOT_FOUND`, so the route
+   * cannot be used to tell them apart (§8.7.3 C).
+   */
+  @InjectManager()
+  async retrievePublishedMarketingAssetByPublicId(
+    publicAssetId: string,
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionAssetRow> {
+    const [row] = await this.commissionAssetRepository_.find(
+      { where: { public_asset_id: publicAssetId } },
+      context
+    )
+    if (!row || !isPubliclyPublished(row)) notFound("ASSET_NOT_FOUND")
+    return row
+  }
+
+  /**
+   * A row read with `refresh`, for after a `nativeUpdate`.
+   *
+   * MikroORM's `nativeUpdate` writes SQL directly and does not refresh the
+   * managed entity, so a plain re-read can hand back the pre-update object —
+   * which is how a withdrawal answered with a key the database had cleared.
+   */
+  private async freshAsset_(
+    id: string,
+    context: Context<EntityManager>
+  ): Promise<CommissionAssetRow> {
+    const [row] = await this.commissionAssetRepository_.find(
+      { where: { id }, options: { refresh: true } },
+      context
+    )
+    if (!row) notFound("ASSET_NOT_FOUND")
+    return row
+  }
+
+  private assertMarketingPublisher_(actor: CommissionActor): void {
+    if (actor.kind !== "user" || !actor.id) forbidden("FORBIDDEN_ROLE")
+    if (!MARKETING_PUBLISH_ROLES.some((role) => actor.roles.includes(role))) {
+      forbidden("FORBIDDEN_ROLE")
+    }
+  }
+
+  /**
+   * Clear the publication only: the private preview and the consent stay, so an
+   * editorial takedown is reversible (D-39). Called by the staff withdrawal.
+   */
+  private async clearPublication_(
+    asset: CommissionAssetRow,
+    input: { actor: CommissionActor; context: Context<EntityManager> }
+  ): Promise<CommissionAssetRow> {
+    const commission = await this.retrieveCommissionOrThrow(asset.commission_id, input.context)
+    const manager = input.context.transactionManager as EntityManager
+    const affected: number = await manager.nativeUpdate(
+      "commission_asset",
+      { id: asset.id },
+      {
+        public_derivative_key: null,
+        marketing_published_at: null,
+        marketing_display_name: null,
+        updated_at: new Date(),
+      }
+    )
+    if (affected !== 1) conflict("STALE_ASSET")
+
+    const updated = await this.freshAsset_(asset.id, input.context)
+
+    await this.appendEvent_(
+      {
+        commission_id: commission.id,
+        rule: "asset_marketing_withdrawn",
+        fromStatus: null,
+        toStatus: null,
+        actor: input.actor,
+        aggregateVersion: commission.aggregate_version,
+        proofRevision: commission.proof_revision,
+        message: null,
+        privateNote: `marketing: asset ${asset.public_asset_id} withdrawn`,
+      },
+      input.context
+    )
+
+    return updated
+  }
+
   /** Idempotent tombstone used by the retention job. */
   @InjectManager()
   async tombstoneAsset(
@@ -2310,7 +2729,7 @@ class CommissionsModuleService extends MedusaService({
       [
         {
           entity: asset,
-          update: { state: "deleted", object_key: null, public_derivative_key: null },
+          update: { state: "deleted", object_key: null, preview_key: null, public_derivative_key: null, marketing_published_at: null, marketing_display_name: null },
         },
       ],
       context
@@ -2415,7 +2834,10 @@ class CommissionsModuleService extends MedusaService({
           update: {
             state: "deleted",
             object_key: null,
+            preview_key: null,
             public_derivative_key: null,
+            marketing_published_at: null,
+            marketing_display_name: null,
             staging_key: null,
             quarantine_key: null,
           },
@@ -2485,7 +2907,10 @@ class CommissionsModuleService extends MedusaService({
           update: {
             state: "deleted",
             object_key: null,
+            preview_key: null,
             public_derivative_key: null,
+            marketing_published_at: null,
+            marketing_display_name: null,
             staging_key: null,
             quarantine_key: null,
             marketing_consent_version: null,

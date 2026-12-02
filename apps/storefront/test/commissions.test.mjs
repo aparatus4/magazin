@@ -9,6 +9,7 @@ import {
   NO_PLINTH,
   PORTRAIT_CONSENT_VERSION,
   canDeleteSourcePhoto,
+  canWithdrawMarketingConsent,
   chargeNeedsPayment,
   chargeSettled,
   checkUploadCandidate,
@@ -305,4 +306,29 @@ test("the response-side MIME guard is the same three raster types", () => {
   for (const type of ["text/html", "image/svg+xml", "application/pdf", "", null]) {
     assert.equal(isAcceptedUploadType(type), false, String(type));
   }
+});
+
+test("the gallery withdrawal control is offered only where a consent version exists", () => {
+  const asset = (marketing) => ({
+    id: "asset_01",
+    public_asset_id: "0b3c40b4-91cf-4b7a-9e2f-1f3f6f5c1a11",
+    role: "source_photo",
+    display_filename: "front.jpg",
+    content_type: "image/jpeg",
+    state: "available",
+    virus_scan_state: "clean",
+    byte_size: 1024,
+    finalized_at: null,
+    created_at: "2026-12-02T10:00:00.000Z",
+    ...(marketing === undefined ? {} : { marketing_consent_version: marketing }),
+  });
+
+  // Positive control first: a recorded version is the permission itself.
+  assert.equal(canWithdrawMarketingConsent(asset("promotion-2026-12")), true);
+  // Absent (today's DTO), null, blank and a non-string are all "no permission
+  // to withdraw", so the control is never drawn on an unconsented photograph.
+  assert.equal(canWithdrawMarketingConsent(asset(undefined)), false);
+  assert.equal(canWithdrawMarketingConsent(asset(null)), false);
+  assert.equal(canWithdrawMarketingConsent(asset("   ")), false);
+  assert.equal(canWithdrawMarketingConsent(asset(42)), false);
 });

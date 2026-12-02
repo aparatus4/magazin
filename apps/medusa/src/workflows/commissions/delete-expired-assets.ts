@@ -81,6 +81,9 @@ const expireStep = createStep(
       const targets: { bucket: "staging" | "quarantine"; key: string | null }[] = [
         { bucket: "staging", key: asset.staging_key },
         { bucket: "quarantine", key: asset.quarantine_key },
+        // The worker's preview is private bytes too, and an abandoned intent
+        // never reached a publish.
+        { bucket: "quarantine", key: asset.preview_key },
       ]
 
       for (const target of targets) {
@@ -168,7 +171,7 @@ const retentionStep = createStep(
         const targets: { bucket: "staging" | "quarantine"; key: string }[] = []
         if (asset.staging_key) targets.push({ bucket: "staging", key: asset.staging_key })
         for (const key of new Set(
-          [asset.quarantine_key, asset.object_key, asset.public_derivative_key].filter(
+          [asset.quarantine_key, asset.object_key, asset.preview_key, asset.public_derivative_key].filter(
             (value): value is string => typeof value === "string" && value.length > 0
           )
         )) {

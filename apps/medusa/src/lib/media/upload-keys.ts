@@ -66,6 +66,23 @@ export function buildObjectKey(parts: ObjectKeyParts): string {
 }
 
 /**
+ * The marketing derivative's key (§9.6 item 2355, D-39).
+ *
+ * Deliberately **not** under the commission's container. A published preview is
+ * served to anonymous visitors through a 300 s signed URL, and that URL's path
+ * *is* the object key — so a key minted under `v1/commissions/<commission_id>/`
+ * would hand every visitor the internal commission id that the gallery response
+ * deliberately withholds, letting tiles be grouped by commission and counted per
+ * customer. `v1/commissions/_previews/<public_asset_id>/…` names only the opaque
+ * id that is already public, and still sits under the reconciler's prefix.
+ */
+export function buildPreviewObjectKey(parts: { publicAssetId: string; nonce: string }): string {
+  const key = `v1/commissions/_previews/${parts.publicAssetId}/${parts.nonce}.webp`
+  if (key.length > 512) throw new ObjectKeyError("BAD_KEY")
+  return key
+}
+
+/**
  * Staging and quarantine keys for one upload.
  *
  * Both buckets use a distinct nonce, so a leaked staging key says nothing about

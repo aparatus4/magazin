@@ -54,6 +54,8 @@ function toAssetDto(row: CommissionAssetRow): CommissionAssetDto {
     byte_size: asset.byte_size,
     finalized_at: toIsoStringOrNull(asset.finalized_at),
     created_at: toIsoString(asset.created_at),
+    marketing_consent_version: asset.marketing_consent_version,
+    marketing_published_at: toIsoStringOrNull(asset.marketing_published_at),
   }
 }
 

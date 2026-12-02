@@ -2,11 +2,13 @@ import { getTranslations } from "next-intl/server";
 import type { CommissionAssetDto, CommissionDto } from "@forma/contracts/commission";
 import {
   canDeleteSourcePhoto,
+  canWithdrawMarketingConsent,
   currentProofAsset,
   sourcePhotoAssets,
 } from "@/lib/commissions/policy";
 import { DeletePhotoButton } from "./delete-photo";
 import { PrivateImage } from "./private-image";
+import { MarketingWithdraw } from "./withdraw-marketing";
 
 /**
  * The proof the studio has sent, and the photographs the customer provided.
@@ -125,6 +127,37 @@ export async function ProofViewer({ commission, locale, previewUrl }: ProofViewe
                       ? ` · ${t("photoScanPending")}`
                       : ""}
                   </span>
+                  {canWithdrawMarketingConsent(photo) ? (
+                    // D-39.8: the owner's own withdrawal of the promotional
+                    // permission. The photograph stays in the commission; only
+                    // the public copy goes. Drawn as a chip so it cannot be
+                    // confused with the delete-on-request link beside it.
+                    <MarketingWithdraw
+                      commissionId={commission.id}
+                      assetId={photo.id}
+                      locale={locale}
+                      labels={{
+                        withdraw: t("marketingWithdraw"),
+                        label: t("marketingWithdrawLabel", {
+                          name: photo.display_filename,
+                        }),
+                        confirmCopy: t("marketingWithdrawCopy"),
+                        confirm: t("marketingWithdrawConfirm"),
+                        cancel: t("marketingWithdrawCancel"),
+                        withdrawing: t("marketingWithdrawing"),
+                        withdrawn: t("marketingWithdrawn"),
+                        errors: {
+                          errorUploadUnavailable: t("marketingWithdrawUnavailable"),
+                          errorNotFound: t("marketingWithdrawGone"),
+                          errorSessionExpired: t("errorSessionExpired"),
+                          errorThrottled: t("errorThrottled"),
+                          errorInvalidInput: t("errorInvalidInput"),
+                          errorGeneric: t("marketingWithdrawError"),
+                        },
+                        fallback: t("marketingWithdrawError"),
+                      }}
+                    />
+                  ) : null}
                   {canDeleteSourcePhoto(photo) ? (
                     // The owner's deletion request (§9.6 2357, D-35): immediate,
                     // no window, and it outranks the promotional permission.

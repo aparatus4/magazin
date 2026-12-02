@@ -64,6 +64,9 @@ export type CommissionAsset = {
   claimed_byte_size: number
   proof_revision: number | null
   marketing_consent_version: string | null
+  marketing_published_at: string | null
+  marketing_display_name: string | null
+  preview_available: boolean
   finalized_at: string | null
 }
 

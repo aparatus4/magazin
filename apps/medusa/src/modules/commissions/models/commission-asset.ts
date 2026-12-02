@@ -45,7 +45,19 @@ export const CommissionAsset = model.define("commission_asset", {
   consent_at: model.dateTime().nullable(),
   marketing_consent_version: model.text().nullable(),
   marketing_consent_at: model.dateTime().nullable(),
+  /**
+   * The worker's normalized WebP preview (§9.6 item 2355, D-39). Private: it
+   * exists for every clean asset but says nothing about publication.
+   */
+  preview_key: model.text().nullable(),
+  /**
+   * Publication state. Only a consent-checked publish writes these; the
+   * derivative key equals `preview_key` because the published object *is* the
+   * preview — no copy is made.
+   */
   public_derivative_key: model.text().nullable(),
+  marketing_published_at: model.dateTime().nullable(),
+  marketing_display_name: model.text().nullable(),
   retention_deadline: model.dateTime().nullable(),
   /**
    * The proof revision this asset belongs to. The plan's DML list carries

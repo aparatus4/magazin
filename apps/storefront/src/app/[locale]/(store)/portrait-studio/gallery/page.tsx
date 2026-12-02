@@ -3,15 +3,25 @@ import Image from "next/image";
 import { getTranslations } from "next-intl/server";
 import { PageHero } from "@/components/ui/page-hero";
 import { Link } from "@/i18n/navigation";
+import { listPublishedGallery } from "@/lib/commissions/reads";
 
 /**
  * The gallery shows studio studies, labelled as such.
  *
- * §4.5 asks for "a gallery of real commissions (with permission)". No customer
- * has granted that permission yet, so the page shows the studio's own renders
- * and says plainly that a customer's likeness appears only with their written
- * consent. Inventing "real" portraits would be the one thing this page must not
- * do — the studio's credibility is the product.
+ * §4.5 asks for "a gallery of real commissions (with permission)". Above the
+ * studies, published customer works appear only when a customer's own recorded
+ * marketing consent put them there (D-39): the derivative is published by staff
+ * and withdrawn by the owner, and the read is anonymous — a display name is
+ * optional, so most cards say only that it is a portrait commission.
+ *
+ * When nothing has been published the section is absent and the page is exactly
+ * what it was: the studio's own renders and an honest note that no customer
+ * portrait is on show yet. Inventing "real" portraits would be the one thing
+ * this page must not do — the studio's credibility is the product.
+ *
+ * Images go through `/api/gallery/<public_asset_id>`, a 302 to a 300 s signed
+ * URL, so a plain `<img>` is used on purpose: `next/image` would resolve the
+ * redirect through the optimizer and cache bytes it must not hold.
  */
 const STUDIES = ["classical", "floating"] as const;
 
@@ -39,6 +49,9 @@ export async function generateMetadata({
 export default async function PortraitGalleryPage() {
   const t = await getTranslations("PortraitPage");
 
+  // A failed read is an empty list: the studio studies below are the page.
+  const works = await listPublishedGallery();
+
   return (
     <>
       <PageHero
@@ -51,6 +64,49 @@ export default async function PortraitGalleryPage() {
 
       <section className="section section--flush">
         <div className="container">
+          {works.length > 0 ? (
+            <div className="gallery-submissions">
+              <p className="section-label">{t("galleryCustomerLabel")}</p>
+              <h2 className="gallery-submissions__title">
+                {t("galleryCustomerTitle")}
+              </h2>
+              <p className="gallery-submissions__intro">
+                {t("galleryCustomerIntro")}
+              </p>
+
+              <div className="gallery-grid">
+                {works.map((work) => {
+                  const name = work.displayName;
+                  return (
+                    <figure className="gallery-card" key={work.publicAssetId}>
+                      <div className="gallery-card__media">
+                        {/* eslint-disable-next-line @next/next/no-img-element -- a 302 to a signed URL; the optimizer cannot follow it */}
+                        <img
+                          src={`/api/gallery/${work.publicAssetId}`}
+                          alt={
+                            name === null
+                              ? t("galleryCustomerAltAnonymous")
+                              : t("galleryCustomerAltNamed", { name })
+                          }
+                          loading="lazy"
+                          decoding="async"
+                        />
+                      </div>
+                      <figcaption>
+                        <p className="gallery-card__title">
+                          {name === null ? t("galleryAnonymousName") : name}
+                        </p>
+                        <p className="gallery-card__note">
+                          {t("galleryCustomerNote")}
+                        </p>
+                      </figcaption>
+                    </figure>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+
           <div className="gallery-grid">
             {STUDIES.map((study) => (
               <figure className="gallery-card" key={study}>

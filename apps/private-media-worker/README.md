@@ -30,6 +30,10 @@ supervisor (this process, holds the one R2 credential)
       │  read-only input file, one writable output file, scrubbed env, SIGKILL at 15 s
       ▼
   normalized WebP preview + versioned JSON result
+ 9. PUT the preview to the job's presigned derivative key → E_PREVIEW_UPLOAD (fail-soft)
+      │  one key, one content type, bounded timeout; no signing credential in the worker
+      ▼
+result document (`preview_key` or null) → Medusa
 ```
 
 Every outcome is a `MediaResult` document (`schema_version: 1`) with a stable
@@ -91,6 +95,21 @@ pnpm --filter @forma/private-media-worker dev       # or: start, from dist
 `Dockerfile` builds a two-stage image that runs as UID 10001. Mount a tmpfs at
 `/tmp` (noexec, nosuid, ~768 MB) and keep the root filesystem read-only.
 
+## Preview derivative
+
+The normalized WebP is the marketing derivative (D-39). Medusa mints a presigned
+PUT at finalize and carries it in the job as `preview_put` (`key`, `url`,
+`headers`, `expires_at`); the worker signs nothing and holds no storage write
+credential. After a clean normalization the supervisor PUTs the preview bytes to
+that URL with the headers from the job — `content-type: image/webp` and
+`if-none-match: *` are guaranteed — under a 10 s abort budget.
+
+The upload is **fail-soft**: a refusal, a network error or a timeout logs
+`E_PREVIEW_UPLOAD` (never the URL, the key or the bytes) and the result still
+reaches Medusa with `preview_key: null`, because the scan verdict is not in
+doubt. A rejected scan never uploads. The bytes stay inside the supervisor —
+they are never written into the result document, delivered, or logged.
+
 ## Result delivery
 
 Every finished document is POSTed to Medusa's internal sink before the job counts
@@ -98,17 +117,20 @@ as done: HMAC-SHA256 over the exact body bytes plus key id, epoch-ms timestamp a
 a single-use nonce (`src/result-client.ts`). A `409 RESULT_REPLAYED` means an
 earlier attempt landed and its answer was lost, so it counts as success; a 4xx is
 final and fails the job; a 5xx, a timeout or a network error is retried three
-times with a fresh nonce each time. The worker never sends a key, a URL or bytes,
-and a delivery failure leaves the asset in `processing` for the expiry sweep —
-never silently `available`.
+times with a fresh nonce each time. The document carries no signed URL and no
+bytes; the only object name it reports is `preview_key`, which Medusa keeps
+server-side. A delivery failure leaves the asset in `processing` for the expiry
+sweep — never silently `available`.
 
 ## Tests
 
 `test/*.test.mjs` covers the limits, env rules, key shape, the clamd INSTREAM
 framing/verdicts (against a fake daemon over TCP), real sharp normalisation
 (EXIF stripping, orientation, downscale, 42 MP rejection, truncated input),
-the sandbox boundary (env allowlist, timeout kill, temp-dir cleanup), and the
-whole job state machine with injected store/scanner/sandbox.
+the sandbox boundary (env allowlist, timeout kill, temp-dir cleanup), the
+whole job state machine with injected store/scanner/sandbox, and the preview PUT
+against a stubbed fetch (exact URL and headers, fail-soft failure, bounded
+timeout, and a rejected scan that never uploads).
 
 The S3 store was verified once by hand against the B2 bucket already configured
 for public assets: a 3.6 MB object streamed with a digest identical to an
@@ -117,10 +139,9 @@ missing key → `E_STORE`.
 
 ## Not wired yet (deliberately)
 
-- **Result sink.** The normalized bytes are returned to the caller and currently
-  dropped; nothing posts them to Medusa. The commission upload-intent pipeline
-  (PLAN.md §9.6 "Use the private image pipeline") adds the authenticated result
-  callback and the derivative object key.
+- **Publish gate.** The derivative is uploaded and reported as `preview_key`;
+  Medusa owns the marketing-consent gate that turns it into
+  `public_derivative_key`. The worker never publishes.
 - **Quarantine bucket.** `R2_UPLOAD_QUARANTINE_*` / `R2_WORKER_*` are still
   placeholders in `apps/medusa/.env`; the buckets are created with that pipeline.
 - **Redis.** No live queue run yet on this checkout (no local Redis); the handler

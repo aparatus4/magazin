@@ -129,9 +129,7 @@ const recordWorkerResultStep = createStep(
       byte_size: decision.byte_size,
       sha256: decision.sha256,
       object_key: decision.object_key,
-      // The worker computes a WebP preview but this runtime drops its bytes, so
-      // there is no derivative object to point at yet (§9.6 item 2355).
-      preview_key: null,
+      preview_key: decision.preview_key,
       scanner_version: decision.scanner_version,
     })
 

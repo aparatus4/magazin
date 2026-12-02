@@ -49,6 +49,12 @@ export type AssetExistenceRow = {
   staging_key: string | null
   quarantine_key: string | null
   object_key: string | null
+  /**
+   * The worker's normalized preview (§9.6 item 2355). It lives in the
+   * **quarantine** bucket under the ordinary owner prefix — there is no public
+   * bucket in this checkout — so it is referenced and checked there.
+   */
+  preview_key?: string | null
   public_derivative_key: string | null
   intent_expires_at: Date | string | null
 }
@@ -56,7 +62,12 @@ export type AssetExistenceRow = {
 /** One object the bucket listing returned. */
 export type ListedObject = { key: string; byteSize: number }
 
-export type ObjectField = "staging_key" | "quarantine_key" | "object_key" | "public_derivative_key"
+export type ObjectField =
+  | "staging_key"
+  | "quarantine_key"
+  | "object_key"
+  | "preview_key"
+  | "public_derivative_key"
 
 export type DanglingObjectRef = {
   asset_id: string
@@ -180,6 +191,7 @@ export function planObjectReconciliation(input: ObjectExistenceInput): ObjectExi
         "staging_key",
         "quarantine_key",
         "object_key",
+        "preview_key",
         "public_derivative_key",
       ]
       for (const field of tombstoneFields) {
@@ -206,18 +218,16 @@ export function planObjectReconciliation(input: ObjectExistenceInput): ObjectExi
 
     const stagingKey = asset.staging_key
     if (stagingKey) referenced.add(`staging:${stagingKey}`)
+    // Everything the worker or a publish writes lives in the quarantine bucket:
+    // the accepted object, the normalized preview and — once published — the
+    // same preview named as the public derivative. A public bucket is a later,
+    // env-only migration and is not listed here.
     for (const key of new Set(
-      [asset.quarantine_key, asset.object_key].filter(
+      [asset.quarantine_key, asset.object_key, asset.preview_key, asset.public_derivative_key].filter(
         (value): value is string => typeof value === "string" && value.length > 0
       )
     )) {
       referenced.add(`quarantine:${key}`)
-    }
-    // The public derivative lives in the public bucket (item 2355), which this
-    // scan does not list. Referencing it keeps the key out of orphan findings
-    // once that bucket exists; the derivative itself is checked there.
-    if (asset.public_derivative_key) {
-      referenced.add(`public:${asset.public_derivative_key}`)
     }
 
     const required: { field: ObjectField; bucket: MediaBucket; key: string }[] = []

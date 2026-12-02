@@ -71,6 +71,8 @@ async function main(): Promise<void> {
     }),
     scanner,
     sandbox: (input) => runImageSandbox(input).then((run) => run.result),
+    // Pinned to the configured endpoint: a preview PUT cannot leave it.
+    previewOrigins: [new URL(env.R2_PRIVATE_ENDPOINT).origin],
   }
 
   const runtime = startMediaWorker(env, deps)

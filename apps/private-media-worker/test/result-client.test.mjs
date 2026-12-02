@@ -42,6 +42,7 @@ const RESULT = {
   },
   exif_stripped: true,
   normalized_at: "2026-12-02T10:00:00.000Z",
+  preview_key: null,
 }
 
 function response(status, body, headers = { "content-type": "application/json" }) {

@@ -4,6 +4,7 @@ import { MEDIA_RESULT_BODY_LIMIT } from "@forma/contracts/commission"
 
 import { ADMIN_BODY_LIMITS, STAFF_ROUTE_ROLES } from "../lib/staff-access/policy"
 import { requireRole } from "../lib/staff-access/require-role"
+import { marketingPublishRateLimitGuard } from "../lib/commissions/marketing-rate-limit"
 import {
   COMMISSION_BODY_LIMITS,
 } from "../lib/security/policy"
@@ -12,6 +13,7 @@ import {
   commissionIdempotencyGuard,
   commissionOriginGuard,
   commissionRateLimitGuard,
+  publicGalleryRateLimitGuard,
 } from "../lib/security/middleware"
 
 /**
@@ -92,6 +94,12 @@ export const COMMISSION_ADMIN_BODY_PARSER_ROUTES = [
     methods: ["POST"],
     bodyParser: { sizeLimit: ADMIN_BODY_LIMITS.mismatch },
   },
+  {
+    matcher:
+      /^\/admin\/custom\/commissions\/[^/]+\/assets\/[^/]+\/marketing(?:\/+)?$/i,
+    methods: ["POST"],
+    bodyParser: { sizeLimit: ADMIN_BODY_LIMITS.marketing },
+  },
 ] satisfies Array<{
   matcher: RegExp
   methods: ("POST" | "GET" | "PUT" | "PATCH" | "DELETE" | "OPTIONS" | "HEAD" | "ALL" | "USE")[]
@@ -139,6 +147,14 @@ export const COMMISSION_ADMIN_ROLE_ROUTES = [
       /^\/admin\/custom\/commissions\/[^/]+\/charges\/[^/]+\/mismatch(?:\/+)?$/i,
     methods: ["POST"],
     allowed: STAFF_ROUTE_ROLES.mismatch,
+  },
+  {
+    // Publication and its withdrawal are one authority: whoever may put a
+    // photograph in the gallery may take it out.
+    matcher:
+      /^\/admin\/custom\/commissions\/[^/]+\/assets\/[^/]+\/marketing(?:\/+)?$/i,
+    methods: ["POST", "DELETE"],
+    allowed: STAFF_ROUTE_ROLES.marketing,
   },
 ] satisfies Array<{
   matcher: RegExp
@@ -199,6 +215,14 @@ export const COMMISSION_BODY_PARSER_ROUTES = [
  * middleware-level rule — the handler reads `req.rawBody`, which the framework's
  * JSON parser keeps for exactly this kind of signature check.
  */
+/**
+ * The only anonymous route family (D-39). Exported so the verifier can assert
+ * the matcher against real paths: a gallery route that fell through to the
+ * customer matcher would answer 401 to every visitor, and one mis-anchored the
+ * other way would swallow a lookalike prefix.
+ */
+export const PUBLIC_GALLERY_ROUTE_MATCHER = /^\/store\/custom\/gallery(?:\/.*)?(?:\/+)?$/i
+
 export const MEDIA_RESULT_BODY_PARSER_ROUTES = [
   {
     matcher: /^\/internal\/custom\/media\/results(?:\/+)?$/i,
@@ -231,6 +255,17 @@ export default defineMiddlewares({
       ],
     },
     {
+      /*
+       * The one anonymous route family (D-39): a visitor lists consented works
+       * and follows a signed thumbnail. No `authenticate` — that is the point —
+       * but the address budget still applies, because the thumbnail route mints
+       * a credential per request. Anchored like every other matcher so
+       * `/store/custom/galleryXYZ` is not swallowed.
+       */
+      matcher: PUBLIC_GALLERY_ROUTE_MATCHER,
+      middlewares: [publicGalleryRateLimitGuard],
+    },
+    {
       // Identity, then the CSRF shape. `requireRole` entries below run after
       // this one, so they always have an authenticated user to look up.
       matcher: COMMISSION_ADMIN_ROUTE_MATCHER,
@@ -244,6 +279,14 @@ export default defineMiddlewares({
       methods: route.methods,
       middlewares: [requireRole(route.allowed)],
     })),
+    {
+      // After `requireRole`, which attaches `staff_user_id`: the budget is per
+      // staff account, not per address. Publication is rare and public-facing.
+      matcher:
+        /^\/admin\/custom\/commissions\/[^/]+\/assets\/[^/]+\/marketing(?:\/+)?$/i,
+      methods: ["POST", "DELETE"],
+      middlewares: [marketingPublishRateLimitGuard()],
+    },
     {
       matcher: STAFF_DIRECTORY_ROUTE_MATCHER,
       middlewares: [

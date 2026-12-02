@@ -49,6 +49,15 @@ const AdminAssetSchema = z
     claimed_byte_size: z.number().int().nonnegative(),
     proof_revision: z.number().int().nullable(),
     marketing_consent_version: z.string().nullable(),
+    /**
+     * Publication state (§9.6 item 2355). `preview_available` is computed from
+     * the private `preview_key` and deliberately does not leak the key itself:
+     * the board needs to know whether the Publish control can work, not where
+     * the object lives.
+     */
+    marketing_published_at: isoNullable,
+    marketing_display_name: z.string().nullable(),
+    preview_available: z.boolean(),
     finalized_at: isoNullable,
   })
   .strict()
@@ -183,6 +192,9 @@ function toAsset(row: CommissionAssetRow) {
     claimed_byte_size: row.claimed_byte_size,
     proof_revision: row.proof_revision,
     marketing_consent_version: row.marketing_consent_version,
+    marketing_published_at: toIsoOrNull(row.marketing_published_at),
+    marketing_display_name: row.marketing_display_name,
+    preview_available: typeof row.preview_key === "string" && row.preview_key.length > 0,
     finalized_at: toIsoOrNull(row.finalized_at),
   }
 }

@@ -14,6 +14,7 @@ import {
   MAX_SOURCE_BYTE_SIZE,
   MediaQueueJobSchema,
   UPLOAD_CONTENT_TYPES,
+  UPLOAD_INTENT_TTL_SECONDS,
   type CommissionAssetDto,
   type MediaQueueJob,
 } from "@forma/contracts/commission"
@@ -27,6 +28,7 @@ import {
   resolveMediaQueue,
   resolveMediaStorage,
 } from "../../lib/media"
+import { assertObjectKey, buildPreviewObjectKey, newNonce } from "../../lib/media/upload-keys"
 import { assertActorMayRequestRole } from "../../lib/media/upload-policy"
 import type {
   CommissionActor,
@@ -124,6 +126,10 @@ const finalizeStep = createStep(
         created_at: new Date(
           (row as CommissionAssetRow & { created_at?: Date }).created_at ?? Date.now()
         ).toISOString(),
+        marketing_consent_version: row.marketing_consent_version,
+        marketing_published_at: row.marketing_published_at
+          ? row.marketing_published_at.toISOString()
+          : null,
       })
 
     if (ALREADY_FINALIZED_STATES.includes(asset.state)) {
@@ -206,6 +212,28 @@ const finalizeStep = createStep(
       sha256,
     })
 
+    /**
+     * The normalized preview is the marketing derivative (§9.6 item 2355,
+     * D-39). Its key is minted here under `_previews/<public_asset_id>/`, never
+     * the commission's container: a published preview is served through a signed
+     * URL whose path is the key, and the commission id must not travel with it.
+     * The PUT is signed against the quarantine bucket so the worker needs no
+     * credential of its own; the signature is carried in the job, never stored.
+     */
+    const quarantine = assertObjectKey(asset.quarantine_key, {
+      ownerId: asset.commission_id,
+      module: "commissions",
+    })
+    const previewKey = buildPreviewObjectKey({
+      publicAssetId: quarantine.publicAssetId,
+      nonce: newNonce(),
+    })
+    const previewPut = await storage.signQuarantinePut({
+      key: previewKey,
+      contentType: "image/webp",
+      expiresInSeconds: UPLOAD_INTENT_TTL_SECONDS,
+    })
+
     const job = MediaQueueJobSchema.parse({
       job_id: randomUUID(),
       asset_id: asset.id,
@@ -216,6 +244,12 @@ const finalizeStep = createStep(
       sha256,
       byte_size: bytes.byteLength,
       declared_content_type: contentType,
+      preview_put: {
+        key: previewKey,
+        url: previewPut.url,
+        headers: previewPut.headers,
+        expires_at: previewPut.expiresAt.toISOString(),
+      },
     } satisfies MediaQueueJob)
 
     const jobId = await resolveMediaQueue(container).enqueue(job)

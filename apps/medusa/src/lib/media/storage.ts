@@ -67,6 +67,19 @@ export interface MediaStorage {
     claimedByteSize: number
     intentToken: string
   }): Promise<SignedStagingPut>
+  /**
+   * A presigned PUT for the worker's normalized preview (§9.6 item 2355).
+   *
+   * It signs the **quarantine** bucket, not staging: the derivative is private
+   * exactly like the accepted object and lives under the same owner prefix. The
+   * worker never holds a static credential, so this is the only way its bytes
+   * can arrive.
+   */
+  signQuarantinePut(input: {
+    key: string
+    contentType: string
+    expiresInSeconds: number
+  }): Promise<SignedStagingPut>
   head(bucket: MediaBucket, key: string): Promise<MediaObjectHead | null>
   /**
    * Lists object keys under a prefix, for reconciliation only (§9.6 item 2357).
@@ -180,6 +193,36 @@ export function createR2MediaStorage(config: PrivateStorageConfig): MediaStorage
          * the header in the signature and in the stored object.
          */
         unhoistableHeaders: new Set(["x-amz-meta-intent"]),
+      })
+
+      return { url, headers, expiresAt }
+    },
+
+    async signQuarantinePut(input) {
+      const expiresInSeconds = Math.min(
+        Math.max(input.expiresInSeconds, 60),
+        UPLOAD_INTENT_TTL_SECONDS
+      )
+      const expiresAt = new Date(Date.now() + expiresInSeconds * 1000)
+
+      // The worker uploads exactly one WebP to exactly one key, conditionally.
+      // `if-none-match: *` is signed so a key that already exists is refused by
+      // the bucket rather than silently overwritten by a second worker run.
+      const headers: Record<string, string> = {
+        "content-type": input.contentType,
+        "if-none-match": "*",
+      }
+
+      const command = new PutObjectCommand({
+        Bucket: config.quarantineBucket,
+        Key: input.key,
+        ContentType: input.contentType,
+        IfNoneMatch: "*",
+      })
+
+      const url = await getSignedUrl(clients.quarantine, command, {
+        expiresIn: expiresInSeconds,
+        signableHeaders: new Set(["content-type", "if-none-match"]),
       })
 
       return { url, headers, expiresAt }

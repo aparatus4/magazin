@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { revalidatePath, revalidateTag } from "next/cache";
 import { hasLocale } from "next-intl";
 import { z } from "zod";
 import { routing } from "@/i18n/routing";
@@ -10,6 +10,7 @@ import {
   deleteCommissionAsset,
   requestProofChanges,
   startCommissionCheckout,
+  withdrawMarketingConsent,
   type CommissionCheckout,
 } from "@/lib/commissions/api";
 import {
@@ -21,6 +22,7 @@ import {
   PORTRAIT_CONSENT_VERSION,
 } from "@/lib/commissions/policy";
 import { getCustomerSession } from "@/lib/auth/session";
+import { GALLERY_TAG } from "@/lib/medusa/cache-tags";
 import { mutationErrorKey } from "@/lib/security/policy";
 import { guardMutation } from "@/lib/security/request";
 
@@ -292,6 +294,76 @@ export async function deletePhotoAction(
 
   revalidatePath(`/${locale}/account/commissions`);
   revalidatePath(`/${locale}/account/commissions/${parsed.data.commissionId}`);
+  return { status: "done" };
+}
+
+/* -------------------------------------------------------------------------- *
+ * Withdraw the promotional permission (D-39.8, customer half)
+ * -------------------------------------------------------------------------- */
+
+export type MarketingConsentActionState =
+  | { status: "idle" }
+  | { status: "error"; key: string }
+  | { status: "done" };
+
+const marketingConsentSchema = z.object({
+  commissionId: z.string().refine(isCommissionId),
+  assetId: z.string().refine(isCommissionId),
+});
+
+/**
+ * The owner takes a photograph out of the public gallery.
+ *
+ * Separate from `deletePhotoAction` on purpose: the photograph stays in the
+ * commission, only its published copy and the recorded permission go. Medusa
+ * purges the derivative before clearing the row (D-39.9), so a failed purge is
+ * a retryable refusal, not a silent "withdrawn" that left the picture up.
+ *
+ * A repeat is a success (the server writes no second event), and the gallery
+ * cache is cleared here because the withdrawal is exactly what the public page
+ * must stop showing.
+ */
+export async function withdrawMarketingConsentAction(
+  _previousState: MarketingConsentActionState,
+  formData: FormData,
+): Promise<MarketingConsentActionState> {
+  const locale = resolveLocale(formData.get("locale"));
+  if (!locale) return { status: "error", key: "errorGeneric" };
+
+  try {
+    // The same budget as the deletion request: both erase media for one asset.
+    await guardMutation("commission:delete");
+  } catch (error) {
+    return { status: "error", key: mutationErrorKey(error) ?? "errorGeneric" };
+  }
+
+  const session = await getCustomerSession();
+  if (!session) return { status: "error", key: "errorSessionExpired" };
+
+  const parsed = marketingConsentSchema.safeParse({
+    commissionId: readField(formData, "commissionId"),
+    assetId: readField(formData, "assetId"),
+  });
+
+  if (!parsed.success) {
+    return { status: "error", key: "errorInvalidInput" };
+  }
+
+  const result = await withdrawMarketingConsent(
+    session.token,
+    parsed.data.commissionId,
+    parsed.data.assetId,
+  );
+
+  if (!result.ok) {
+    // The status only: a body or a provider message never reaches the browser.
+    console.warn(`[commissions] Marketing withdrawal refused (${result.failure.status}).`);
+    return { status: "error", key: commissionErrorKey(result.failure.code) };
+  }
+
+  revalidatePath(`/${locale}/account/commissions`);
+  revalidatePath(`/${locale}/account/commissions/${parsed.data.commissionId}`);
+  revalidateTag(GALLERY_TAG, "max");
   return { status: "done" };
 }
 

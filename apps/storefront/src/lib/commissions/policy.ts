@@ -1,5 +1,6 @@
 import {
   MAX_SOURCE_BYTE_SIZE,
+  type CommissionAssetDto,
   type CommissionChargeDto,
   type CommissionDto,
   type CommissionStatus,
@@ -299,6 +300,28 @@ export function canDeleteSourcePhoto(asset: {
     asset.role === "source_photo" &&
     (PHOTO_VISIBLE_STATES as readonly string[]).includes(asset.state)
   );
+}
+
+/**
+ * D-39: may the owner withdraw this photograph from the public gallery?
+ *
+ * The permission is written on the asset row when it is uploaded, and publication
+ * requires it, so a non-empty version is exactly "this photograph may be on
+ * show". The row deliberately says nothing about whether it *is* published: the
+ * control is offered wherever the permission exists, because withdrawing an
+ * already-private photograph is a successful no-op (D-39.8) and a finer-grained
+ * flag would be a second source of truth.
+ *
+ * `marketing_consent_version` is part of `CommissionAssetDto` since D-39, so no
+ * widening is needed: the predicate reads the contract field directly.
+ */
+export type CommissionAssetWithMarketingConsent = CommissionAssetDto;
+
+export function canWithdrawMarketingConsent(
+  asset: CommissionAssetWithMarketingConsent,
+): boolean {
+  const version = asset.marketing_consent_version;
+  return typeof version === "string" && version.trim().length > 0;
 }
 
 /** The rail label of the customer's own list row: what is happening now. */

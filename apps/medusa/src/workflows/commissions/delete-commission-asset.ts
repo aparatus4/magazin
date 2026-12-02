@@ -114,7 +114,7 @@ const deleteAssetStep = createStep(
       targets.push({ bucket: "staging", key: asset.staging_key })
     }
     for (const key of new Set(
-      [asset.quarantine_key, asset.object_key, asset.public_derivative_key].filter(
+      [asset.quarantine_key, asset.object_key, asset.preview_key, asset.public_derivative_key].filter(
         (value): value is string => typeof value === "string" && value.length > 0
       )
     )) {

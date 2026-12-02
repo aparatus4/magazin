@@ -55,6 +55,26 @@ const hex64 = z.string().regex(/^[a-f0-9]{64}$/)
 const semver = z.string().regex(/^\d+\.\d+\.\d+$/)
 
 /**
+ * One presigned PUT minted by Medusa at finalize (D-39). The worker holds no
+ * signing key: the URL is scoped to one key and one content type and expires in
+ * `UPLOAD_INTENT_TTL_SECONDS`. It never reaches a log line or the result
+ * document — only `preview_key` does.
+ *
+ * Mirrors `MediaPreviewPutSchema` in `packages/contracts/src/commission.ts`
+ * verbatim; this image ships without the workspace packages.
+ */
+export const MediaPreviewPutSchema = z
+  .object({
+    key: z.string().min(1).max(512),
+    url: z.string().url(),
+    headers: z.record(z.string(), z.string()),
+    expires_at: z.string().datetime(),
+  })
+  .strict()
+
+export type MediaPreviewPut = z.infer<typeof MediaPreviewPutSchema>
+
+/**
  * Job kinds the worker will scan. `final` is the finished render a staff member
  * uploads for delivery; it is scanned and normalized exactly like a proof, and
  * the contract in `@forma/contracts` lists the same three values.
@@ -95,6 +115,8 @@ const NormalizedResultSchema = z
     preview: PreviewImageSchema,
     exif_stripped: z.literal(true),
     normalized_at: z.string().datetime(),
+    /** The uploaded derivative, or null when the fail-soft PUT failed. */
+    preview_key: z.string().min(1).max(512).nullable(),
   })
   .strict()
 

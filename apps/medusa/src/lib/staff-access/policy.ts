@@ -26,6 +26,11 @@ export const STAFF_ROUTE_ROLES = {
   proof: ["artist", "admin"],
   checkout: ["finance", "admin"],
   mismatch: ["finance", "admin"],
+  /**
+   * Publication is a studio/business act (§11 D-39 decision 7): an artist may
+   * preview proofs, but showing work publicly is `ops`/`admin`.
+   */
+  marketing: ["ops", "admin"],
 } as const satisfies Record<string, readonly StaffRole[]>
 
 export type StaffRouteAction = keyof typeof STAFF_ROUTE_ROLES
@@ -75,6 +80,7 @@ export const ADMIN_BODY_LIMITS = {
   proof: "4kb",
   checkout: "4kb",
   mismatch: "4kb",
+  marketing: "4kb",
 } as const
 
 export type AdminBodyLimit = keyof typeof ADMIN_BODY_LIMITS

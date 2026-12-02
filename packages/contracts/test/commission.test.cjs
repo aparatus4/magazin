@@ -380,6 +380,12 @@ describe("media queue job", () => {
     sha256: "a".repeat(64),
     byte_size: 1024,
     declared_content_type: "image/png",
+    preview_put: {
+      key: "v1/commissions/com_01M8QXKC1KQDG8P61DEV39A8XX/2f1c5f7e-3a5d-4c1b-9f5e-8d0f2b6a4c11/QrStUvWxYzAbCdEfGhIjKl.webp",
+      url: "https://private.example.test/quarantine/preview.webp?X-Amz-Signature=x",
+      headers: { "content-type": "image/webp", "if-none-match": "*" },
+      expires_at: "2026-12-02T12:15:00.000Z",
+    },
   }
 
   test("accepts the three job kinds and the strict shape", () => {

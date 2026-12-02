@@ -23,6 +23,12 @@ type StoredObject = {
 }
 
 export type MemoryMediaStorage = MediaStorage & {
+  /** Every preview PUT signature the workflow minted, in order. */
+  signedQuarantinePuts: Array<{
+    key: string
+    contentType: string
+    expiresInSeconds: number
+  }>
   /** Simulates the browser's presigned PUT landing in staging. */
   simulateBrowserUpload(input: {
     key: string
@@ -59,7 +65,10 @@ export function createMemoryMediaStorage(): MemoryMediaStorage {
       ? { byteSize: object.body.byteLength, contentType: object.contentType, metadata: object.metadata }
       : null
 
+  const signedQuarantinePuts: MemoryMediaStorage["signedQuarantinePuts"] = []
+
   return {
+    signedQuarantinePuts,
     async signStagingPut(input) {
       const expiresAt = new Date(Date.now() + 15 * 60 * 1000)
       return {
@@ -68,6 +77,24 @@ export function createMemoryMediaStorage(): MemoryMediaStorage {
           "content-type": input.contentType,
           "if-none-match": "*",
           "x-amz-meta-intent": input.intentToken,
+        },
+        expiresAt,
+      }
+    },
+    async signQuarantinePut(input) {
+      signedQuarantinePuts.push({
+        key: input.key,
+        contentType: input.contentType,
+        expiresInSeconds: input.expiresInSeconds,
+      })
+      const expiresAt = new Date(Date.now() + input.expiresInSeconds * 1000)
+      return {
+        // Deterministic and obviously non-live: a verifier asserts the worker
+        // was handed a URL for *this* key, not that R2 ever signed one.
+        url: `mem://quarantine/${input.key}?X-Amz-Signature=memory`,
+        headers: {
+          "content-type": input.contentType,
+          "if-none-match": "*",
         },
         expiresAt,
       }

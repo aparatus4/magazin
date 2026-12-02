@@ -77,6 +77,13 @@ const BUCKET_PATTERNS: ReadonlyArray<{
     bucket: "commission:proof",
   },
   {
+    // Withdrawing promotional consent is a deletion-shaped mutation; it shares
+    // the delete budget rather than inventing a second table entry.
+    pattern:
+      /^\/store\/custom\/commissions\/[^/]+\/assets\/[^/]+\/marketing-consent$/,
+    bucket: "commission:delete",
+  },
+  {
     // The asset resource itself: only DELETE exists there (the customer's
     // delete-on-request), so the budget covers the whole path.
     pattern: /^\/store\/custom\/commissions\/[^/]+\/assets\/[^/]+$/,
@@ -202,6 +209,35 @@ export function clientAddressKey(value: string | null | undefined): string {
   const raw = typeof value === "string" ? value.trim() : ""
   if (raw.length === 0) return "unknown"
   return createHash("sha256").update(raw).digest("hex").slice(0, 32)
+}
+
+/**
+ * The public gallery is the one anonymous corner of this family: a visitor with
+ * no account can list consented works and follow a signed thumbnail. It is a
+ * cheap read and a cached page, but it is still a credential-minting endpoint,
+ * so it carries its own per-address budget rather than none (D-39, §8.7.3 I).
+ * It is deliberately generous — a normal visit loads one list and a handful of
+ * tiles — and there is no per-customer key, because there is no customer.
+ */
+export const PUBLIC_GALLERY_RATE = {
+  windowMs: 60_000,
+  perIp: 60,
+  burst: 20,
+} as const
+
+/** Every anonymous budget key for one public scope, keyed by hashed address. */
+export function anonymousRateLimitRequests(
+  scope: string,
+  address: string | null
+): Array<{ key: string; allowance: number; windowMs: number; capacity: number }> {
+  return [
+    {
+      key: `forma:rl:${scope}:ip:${clientAddressKey(address)}`,
+      allowance: PUBLIC_GALLERY_RATE.perIp,
+      windowMs: PUBLIC_GALLERY_RATE.windowMs,
+      capacity: PUBLIC_GALLERY_RATE.burst,
+    },
+  ]
 }
 
 export function rateLimitKeys(

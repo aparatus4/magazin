@@ -67,6 +67,19 @@ export const AdminMismatchBodySchema = z
 /** A checkout body carries nothing: the amount comes from the stored split. */
 export const EmptyBodySchema = z.object({}).strict()
 
+/**
+ * The optional attribution on a publication (§9.6 item 2355, D-39 decision 10).
+ *
+ * The customer's own words, or absent for anonymous. It is bounded here so the
+ * service's backstop never has to be the first thing that refuses it; an empty
+ * string means anonymous, not an empty display name.
+ */
+export const AdminMarketingBodySchema = z
+  .object({
+    display_name: z.string().trim().max(60).nullish(),
+  })
+  .strict()
+
 const STATUS_VALUES = CommissionStatusSchema.options
 
 export const AdminListQuerySchema = z

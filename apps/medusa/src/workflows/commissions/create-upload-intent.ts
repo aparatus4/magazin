@@ -227,6 +227,10 @@ const createIntentStep = createStep(
         created_at: new Date(
           (asset as CommissionAssetRow & { created_at?: Date }).created_at ?? Date.now()
         ).toISOString(),
+        marketing_consent_version: asset.marketing_consent_version,
+        marketing_published_at: asset.marketing_published_at
+          ? asset.marketing_published_at.toISOString()
+          : null,
       }),
       intent,
     })

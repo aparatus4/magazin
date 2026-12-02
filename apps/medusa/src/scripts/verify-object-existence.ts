@@ -390,6 +390,7 @@ export default async function verifyObjectExistence({ container, args }: ExecArg
       staging_key: row.staging_key,
       quarantine_key: row.quarantine_key,
       object_key: row.object_key,
+      preview_key: row.preview_key,
       public_derivative_key: row.public_derivative_key,
       intent_expires_at: row.intent_expires_at,
     }))

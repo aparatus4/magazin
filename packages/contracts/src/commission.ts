@@ -276,6 +276,25 @@ export const MEDIA_QUEUE_KINDS = ["source_photo", "proof", "final"] as const
 export const MediaQueueJobKindSchema = z.enum(MEDIA_QUEUE_KINDS)
 export type MediaQueueJobKind = z.infer<typeof MediaQueueJobKindSchema>
 
+/**
+ * The presigned PUT the worker uses to upload the normalized WebP preview
+ * (§9.6 item 2355, D-39).
+ *
+ * The worker holds no static storage credential: Medusa signs one key, one
+ * content type and one short expiry at finalize, and the job carries it. The
+ * URL is never persisted to a table and never logged.
+ */
+export const MediaPreviewPutSchema = z
+  .object({
+    key: z.string().min(1).max(512),
+    url: z.string().url(),
+    headers: z.record(z.string(), z.string()),
+    expires_at: z.string().datetime(),
+  })
+  .strict()
+
+export type MediaPreviewPut = z.infer<typeof MediaPreviewPutSchema>
+
 export const MediaQueueJobSchema = z
   .object({
     job_id: z.string().uuid(),
@@ -287,6 +306,7 @@ export const MediaQueueJobSchema = z
     sha256: z.string().regex(/^[a-f0-9]{64}$/),
     byte_size: z.number().int().positive(),
     declared_content_type: UploadContentTypeSchema,
+    preview_put: MediaPreviewPutSchema,
   })
   .strict()
 
@@ -315,6 +335,14 @@ export const CommissionAssetDtoSchema = z
     byte_size: z.number().int().nonnegative().nullable(),
     finalized_at: z.string().datetime().nullable(),
     created_at: z.string().datetime(),
+    /**
+     * The customer's own promotional permission (D-35/D-39): the version they
+     * accepted, and when their photograph entered the public gallery. Both are
+     * about the customer's rights, not the studio's internals, so the owner may
+     * see them; no object key, preview key or owner id is projected.
+     */
+    marketing_consent_version: z.string().nullable(),
+    marketing_published_at: z.string().datetime().nullable(),
   })
   .strict()
 
@@ -630,6 +658,12 @@ export const MediaNormalizedResultSchema = z
     scan: z.literal("clean"),
     source: MediaSourceImageSchema,
     preview: MediaPreviewImageSchema,
+    /**
+     * The key the worker actually uploaded the preview to, or `null` when the
+     * PUT failed (D-39 decision 15). It is private: `preview_key` says "this
+     * asset has a derivative", `public_derivative_key` says "it is published".
+     */
+    preview_key: z.string().min(1).max(512).nullable(),
     exif_stripped: z.literal(true),
     normalized_at: z.string().datetime(),
   })

@@ -86,6 +86,50 @@ const DeleteAssetResponseSchema = z.object({
   already_deleted: z.boolean(),
 });
 
+/**
+ * One published work in the public gallery (D-39.11).
+ *
+ * Deliberately narrower than an asset DTO: no owner, no commission id, no key,
+ * no filename, no consent version. `z.object` strips anything Medusa adds, so a
+ * field that should not be public cannot reach the page even accidentally.
+ */
+const GalleryItemSchema = z.object({
+  public_asset_id: z.string(),
+  display_name: z.string().nullable().optional(),
+  // ISO-8601 by contract; carried, not rendered here, so a formatting drift
+  // cannot empty the public page.
+  published_at: z.string().min(1),
+  role: z.string(),
+  content_type: z.string(),
+});
+
+/**
+ * The list envelope is not pinned by the contract text, so either spelling the
+ * Store API may choose is accepted; anything else is a refusal, never a guess.
+ */
+const GalleryListResponseSchema = z.object({
+  items: z.array(GalleryItemSchema).optional(),
+  gallery: z.array(GalleryItemSchema).optional(),
+  count: z.number().int().nonnegative().optional(),
+});
+
+/** `{ url, expires_at, content_type }` from D-39.12. */
+const GalleryThumbnailResponseSchema = z.object({
+  url: z.string().min(1),
+  expires_at: z.string().min(1),
+  content_type: z.string().min(1),
+});
+
+/**
+ * A withdrawal answers the re-rendered commission; the fields are optional
+ * because D-39.8 fixes only the 2xx + idempotency, and the action revalidates
+ * the page rather than trusting this body.
+ */
+const WithdrawMarketingConsentResponseSchema = z.object({
+  commission: CommissionDtoSchema.optional(),
+  already_private: z.boolean().optional(),
+});
+
 /** `ChargeCheckoutResult` from `apps/medusa/src/lib/commissions/charge-checkout.ts`. */
 const CheckoutResponseSchema = z.object({
   checkout: z.object({
@@ -115,13 +159,41 @@ async function failureFrom(response: Response): Promise<CommissionApiFailure> {
   }
 }
 
+/**
+ * A success body, read without trusting it.
+ *
+ * `response.json()` on a 200 with an empty or non-JSON body throws out of the
+ * helper, which would turn a refusal into a 500 on the page. The contract has
+ * one bodyless case (a `204` withdrawal), so an empty body reads as `{}` and the
+ * caller's schema decides whether that is enough.
+ */
+async function readJsonBody(response: Response): Promise<unknown> {
+  try {
+    const text = await response.text();
+    if (text.trim().length === 0) return {};
+    return JSON.parse(text) as unknown;
+  } catch {
+    return {};
+  }
+}
+
 async function request<T>(
   schema: z.ZodType<T>,
   path: string,
   token: string,
   init: { method: "GET" | "POST" | "DELETE"; body?: unknown } = { method: "GET" },
 ): Promise<CommissionApiResult<T>> {
-  const { baseUrl, publishableKey } = getMedusaEnv();
+  // A deployment without Medusa credentials must surface as an unreachable
+  // backend, not as a thrown error inside a render or a Server Action: every
+  // caller already knows how to render `status: 0`.
+  let baseUrl: string;
+  let publishableKey: string;
+  try {
+    ({ baseUrl, publishableKey } = getMedusaEnv());
+  } catch {
+    console.warn(`[commissions] ${init.method} ${path} skipped: Medusa is not configured.`);
+    return { ok: false, failure: { status: 0, code: null } };
+  }
 
   let response: Response;
   try {
@@ -148,9 +220,64 @@ async function request<T>(
     return { ok: false, failure: await failureFrom(response) };
   }
 
-  const parsed = schema.safeParse(await response.json());
+  const parsed = schema.safeParse(await readJsonBody(response));
   if (!parsed.success) {
     console.warn(`[commissions] ${init.method} ${path} answered an unexpected shape.`);
+    return { ok: false, failure: { status: response.status, code: "UNEXPECTED_RESPONSE" } };
+  }
+
+  return { ok: true, data: parsed.data };
+}
+
+/**
+ * A public read: the publishable key and nothing else.
+ *
+ * The gallery is anonymous (D-39.11), so no bearer token, no cookie and no
+ * customer id is sent; a shared cache key must not depend on a session that the
+ * data does not. `cache` is left to the caller because the same call is used
+ * twice — inside the cached page read and in the request-time thumbnail route.
+ */
+async function requestPublic<T>(
+  schema: z.ZodType<T>,
+  path: string,
+  cache: RequestCache | undefined,
+): Promise<CommissionApiResult<T>> {
+  // `getMedusaEnv` throws when this deployment has no Medusa credentials. The
+  // public page must degrade to its honest empty state rather than a 500, so an
+  // unconfigured storefront reads as an unreachable backend here.
+  let baseUrl: string;
+  let publishableKey: string;
+  try {
+    ({ baseUrl, publishableKey } = getMedusaEnv());
+  } catch {
+    console.warn("[commissions] public read skipped: Medusa is not configured.");
+    return { ok: false, failure: { status: 0, code: null } };
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(`${baseUrl}${path}`, {
+      headers: {
+        accept: "application/json",
+        "x-publishable-api-key": publishableKey,
+      },
+      ...(cache ? { cache } : {}),
+      signal: AbortSignal.timeout(COMMISSION_API_TIMEOUT_MS),
+    });
+  } catch (error) {
+    console.warn(
+      `[commissions] public GET ${path} failed: ${error instanceof Error ? error.name : "unknown"}`,
+    );
+    return { ok: false, failure: { status: 0, code: null } };
+  }
+
+  if (!response.ok) {
+    return { ok: false, failure: await failureFrom(response) };
+  }
+
+  const parsed = schema.safeParse(await readJsonBody(response));
+  if (!parsed.success) {
+    console.warn(`[commissions] public GET ${path} answered an unexpected shape.`);
     return { ok: false, failure: { status: response.status, code: "UNEXPECTED_RESPONSE" } };
   }
 
@@ -398,4 +525,138 @@ export async function startCommissionCheckout(
   if (!result.ok) return result;
 
   return { ok: true, data: result.data.checkout };
+}
+
+/* -------------------------------------------------------------------------- *
+ * The public gallery (D-39.11, D-39.12)
+ * -------------------------------------------------------------------------- */
+
+/** One published work, as the public page is allowed to know it. */
+export type GalleryWork = {
+  /** Opaque uuid; the only identifier the browser ever receives. */
+  publicAssetId: string;
+  /** The owner's own chosen name, or `null` for anonymous. */
+  displayName: string | null;
+  publishedAt: string;
+  role: string;
+  contentType: string;
+};
+
+/**
+ * The published works, anonymously.
+ *
+ * No bearer token: this is the public read, and the browser-facing contract
+ * carries only the opaque id. An item whose id could not be a path segment is
+ * dropped rather than rendered into a `src` that can never resolve; the rest of
+ * the list survives, because one malformed row must not hide the gallery.
+ */
+export async function listGalleryItems(): Promise<CommissionApiResult<GalleryWork[]>> {
+  const result = await requestPublic(GalleryListResponseSchema, "/store/custom/gallery", undefined);
+  if (!result.ok) return result;
+
+  const rows = result.data.items ?? result.data.gallery;
+  if (!rows) {
+    return { ok: false, failure: { status: 502, code: "UNEXPECTED_RESPONSE" } };
+  }
+
+  const works: GalleryWork[] = [];
+  for (const row of rows) {
+    if (!isPublicAssetId(row.public_asset_id)) {
+      console.warn("[commissions] gallery returned an item whose id is not a public asset id.");
+      continue;
+    }
+    works.push({
+      publicAssetId: row.public_asset_id,
+      displayName: row.display_name?.trim() || null,
+      publishedAt: row.published_at,
+      role: row.role,
+      contentType: row.content_type,
+    });
+  }
+
+  return { ok: true, data: works };
+}
+
+/** The signed thumbnail, as minted by Medusa for the redirect route. */
+export type GalleryThumbnail = {
+  url: string;
+  expiresAt: string;
+  contentType: string;
+};
+
+/**
+ * The 300 s signed GET of one published derivative (D-39.12).
+ *
+ * The URL is minted per request and handed straight to a `302`, so it is never
+ * cached, never logged and never placed in a page: the browser sees the storage
+ * host for exactly one image load.
+ *
+ * A URL that is not http(s) is refused here rather than redirected to: a
+ * malformed upstream answer must not become a `Location` header.
+ */
+export async function fetchGalleryThumbnailUrl(
+  publicAssetId: string,
+): Promise<CommissionApiResult<GalleryThumbnail>> {
+  if (!isPublicAssetId(publicAssetId)) {
+    return { ok: false, failure: { status: 404, code: "ASSET_NOT_FOUND" } };
+  }
+
+  const result = await requestPublic(
+    GalleryThumbnailResponseSchema,
+    `/store/custom/gallery/${encodeURIComponent(publicAssetId)}/thumbnail`,
+    "no-store",
+  );
+  if (!result.ok) return result;
+
+  let protocol: string;
+  try {
+    protocol = new URL(result.data.url).protocol;
+  } catch {
+    protocol = "";
+  }
+  if (protocol !== "https:" && protocol !== "http:") {
+    console.warn("[commissions] gallery thumbnail answered a non-http url.");
+    return { ok: false, failure: { status: 502, code: "UNEXPECTED_RESPONSE" } };
+  }
+
+  return {
+    ok: true,
+    data: {
+      url: result.data.url,
+      expiresAt: result.data.expires_at,
+      contentType: result.data.content_type,
+    },
+  };
+}
+
+/* -------------------------------------------------------------------------- *
+ * Withdraw marketing consent (D-39.8, customer half)
+ * -------------------------------------------------------------------------- */
+
+/**
+ * The customer's withdrawal of the promotional permission on one asset.
+ *
+ * This is not the delete-on-request control: the photograph stays in the
+ * commission, only its public copy goes. Medusa decides ownership, purges the
+ * published object before clearing the consent columns (D-39.9) and answers a
+ * repeat as success, so there is nothing to check here beyond a 2xx.
+ */
+export async function withdrawMarketingConsent(
+  token: string,
+  id: string,
+  assetId: string,
+): Promise<CommissionApiResult<{ alreadyWithdrawn: boolean }>> {
+  if (!isCommissionId(id) || !isCommissionId(assetId)) {
+    return { ok: false, failure: { status: 404, code: "ASSET_NOT_FOUND" } };
+  }
+
+  const result = await request(
+    WithdrawMarketingConsentResponseSchema,
+    `/store/custom/commissions/${id}/assets/${assetId}/marketing-consent`,
+    token,
+    { method: "DELETE" },
+  );
+  if (!result.ok) return result;
+
+  return { ok: true, data: { alreadyWithdrawn: result.data.already_private ?? false } };
 }

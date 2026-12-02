@@ -122,6 +122,7 @@ export default async function verifyMediaResultSink({ container }: ExecArgs) {
       scan: "clean",
       source: { format: "png", width: 800, height: 600, bytes: 12345 },
       preview: { format: "webp", width: 800, height: 600, bytes: 4321, sha256: "d".repeat(64) },
+      preview_key: null,
       exif_stripped: true,
       normalized_at: now.toISOString(),
       ...overrides,

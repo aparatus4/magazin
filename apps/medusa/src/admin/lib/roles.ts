@@ -14,7 +14,7 @@ import type { CommissionStatus, StaffRole } from "@forma/contracts/commission"
  * ops, and admin may do everything.
  */
 
-export type AdminAction = "assign" | "price" | "proof" | "checkout" | "mismatch"
+export type AdminAction = "assign" | "price" | "proof" | "checkout" | "mismatch" | "marketing"
 
 export const ACTION_ROLES: Record<AdminAction, readonly StaffRole[]> = {
   assign: ["ops", "admin"],
@@ -22,6 +22,8 @@ export const ACTION_ROLES: Record<AdminAction, readonly StaffRole[]> = {
   proof: ["artist", "admin"],
   checkout: ["finance", "admin"],
   mismatch: ["finance", "admin"],
+  // Mirrors `MARKETING_ROLES` in lib/staff-access/policy.ts (D-39).
+  marketing: ["ops", "admin"],
 }
 
 export function canAct(roles: readonly StaffRole[], action: AdminAction): boolean {

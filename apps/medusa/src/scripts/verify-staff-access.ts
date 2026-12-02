@@ -21,6 +21,7 @@ import {
   hasAnyStaffRole,
   normaliseStaffRoles,
 } from "../lib/staff-access/policy"
+import { resolveMediaDownloadSigner } from "../lib/media/download-signer"
 
 /* eslint-disable no-console */
 
@@ -188,6 +189,7 @@ export default async function verifyStaffAccess({ container }: ExecArgs) {
     proof: ["/admin/custom/commissions/com_1/proof"],
     checkout: ["/admin/custom/commissions/com_1/checkout/balance"],
     mismatch: ["/admin/custom/commissions/com_1/charges/chg_1/mismatch"],
+    marketing: ["/admin/custom/commissions/com_1/assets/ast_1/marketing"],
   }
 
   for (const [action, samplePaths] of Object.entries(SAMPLE_PATHS) as Array<
@@ -1312,30 +1314,57 @@ export default async function verifyStaffAccess({ container }: ExecArgs) {
       "ASSET_NOT_AVAILABLE"
     )
 
-    const previewUnconfigured = await call({
+    const previewMaybeConfigured = await call({
       method: "GET",
       path: previewPath(commission.id, availableAssetId),
       token: tokens.admin,
     })
-    assertEqual(
-      "with no download signer provisioned the preview fails closed (503)",
-      previewUnconfigured.status,
-      503
-    )
-    assertEqual(
-      "the unconfigured preview is coded",
-      codeOf(previewUnconfigured),
-      "MEDIA_NOT_CONFIGURED"
-    )
+    /*
+     * This checkout has two honest states. With placeholder R2 variables the
+     * route must fail closed; with a provisioned download signer (the local
+     * dev-storage stand-in in DEV-STORAGE.md) it must answer a short-lived
+     * signed URL instead. Assert whichever state the environment is in, so a
+     * configured gateway does not turn a correct refusal test red — and so an
+     * unconfigured deployment still cannot quietly start signing.
+     */
+    const signerConfigured = resolveMediaDownloadSigner(container) !== null
+    if (signerConfigured) {
+      assertEqual(
+        "a provisioned download signer previews the asset (200)",
+        previewMaybeConfigured.status,
+        200
+      )
+      const signedPreview = (previewMaybeConfigured.body ?? {}) as {
+        url?: unknown
+        expires_at?: unknown
+      }
+      assert(
+        "the preview carries a signed URL with an expiry",
+        typeof signedPreview.url === "string" &&
+          signedPreview.url.includes("X-Amz-Signature") &&
+          typeof signedPreview.expires_at === "string"
+      )
+    } else {
+      assertEqual(
+        "with no download signer provisioned the preview fails closed (503)",
+        previewMaybeConfigured.status,
+        503
+      )
+      assertEqual(
+        "the unconfigured preview is coded",
+        codeOf(previewMaybeConfigured),
+        "MEDIA_NOT_CONFIGURED"
+      )
+      assert(
+        "no URL or object key leaves the route when unconfigured",
+        !previewMaybeConfigured.text.includes("X-Amz-Signature") &&
+          !previewMaybeConfigured.text.includes("v1/commissions")
+      )
+    }
     assertEqual(
       "the preview answer is never cached",
-      previewUnconfigured.headers.get("cache-control"),
+      previewMaybeConfigured.headers.get("cache-control"),
       "no-store"
-    )
-    assert(
-      "no URL or object key leaves the route when unconfigured",
-      !previewUnconfigured.text.includes("X-Amz-Signature") &&
-        !previewUnconfigured.text.includes("v1/commissions")
     )
 
     // 12. The detail projection now carries the linked commerce ids.

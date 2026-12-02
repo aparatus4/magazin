@@ -80,6 +80,7 @@ const CommissionDetailPage = () => {
   const [actionOk, setActionOk] = useState<string | null>(null)
   const [previews, setPreviews] = useState<Record<string, string>>({})
   const [previewError, setPreviewError] = useState<string | null>(null)
+  const [galleryNames, setGalleryNames] = useState<Record<string, string>>({})
   const [checkout, setCheckout] = useState<CheckoutResult | null>(null)
 
   const [assignUserId, setAssignUserId] = useState<string>(NONE)
@@ -203,6 +204,42 @@ const CommissionDetailPage = () => {
       }
     },
     [id]
+  )
+
+  /**
+   * Publish or withdraw one asset's gallery entry (§9.6 item 2355, D-39).
+   *
+   * The server owns the gate: consent, a supported version, `available` state and
+   * a preview are all checked in the module, so the board only disables a button
+   * it knows cannot work and shows the coded refusal for the rest. Both calls
+   * answer the reloaded Admin DTO, which replaces the row state here.
+   */
+  const setMarketing = useCallback(
+    async (asset: CommissionAsset, publish: boolean) => {
+      const url = `/admin/custom/commissions/${encodeURIComponent(id)}/assets/${encodeURIComponent(asset.id)}/marketing`
+      setBusy(`marketing:${asset.id}`)
+      setActionError(null)
+      try {
+        const name = (galleryNames[asset.id] ?? "").trim()
+        const response = await adminFetch<CommissionDetailResponse>(url, {
+          method: publish ? "POST" : "DELETE",
+          body: publish ? { display_name: name.length > 0 ? name : null } : undefined,
+        })
+        if (response.commission) setCommission(response.commission)
+        setActionOk(
+          publish
+            ? `${asset.display_filename} published to the gallery`
+            : `${asset.display_filename} withdrawn from the gallery`
+        )
+      } catch (cause) {
+        setActionError(
+          `${publish ? "Publish" : "Withdraw"} failed — ${failureMessage(cause)}`
+        )
+      } finally {
+        setBusy(null)
+      }
+    },
+    [galleryNames, id]
   )
 
   if (loading && !commission) {
@@ -434,6 +471,71 @@ const CommissionDetailPage = () => {
                           referrerPolicy="no-referrer"
                           className="max-h-64 w-auto rounded border object-contain"
                         />
+                      )}
+                      {asset.marketing_published_at ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge size="2xsmall" color="green">
+                            in gallery
+                          </Badge>
+                          <Text size="xsmall" className="text-ui-fg-subtle">
+                            {asset.marketing_display_name ?? "anonymous"} ·{" "}
+                            {formatDate(asset.marketing_published_at)}
+                          </Text>
+                          <Button
+                            size="small"
+                            variant="secondary"
+                            disabled={
+                              !canAct(roles, "marketing") || busy === `marketing:${asset.id}`
+                            }
+                            onClick={() => void setMarketing(asset, false)}
+                          >
+                            Withdraw from gallery
+                          </Button>
+                        </div>
+                      ) : asset.marketing_consent_version ? (
+                        <div className="flex flex-wrap items-end gap-2">
+                          <div className="flex flex-col gap-y-1">
+                            <Label size="xsmall" htmlFor={`gallery-name-${asset.id}`}>
+                              Gallery name (optional)
+                            </Label>
+                            <Input
+                              id={`gallery-name-${asset.id}`}
+                              size="small"
+                              maxLength={60}
+                              placeholder="Anonymous"
+                              value={galleryNames[asset.id] ?? ""}
+                              onChange={(event) =>
+                                setGalleryNames((current) => ({
+                                  ...current,
+                                  [asset.id]: event.target.value,
+                                }))
+                              }
+                            />
+                          </div>
+                          <Button
+                            size="small"
+                            disabled={
+                              !canAct(roles, "marketing") ||
+                              asset.state !== "available" ||
+                              !asset.preview_available ||
+                              busy === `marketing:${asset.id}`
+                            }
+                            onClick={() => void setMarketing(asset, true)}
+                          >
+                            Publish to gallery
+                          </Button>
+                          <Text size="xsmall" className="text-ui-fg-subtle">
+                            {asset.state !== "available"
+                              ? "not available yet"
+                              : asset.preview_available
+                                ? "consent recorded"
+                                : "no preview derivative yet"}
+                          </Text>
+                        </div>
+                      ) : (
+                        <Text size="xsmall" className="text-ui-fg-subtle">
+                          No promotional consent recorded for this photograph.
+                        </Text>
                       )}
                     </div>
                   ))}

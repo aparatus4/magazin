@@ -49,6 +49,8 @@ export type WorkerResultApply =
       outcome: "clean"
       /** Always the row's quarantine key — never a key from the request. */
       object_key: string
+      /** The worker's normalized preview, or null when its PUT failed. */
+      preview_key: string | null
       /** Finalize-measured truth, re-asserted as equal to the worker's digest. */
       sha256: string
       /** The measured byte count, which is also the delivery read cap. */
@@ -66,6 +68,7 @@ export type WorkerResultApply =
       kind: "apply"
       outcome: "rejected"
       object_key: null
+      preview_key: null
       sha256: null
       byte_size: null
       scanner_version: null
@@ -118,6 +121,7 @@ export function decideWorkerResult(input: {
       kind: "apply",
       outcome: "rejected",
       object_key: null,
+      preview_key: null,
       sha256: null,
       byte_size: null,
       scanner_version: null,
@@ -133,10 +137,34 @@ export function decideWorkerResult(input: {
     return { kind: "refuse", code: "WORKER_RESULT_INCOMPLETE" }
   }
 
+  /**
+   * The preview must be the worker's object for *this* asset: the derivative
+   * namespace, this asset's opaque id, a 22-character nonce and a `.webp`. A
+   * result that points the derivative somewhere else is a compromised or
+   * confused worker, and the publication gate would otherwise later sign a
+   * stranger's key.
+   *
+   * The id is taken from the accepted key (its third segment) rather than from
+   * the result, so the worker cannot nominate a different asset's preview.
+   */
+  let previewKey: string | null = null
+  if (result.preview_key !== null) {
+    const acceptedPublicAssetId = asset.quarantine_key.split("/")[3] ?? ""
+    const expected = `v1/commissions/_previews/${acceptedPublicAssetId}/`
+    const isOwnPreview =
+      acceptedPublicAssetId.length > 0 &&
+      result.preview_key.startsWith(expected) &&
+      /^[A-Za-z0-9_-]{22}\.webp$/.test(result.preview_key.slice(expected.length)) &&
+      result.preview_key.length <= 512
+    if (!isOwnPreview) return { kind: "refuse", code: "WORKER_RESULT_CONFLICT" }
+    previewKey = result.preview_key
+  }
+
   return {
     kind: "apply",
     outcome: "clean",
     object_key: asset.quarantine_key,
+    preview_key: previewKey,
     sha256: trustedDigest,
     byte_size: asset.byte_size,
     scanner_version: null,

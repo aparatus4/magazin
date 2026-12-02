@@ -1,7 +1,9 @@
 import "server-only";
+import { cacheLife, cacheTag } from "next/cache";
 import type { CommissionDto, CommissionSummaryDto } from "@forma/contracts/commission";
 import { getCustomerSession } from "../auth/session";
-import { getCommission, listCommissions } from "./api";
+import { GALLERY_TAG } from "../medusa/cache-tags";
+import { getCommission, listCommissions, listGalleryItems, type GalleryWork } from "./api";
 
 /**
  * The page-facing reads.
@@ -58,4 +60,33 @@ export async function getMyCommission(id: string): Promise<MyCommission> {
   }
 
   return { status: "found", commission: result.data.commission };
+}
+
+/**
+ * The public gallery for the page.
+ *
+ * A failed read is an empty list, not an error page: the gallery is an
+ * enhancement above the studio's own studies, and a customer browsing the
+ * studio must not meet a 500 because the marketing read is down. The honest
+ * studio-study state below it already says what is (not) on show.
+ *
+ * Cached for a minute and tagged. A customer's own withdrawal revalidates the tag
+ * at once; a staff takedown happens in Medusa, which cannot reach this cache, so
+ * the window is stated instead of implied — revalidate after 60 s, expire after
+ * 120 s. The profile has to stay well under the 300 s signature lifetime, or a
+ * cached tile would point at an expired URL.
+ */
+export async function listPublishedGallery(): Promise<GalleryWork[]> {
+  "use cache";
+  cacheLife({ revalidate: 60, expire: 120 });
+  cacheTag(GALLERY_TAG);
+
+  const result = await listGalleryItems();
+  if (!result.ok) {
+    // The status only: the body may carry an upstream detail.
+    console.warn(`[commissions] Gallery read failed (${result.failure.status}).`);
+    return [];
+  }
+
+  return result.data;
 }

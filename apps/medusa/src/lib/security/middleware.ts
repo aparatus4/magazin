@@ -8,6 +8,7 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import {
   COMMISSION_RATE_LIMITS,
   IDEMPOTENCY_INFLIGHT_TTL_MS,
+  anonymousRateLimitRequests,
   checkOrigin,
   idempotencyAppliesTo,
   idempotencyFingerprint,
@@ -303,6 +304,36 @@ export async function commissionRateLimitGuard(
     "rate_limited",
     "RATE_LIMITED",
     `Too many requests for this commission action; retry in ${retryAfterSeconds}s`,
+  )
+}
+
+/**
+ * The anonymous counterpart: one per-address budget on the public gallery.
+ *
+ * There is no customer to key on and no authentication to wait for, so this
+ * guard runs before anything else on `/store/custom/gallery*`. It exists
+ * because the thumbnail route mints a signed URL per request: a public route
+ * that hands out credentials should cost an attacker something.
+ */
+export async function publicGalleryRateLimitGuard(
+  req: HardenedRequest,
+  res: MedusaResponse,
+  next: MedusaNextFunction,
+): Promise<void> {
+  const result = await takeTokens(anonymousRateLimitRequests("gallery", clientAddress(req)))
+  if (result.allowed) {
+    next()
+    return
+  }
+
+  const retryAfterSeconds = Math.max(1, Math.ceil(result.retryAfterMs / 1000))
+  res.setHeader("Retry-After", String(retryAfterSeconds))
+  sendRefusal(
+    res,
+    429,
+    "rate_limited",
+    "RATE_LIMITED",
+    `Too many requests; retry in ${retryAfterSeconds}s`,
   )
 }
 

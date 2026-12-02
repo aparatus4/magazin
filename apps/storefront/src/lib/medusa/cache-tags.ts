@@ -10,6 +10,13 @@
 export const CATALOG_TAG = "medusa:catalog";
 export const REGION_TAG = "medusa:region";
 
+/**
+ * The public portrait gallery (D-39.11). It is not catalogue data, but it is a
+ * public, cacheable read invalidated the same way: a withdrawal clears it, and
+ * the 60 s profile only bounds how stale the page can be if that call is missed.
+ */
+export const GALLERY_TAG = "commissions:gallery";
+
 const HANDLE_PATTERN = /^[a-z0-9][a-z0-9-]{0,127}$/;
 
 /**
