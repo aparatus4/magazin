@@ -16,7 +16,16 @@ import {
 } from "@forma/contracts/commission"
 
 import { COMMISSIONS_MODULE } from "../modules/commissions"
-import { COMMISSION_TRANSITION_GUARDS } from "../modules/commissions/service"
+import {
+  CANCELLATION_POLICY,
+  COMMISSION_TRANSITION_GUARDS,
+  VOIDABLE_CHARGE_STATUSES,
+} from "../modules/commissions/service"
+import {
+  createCommissionCustomerLink,
+  dismissCommissionCustomerLink,
+  hasMatchingCustomerLink,
+} from "../lib/commissions/customer-link"
 import {
   COMMISSION_RETENTION,
   MARKETING_CONSENT,
@@ -29,6 +38,9 @@ import { createMemoryMediaQueue, createMemoryMediaStorage } from "../lib/media/t
 import { createUploadIntentWorkflow } from "../workflows/commissions/create-upload-intent"
 import { finalizeUploadWorkflow } from "../workflows/commissions/finalize-upload"
 import { deleteExpiredAssetsWorkflow } from "../workflows/commissions/delete-expired-assets"
+import { createCommissionWorkflow } from "../workflows/commissions/create-commission"
+import { cancelCommissionWorkflow } from "../workflows/commissions/cancel-commission"
+import { transitionCommissionWorkflow } from "../workflows/commissions/transition-commission"
 import { config as reconcilerJobConfig } from "../jobs/reconcile-commission-payments"
 import { config as paymentSubscriberConfig } from "../subscribers/commission-payment"
 
@@ -279,6 +291,10 @@ export default async function verifyCommissions({ container }: ExecArgs) {
     await knex("commission").select("id").where({ owner_customer_id: owner }).first()
   ) as { id: string }
   const id = commission.id
+
+  // Production creates this in `create-commission`; this fixture used the
+  // service directly, so the link is written here to mirror it.
+  await createCommissionCustomerLink(container, id, owner)
 
   await refuse(
     "customer cannot move a staff edge",
@@ -827,6 +843,7 @@ export default async function verifyCommissions({ container }: ExecArgs) {
         consent_version: SOURCE_PHOTO_CONSENT.version,
         actor: customer,
       })
+      await createCommissionCustomerLink(container, consented.id, owner)
       const { result, errors } = await createUploadIntentWorkflow(container).run({
         input: {
           commission_id: consented.id,
@@ -1156,6 +1173,7 @@ export default async function verifyCommissions({ container }: ExecArgs) {
         consent_version: SOURCE_PHOTO_CONSENT.version,
         actor: customer,
       })
+      await createCommissionCustomerLink(container, commission.id, owner)
 
       /** intent → staged object → finalize → worker result: an `available` asset. */
       const settle = async (marketingConsent: boolean) => {
@@ -1287,6 +1305,330 @@ export default async function verifyCommissions({ container }: ExecArgs) {
       }
     }
   )
+
+  /* ------------------------------------------------------------------ *
+   * D-5 cancellation/refund policy + §8.7.3 G2 customer link
+   * ------------------------------------------------------------------ */
+
+  staticCheck(
+    CANCELLATION_POLICY.approved === true &&
+      CANCELLATION_POLICY.roles.join(",") === "finance,admin",
+    "D-5 policy recorded: finance|admin, no automatic refund"
+  )
+  staticCheck(
+    VOIDABLE_CHARGE_STATUSES.join(",") ===
+      "requires_payment,processing,authorized",
+    "only never-captured charges are voidable"
+  )
+
+  /** A commission at `deposit_pending` with one uncaptured deposit charge. */
+  const makeCancellable = async (suffix: string) => {
+    const ownerId = `${OWNER_PREFIX}_${suffix}_${Date.now()}`
+    const customerActor = {
+      kind: "customer" as const,
+      id: ownerId,
+      roles: [] as any[],
+    }
+    const created = await service.createCommission({
+      owner_customer_id: ownerId,
+      subject_type: "person",
+      style_key: "classical",
+      size_key: "24cm",
+      finish_key: "sandstone",
+      consent_version: SOURCE_PHOTO_CONSENT.version,
+      actor: customerActor,
+    })
+    await service.transitionCommission({
+      id: created.id,
+      expected_status: "brief_received",
+      expected_aggregate_version: 1,
+      to_status: "review",
+      actor: artist,
+    })
+    await service.transitionCommission({
+      id: created.id,
+      expected_status: "review",
+      expected_aggregate_version: 2,
+      to_status: "quote_sent",
+      actor: finance,
+    })
+    const atDeposit = await service.transitionCommission({
+      id: created.id,
+      expected_status: "quote_sent",
+      expected_aggregate_version: 3,
+      to_status: "deposit_pending",
+      actor: finance,
+    })
+
+    const chargeSnapshot = {
+      schema_version: 1 as const,
+      commission_id: created.id,
+      purpose: "deposit" as const,
+      amount_minor: DEPOSIT,
+      currency_code: CURRENCY,
+      pricing_version: "verify-cancel",
+      commission_snapshot_sha256: "a".repeat(64),
+      commission_aggregate_version_at_creation:
+        atDeposit.commission.aggregate_version,
+    }
+    const charge = await service.createCommissionCharge({
+      commission_id: created.id,
+      purpose: "deposit",
+      amount_minor: DEPOSIT,
+      currency_code: CURRENCY,
+      pricing_version: chargeSnapshot.pricing_version,
+      pricing_snapshot: chargeSnapshot,
+      snapshot_sha256: snapshotSha256(chargeSnapshot),
+      commission_aggregate_version_at_creation:
+        chargeSnapshot.commission_aggregate_version_at_creation,
+    })
+
+    return { ownerId, customerActor, commission: atDeposit.commission, charge }
+  }
+
+  const cancelFixture = await makeCancellable("cancel_open")
+
+  await refuse(
+    "artist cannot cancel",
+    () =>
+      service.transitionCommission({
+        id: cancelFixture.commission.id,
+        expected_status: "deposit_pending",
+        expected_aggregate_version: cancelFixture.commission.aggregate_version,
+        to_status: "cancelled",
+        actor: artist,
+        reason: "artist attempt",
+      }),
+    "FORBIDDEN_ROLE"
+  )
+
+  await refuse(
+    "a cancellation needs a reason",
+    () =>
+      service.transitionCommission({
+        id: cancelFixture.commission.id,
+        expected_status: "deposit_pending",
+        expected_aggregate_version: cancelFixture.commission.aggregate_version,
+        to_status: "cancelled",
+        actor: finance,
+      }),
+    "CANCELLATION_REASON_REQUIRED"
+  )
+
+  await refuse(
+    "a customer cannot cancel",
+    () =>
+      service.transitionCommission({
+        id: cancelFixture.commission.id,
+        expected_status: "deposit_pending",
+        expected_aggregate_version: cancelFixture.commission.aggregate_version,
+        to_status: "cancelled",
+        actor: cancelFixture.customerActor,
+        reason: "customer attempt",
+      }),
+    "FORBIDDEN_ACTOR"
+  )
+
+  await check("finance cancels and the open charge is voided", async () => {
+    const { result, errors } = await cancelCommissionWorkflow(container).run({
+      input: {
+        id: cancelFixture.commission.id,
+        expected_status: "deposit_pending",
+        expected_aggregate_version: cancelFixture.commission.aggregate_version,
+        actor: finance,
+        reason: "customer asked by phone",
+      },
+      throwOnError: false,
+    })
+    if (!result) {
+      throw new Error((errors?.[0]?.error as Error)?.message ?? "cancel failed")
+    }
+    if (result.commission.status !== "cancelled") {
+      throw new Error(`status ${result.commission.status}`)
+    }
+    if (result.event.public_message !== "customer asked by phone") {
+      // `message` is projected onto the event's public message.
+      throw new Error(`reason not recorded: ${result.event.public_message}`)
+    }
+
+    const charge = await service.retrieveChargeOrThrow(cancelFixture.charge.id)
+    if (charge.status !== "canceled") throw new Error(`charge ${charge.status}`)
+
+    const events = await service.listCommissionEventsFor(cancelFixture.commission.id)
+    if (
+      !events.some((event: any) => event.event_type === "payment:voided:deposit")
+    ) {
+      throw new Error("no void audit event")
+    }
+    if (
+      events.some((event: any) =>
+        String(event.event_type).includes("refund")
+      )
+    ) {
+      throw new Error("cancellation wrote a refund event")
+    }
+  })
+
+  await check("voidOpenCharge is idempotent and finance-only", async () => {
+    const again = await service.voidOpenCharge({
+      charge_id: cancelFixture.charge.id,
+      actor: finance,
+    })
+    if (!again.alreadyVoided) throw new Error("second void was not a no-op")
+    try {
+      await service.voidOpenCharge({
+        charge_id: cancelFixture.charge.id,
+        actor: artist,
+      })
+      throw new Error("artist void succeeded")
+    } catch (error) {
+      if (!(error as Error).message.includes("FINANCE_ONLY")) throw error
+    }
+  })
+
+  await refuse(
+    "a cancelled commission cannot be cancelled again",
+    () =>
+      service.transitionCommission({
+        id: cancelFixture.commission.id,
+        expected_status: "cancelled",
+        expected_aggregate_version: cancelFixture.commission.aggregate_version + 1,
+        to_status: "cancelled",
+        actor: finance,
+        reason: "again",
+      }),
+    "ILLEGAL_TRANSITION"
+  )
+
+  await check("a captured deposit survives cancellation untouched", async () => {
+    const fixture = await makeCancellable("cancel_captured")
+    await service.attachChargePaymentCollection({
+      charge_id: fixture.charge.id,
+      payment_collection_id: "paycol_verify_cancel_capture",
+      payment_session_id: "payses_verify_cancel_capture",
+    })
+    await service.claimChargeCapture({
+      charge_id: fixture.charge.id,
+      payment_collection_id: "paycol_verify_cancel_capture",
+      payment_id: "pay_verify_cancel_capture",
+      amount_minor: DEPOSIT,
+      currency_code: CURRENCY,
+      payment_event_key: "verify:cancel:capture",
+      actor: system,
+    })
+
+    // The Admin board path: the same transition workflow voids, not refunds.
+    const { result, errors } = await transitionCommissionWorkflow(container).run({
+      input: {
+        id: fixture.commission.id,
+        expected_status: "deposit_pending",
+        expected_aggregate_version: fixture.commission.aggregate_version,
+        to_status: "cancelled",
+        actor: finance,
+        reason: "customer changed their mind",
+      },
+      throwOnError: false,
+    })
+    if (!result) {
+      throw new Error((errors?.[0]?.error as Error)?.message ?? "cancel failed")
+    }
+    const charge = await service.retrieveChargeOrThrow(fixture.charge.id)
+    if (charge.status !== "captured") throw new Error(`charge ${charge.status}`)
+    await refuse(
+      "a captured charge is not voidable",
+      () =>
+        service.voidOpenCharge({
+          charge_id: fixture.charge.id,
+          actor: finance,
+        }),
+      "CHARGE_NOT_VOIDABLE"
+    )
+  })
+
+  /* §8.7.3 G2 — the link is written with the brief and enforced on customer
+   * access. */
+
+  const linkOwner = `${OWNER_PREFIX}_link_${Date.now()}`
+  const linkCustomer = {
+    kind: "customer" as const,
+    id: linkOwner,
+    roles: [] as any[],
+  }
+  const linked = await check("brief creation writes the customer link", async () => {
+    const { result, errors } = await createCommissionWorkflow(container).run({
+      input: {
+        owner_customer_id: linkOwner,
+        actor: linkCustomer,
+        subject_type: "person",
+        style_key: "classical",
+        size_key: "24cm",
+        finish_key: "sandstone",
+        source_photo_consent: {
+          accepted: true,
+          consent_version: SOURCE_PHOTO_CONSENT.version,
+        },
+      },
+      throwOnError: false,
+    })
+    if (!result) {
+      throw new Error((errors?.[0]?.error as Error)?.message ?? "create failed")
+    }
+    if (!(await hasMatchingCustomerLink(container, result))) {
+      throw new Error("no matching link row")
+    }
+    return result
+  })
+
+  if (linked) {
+    await check("a dangling link is detected", async () => {
+      await dismissCommissionCustomerLink(container, linked.id, linkOwner)
+      if (await hasMatchingCustomerLink(container, linked)) {
+        throw new Error("dismissed link still matched")
+      }
+      await createCommissionCustomerLink(container, linked.id, linkOwner)
+      if (!(await hasMatchingCustomerLink(container, linked))) {
+        throw new Error("re-created link did not match")
+      }
+    })
+
+    await check("a missing link blocks a customer proof action", async () => {
+      await dismissCommissionCustomerLink(container, linked.id, linkOwner)
+      const { result, errors } = await transitionCommissionWorkflow(container).run({
+        input: {
+          id: linked.id,
+          expected_status: "brief_received",
+          expected_aggregate_version: linked.aggregate_version,
+          to_status: "review",
+          actor: linkCustomer,
+        },
+        throwOnError: false,
+      })
+      if (result) throw new Error("a customer without a link reached the guard")
+      const message = (errors?.[0]?.error as Error)?.message ?? ""
+      if (!message.includes("COMMISSION_NOT_FOUND")) {
+        throw new Error(`expected COMMISSION_NOT_FOUND, got "${message}"`)
+      }
+      await createCommissionCustomerLink(container, linked.id, linkOwner)
+      // With the link back, the same illegal-for-a-customer edge answers with
+      // the transition verdict instead, proving the link guard let it through.
+      const retried = await transitionCommissionWorkflow(container).run({
+        input: {
+          id: linked.id,
+          expected_status: "brief_received",
+          expected_aggregate_version: linked.aggregate_version,
+          to_status: "review",
+          actor: linkCustomer,
+        },
+        throwOnError: false,
+      })
+      const retriedMessage = (retried.errors?.[0]?.error as Error)?.message ?? ""
+      // With the link back, the same brief_received>review edge answers the
+      // actor verdict instead, proving the link guard let it through.
+      if (!retriedMessage.includes("FORBIDDEN_ACTOR")) {
+        throw new Error(`expected FORBIDDEN_ACTOR, got "${retriedMessage}"`)
+      }
+    })
+  }
 
   await check("fixtures removed", async () => {
     clearInjectedMediaServices()

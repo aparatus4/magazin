@@ -14,6 +14,10 @@ import {
 } from "@forma/contracts/commission"
 
 import { resolveCommissions } from "../../lib/commissions/container"
+import {
+  createCommissionCustomerLink,
+  dismissCommissionCustomerLink,
+} from "../../lib/commissions/customer-link"
 import { COMMISSION_STATUS_CHANGED_EVENT } from "../../lib/commissions/notifications/policy"
 import { isSupportedSourcePhotoConsentVersion } from "../../config/commission-consent"
 import type {
@@ -91,7 +95,19 @@ const createCommissionStep = createStep(
       actor: input.actor,
     })
 
-    return new StepResponse(commission, { commissionId: commission.id })
+    // §8.7.3 G2: the authorization association is written with the brief, so a
+    // customer read can require exactly one link that agrees with
+    // `owner_customer_id` instead of trusting the index alone.
+    await createCommissionCustomerLink(
+      container,
+      commission.id,
+      commission.owner_customer_id
+    )
+
+    return new StepResponse(commission, {
+      commissionId: commission.id,
+      customerId: commission.owner_customer_id,
+    })
   },
   async (compensation, { container }) => {
     if (!compensation?.commissionId) return
@@ -99,6 +115,13 @@ const createCommissionStep = createStep(
     // the draft (and the event it wrote) is removed instead of tombstoned. The
     // service refuses once a charge exists.
     const service = resolveCommissions(container)
+    if (compensation.customerId) {
+      await dismissCommissionCustomerLink(
+        container,
+        compensation.commissionId,
+        compensation.customerId
+      )
+    }
     await service.purgeCommissionDraft(compensation.commissionId)
   }
 )

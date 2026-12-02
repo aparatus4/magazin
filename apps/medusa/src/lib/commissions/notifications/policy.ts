@@ -66,8 +66,9 @@ export type CommissionMomentInput = {
  * quote is sent with the price), `finishing` (no customer action), every
  * `review` rollback, `changes_requested > sculpting` (the artist restarting —
  * the customer was already told their notes arrived), and `cancelled` (a
- * cancellation conversation precedes the transition, and the refund policy D-5
- * is still open).
+ * cancellation conversation precedes the transition — staff run it with the
+ * customer and the reason is recorded on the event — and a refund is a
+ * separate finance action, so the nine moments never include one).
  */
 export function resolveCommissionEmailMoment(
   input: CommissionMomentInput,

@@ -13,6 +13,7 @@ import {
   CANCELLATION_POLICY_APPROVED,
   type CommissionActor,
 } from "../../modules/commissions/service"
+import { voidOpenCommissionChargesStep } from "./void-open-charges"
 
 export type CancelCommissionWorkflowInput = {
   id: string
@@ -90,6 +91,11 @@ export const cancelCommissionWorkflow = createWorkflow(
   (input: CancelCommissionWorkflowInput) => {
     guardCancellationStep(input)
     const result = cancelStep(input)
+    voidOpenCommissionChargesStep({
+      commission_id: result.commission.id,
+      to_status: "cancelled",
+      actor: input.actor,
+    })
     return new WorkflowResponse(result)
   }
 )

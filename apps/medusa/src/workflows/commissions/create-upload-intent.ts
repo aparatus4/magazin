@@ -23,6 +23,7 @@ import {
 import { mintIntentToken } from "../../lib/media/intent-token"
 import { resolveIntentSecret, resolveMediaStorage } from "../../lib/media"
 import { assertUploadAllowed } from "../../lib/media/upload-policy"
+import { hasMatchingCustomerLink } from "../../lib/commissions/customer-link"
 import {
   isSupportedMarketingConsentVersion,
   isSupportedSourcePhotoConsentVersion,
@@ -90,6 +91,13 @@ const createIntentStep = createStep(
 
     // Ownership and state, before anything is written or signed.
     assertUploadAllowed({ actor: input.actor, commission, role: request.role })
+    // §8.7.3 G2: a customer's access needs the link beside the index.
+    if (
+      input.actor.kind === "customer" &&
+      !(await hasMatchingCustomerLink(container, commission))
+    ) {
+      throw new MedusaError(MedusaError.Types.NOT_FOUND, "COMMISSION_NOT_FOUND")
+    }
 
     if (request.role === "source_photo" && input.actor.kind === "customer") {
       if (!input.source_photo_consent?.consent_version) {

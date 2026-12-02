@@ -14,6 +14,7 @@
     "verify:files": "medusa exec ./src/scripts/verify-files.ts",
     "verify:notifications": "medusa exec ./src/scripts/verify-notifications.ts",
     "verify:commissions": "medusa exec ./src/scripts/verify-commissions.ts",
+    "commissions:backfill-links": "medusa exec ./src/scripts/backfill-commission-customer-links.ts",
     "verify:route-hardening": "medusa exec ./src/scripts/verify-route-hardening.ts",
     "verify:staff-access": "medusa exec ./src/scripts/verify-staff-access.ts",
     "staff-role:grant": "medusa exec ./src/scripts/grant-staff-role.ts",

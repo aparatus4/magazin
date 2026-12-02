@@ -18,6 +18,7 @@ import {
 } from "../lib/security/policy"
 import { sendCommissionError } from "../lib/commissions/http"
 import { COMMISSIONS_MODULE } from "../modules/commissions"
+import { SOURCE_PHOTO_CONSENT } from "../config/commission-consent"
 import { COMMISSION_BODY_PARSER_ROUTES, COMMISSION_STORE_ROUTE_MATCHER } from "../api/middlewares"
 import {
   claimIdempotency,
@@ -59,7 +60,10 @@ const CREATE_BODY = {
   style_key: "classic",
   size_key: "medium",
   finish_key: "matte",
-  source_photo_consent: { accepted: true, consent_version: "v1" },
+  source_photo_consent: {
+    accepted: true,
+    consent_version: SOURCE_PHOTO_CONSENT.version,
+  },
 }
 
 type Json = Record<string, unknown>

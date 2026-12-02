@@ -65,8 +65,16 @@ export const STAFF_EDGE_PRECONDITIONS: Record<string, string> = {
   "balance_pending>shipped": "needs every charge settled",
 }
 
-/** Cancellation is a real edge that is policy-blocked until §11 records it. */
-export const CANCELLATION_POLICY_APPROVED = false
+/**
+ * D-5 cancellation/refund policy is approved (PLAN.md §11, 2026-12-02):
+ * finance|admin, any stage before shipment, never an automatic refund. The
+ * board enables the edge for those roles and still requires a reason — the
+ * workflow refuses a cancellation without one.
+ */
+export const CANCELLATION_POLICY_APPROVED = true
+
+/** Roles the server accepts for every `>cancelled` edge (D-5). */
+export const CANCELLATION_ROLES: readonly StaffRole[] = ["finance", "admin"]
 
 export type StaffEdge = {
   edge: string
@@ -91,14 +99,19 @@ export function staffEdgesFrom(
     const edge = `${status}>${to}`
 
     if (to === "cancelled") {
+      const allowed =
+        CANCELLATION_POLICY_APPROVED &&
+        CANCELLATION_ROLES.some((role) => roles.includes(role))
       return [
         {
           edge,
           to,
-          allowed: false,
-          reason: CANCELLATION_POLICY_APPROVED
-            ? null
-            : "Refused while the cancellation policy is undecided (D-5)",
+          allowed,
+          reason: allowed
+            ? "Requires a reason; voids open charges, never refunds automatically"
+            : CANCELLATION_POLICY_APPROVED
+              ? "Finance or admin only (D-5)"
+              : "Refused while the cancellation policy is undecided (D-5)",
         },
       ]
     }

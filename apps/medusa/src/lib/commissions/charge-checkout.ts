@@ -15,6 +15,7 @@ import {
 } from "@forma/contracts/commission"
 
 import { COMMISSIONS_MODULE } from "../../modules/commissions"
+import { hasMatchingCustomerLink } from "./customer-link"
 import type CommissionsModuleService from "../../modules/commissions/service"
 import type {
   CommissionActor,
@@ -512,6 +513,9 @@ export async function runChargeCheckout(
   const commission = await service.retrieveCommissionOrThrow(input.commission_id)
   if (input.actor.kind === "customer") {
     if (input.actor.id !== commission.owner_customer_id) {
+      notFound("COMMISSION_NOT_FOUND")
+    }
+    if (!(await hasMatchingCustomerLink(container, commission))) {
       notFound("COMMISSION_NOT_FOUND")
     }
   } else if (input.actor.kind === "user") {

@@ -8,6 +8,7 @@ import {
   requireCustomerActor,
   sendCommissionError,
 } from "../../../../../lib/commissions/http"
+import { hasMatchingCustomerLink } from "../../../../../lib/commissions/customer-link"
 import type { CommissionRow } from "../../../../../modules/commissions/service"
 
 /**
@@ -29,6 +30,11 @@ export async function GET(req: MedusaRequest, res: MedusaResponse): Promise<void
       throw error
     }
     if (commission.owner_customer_id !== customerId) throw commissionNotFound()
+    // §8.7.3 G2: the link and the index must agree. A dangling commission
+    // answers the same 404 as a foreign id.
+    if (!(await hasMatchingCustomerLink(req.scope, commission))) {
+      throw commissionNotFound()
+    }
 
     const [assets, events, charges] = await Promise.all([
       service.listAssets(commission.id),

@@ -283,11 +283,35 @@ export const COMMISSION_TRANSITION_GUARDS: Record<string, TransitionGuard> = {
 }
 
 /**
- * Cancellation is a staff-only finance action gated by the commercial policy,
- * which is still open (§11). Until it is recorded the edge stays disabled — the
- * command refuses rather than silently refunding or voiding anything.
+ * D-5 — cancellation/refund policy (recorded in PLAN.md §11, 2026-12-02).
+ *
+ * Staff-only: `finance` or `admin` may cancel at any stage before shipment;
+ * shipment (`shipped`) is terminal, so every `>cancelled` edge is inside the
+ * window. The customer asks through support and a staff member runs the
+ * command — there is no self-serve cancel.
+ *
+ * Cancellation never refunds automatically. Finance refunds a captured charge
+ * per case: in full when the commission is cancelled before sculpting starts,
+ * not at all once sculpting has begun. Any charge that was never captured
+ * (requires_payment/processing/authorized) is voided as part of the
+ * cancellation — no money moved, so nothing to refund.
  */
-export const CANCELLATION_POLICY_APPROVED = false
+export const CANCELLATION_POLICY = {
+  approved: true,
+  roles: ["finance", "admin"] as const,
+  refunds: "never-automatic",
+  captured_refund: "full-before-sculpting-none-after",
+  open_charges: "voided",
+} as const
+
+export const CANCELLATION_POLICY_APPROVED = CANCELLATION_POLICY.approved
+
+/** Charge states that hold no captured money and can be voided on cancel. */
+export const VOIDABLE_CHARGE_STATUSES = [
+  "requires_payment",
+  "processing",
+  "authorized",
+] as const
 
 function conflict(message: string): never {
   throw new MedusaError(MedusaError.Types.CONFLICT, message)
@@ -686,6 +710,14 @@ class CommissionsModuleService extends MedusaService({
     }
     if (guard.roles && !input.actor.roles.some((role) => guard.roles!.includes(role))) {
       throw new MedusaError(MedusaError.Types.NOT_ALLOWED, "FORBIDDEN_ROLE")
+    }
+    // D-5: a cancellation is an audited finance decision, so the reason is part
+    // of the record, not an optional note.
+    if (input.to_status === "cancelled" && !input.reason?.trim()) {
+      throw new MedusaError(
+        MedusaError.Types.INVALID_DATA,
+        "CANCELLATION_REASON_REQUIRED"
+      )
     }
 
     await this.assertPrecondition_(guard.pre, current, input, context)
@@ -1438,6 +1470,88 @@ class CommissionsModuleService extends MedusaService({
       context
     )
     return updated
+  }
+
+  /**
+   * Voids one never-captured charge as part of a cancellation (D-5).
+   *
+   * Only `requires_payment|processing|authorized` charges are voidable: those
+   * hold no money, so marking them `canceled` changes nothing financial. A
+   * captured charge is deliberately refused — refunding it is a separate,
+   * audited finance action, and cancellation never implies a refund.
+   *
+   * Idempotent: an already-`canceled` charge returns `alreadyVoided: true`
+   * with no second event. The CAS on the status the caller read means a capture
+   * that wins the race leaves this method answering `STALE_CHARGE` instead of
+   * clobbering the capture.
+   */
+  @InjectManager()
+  async voidOpenCharge(
+    input: {
+      charge_id: string
+      /** Status the caller read; refuses if it changed in the meantime. */
+      expected_status?: CommissionChargeStatus
+      actor: CommissionActor
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<{ charge: CommissionChargeRow; alreadyVoided: boolean }> {
+    return await this.voidOpenCharge_(input, context)
+  }
+
+  @InjectTransactionManager()
+  protected async voidOpenCharge_(
+    input: {
+      charge_id: string
+      expected_status?: CommissionChargeStatus
+      actor: CommissionActor
+    },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<{ charge: CommissionChargeRow; alreadyVoided: boolean }> {
+    assertFinanceActor(input.actor)
+
+    const charge = await this.retrieveChargeOrThrow(input.charge_id, context)
+    if (charge.status === "canceled") {
+      return { charge, alreadyVoided: true }
+    }
+    if (
+      !(VOIDABLE_CHARGE_STATUSES as readonly string[]).includes(charge.status)
+    ) {
+      conflict("CHARGE_NOT_VOIDABLE")
+    }
+    if (input.expected_status && input.expected_status !== charge.status) {
+      conflict("STALE_CHARGE")
+    }
+
+    const manager = context.transactionManager as EntityManager
+    const affected: number = await manager.nativeUpdate(
+      "commission_charge",
+      { id: charge.id, status: charge.status },
+      { status: "canceled", updated_at: new Date() }
+    )
+    if (affected !== 1) conflict("STALE_CHARGE")
+
+    const commission = await this.retrieveCommissionOrThrow(
+      charge.commission_id,
+      context
+    )
+    await this.appendEvent_(
+      {
+        commission_id: charge.commission_id,
+        rule: `payment:voided:${charge.purpose}`,
+        fromStatus: commission.status,
+        toStatus: commission.status,
+        actor: input.actor,
+        aggregateVersion: commission.aggregate_version,
+        proofRevision: commission.proof_revision,
+        paymentEventKey: `void:${charge.id}`,
+      },
+      context
+    )
+
+    return {
+      charge: await this.retrieveChargeOrThrow(charge.id, context),
+      alreadyVoided: false,
+    }
   }
 
   /* --------------------------------------------------------------------- *

@@ -15,7 +15,9 @@ import {
 } from "@forma/contracts/commission"
 
 import { resolveCommissions } from "../../lib/commissions/container"
+import { hasMatchingCustomerLink } from "../../lib/commissions/customer-link"
 import { COMMISSION_STATUS_CHANGED_EVENT } from "../../lib/commissions/notifications/policy"
+import { voidOpenCommissionChargesStep } from "./void-open-charges"
 import type {
   CommissionActor,
   CommissionEventRow,
@@ -38,9 +40,21 @@ export type TransitionCommissionWorkflowInput = {
 
 const guardInputStep = createStep(
   "guard-commission-transition",
-  async (input: TransitionCommissionWorkflowInput) => {
+  async (input: TransitionCommissionWorkflowInput, { container }) => {
     if (!CommissionStatusSchema.safeParse(input.to_status).success) {
       throw new MedusaError(MedusaError.Types.INVALID_DATA, "Unknown target status")
+    }
+    // §8.7.3 G2: a customer's proof action needs the Module Link beside the
+    // denormalised owner index. A dangling commission answers the same
+    // not-found the Store API uses.
+    if (input.actor.kind === "customer") {
+      const service = resolveCommissions(container)
+      const commission = await service
+        .retrieveCommissionOrThrow(input.id)
+        .catch(() => null)
+      if (!commission || !(await hasMatchingCustomerLink(container, commission))) {
+        throw new MedusaError(MedusaError.Types.NOT_FOUND, "COMMISSION_NOT_FOUND")
+      }
     }
     if (!isCommissionTransitionAllowed(input.expected_status, input.to_status)) {
       throw new MedusaError(
@@ -90,6 +104,15 @@ export const transitionCommissionWorkflow = createWorkflow(
   (input: TransitionCommissionWorkflowInput) => {
     guardInputStep(input)
     const result = transitionStep(input)
+
+    // D-5: a cancellation voids every charge that never captured money. The
+    // step is a no-op for every other edge, and it runs after the status CAS so
+    // the cancellation itself is never rolled back by a provider hiccup.
+    voidOpenCommissionChargesStep({
+      commission_id: result.commission.id,
+      to_status: input.to_status,
+      actor: input.actor,
+    })
 
     // §9.6's stage emails. The event names the exact edge and the commission's
     // post-transition `aggregate_version`, which is what the subscriber uses as

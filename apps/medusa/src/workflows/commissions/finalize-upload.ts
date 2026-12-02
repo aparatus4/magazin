@@ -19,6 +19,7 @@ import {
 } from "@forma/contracts/commission"
 
 import { resolveCommissions } from "../../lib/commissions/container"
+import { hasMatchingCustomerLink } from "../../lib/commissions/customer-link"
 import { digestsMatch } from "../../lib/commissions/snapshot"
 import { verifyIntentToken } from "../../lib/media/intent-token"
 import {
@@ -97,6 +98,12 @@ const finalizeStep = createStep(
     }
     const commission = await service.retrieveCommissionOrThrow(input.commission_id)
     if (input.actor.kind === "customer" && input.actor.id !== commission.owner_customer_id) {
+      throw new MedusaError(MedusaError.Types.NOT_FOUND, "ASSET_NOT_FOUND")
+    }
+    if (
+      input.actor.kind === "customer" &&
+      !(await hasMatchingCustomerLink(container, commission))
+    ) {
       throw new MedusaError(MedusaError.Types.NOT_FOUND, "ASSET_NOT_FOUND")
     }
     assertActorMayRequestRole(input.actor, asset.role)

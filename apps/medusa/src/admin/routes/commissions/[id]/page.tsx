@@ -674,7 +674,8 @@ const CommissionDetailPage = () => {
 
                   <div className="flex flex-col gap-y-1">
                     <Label size="small" htmlFor="transition-customer-message">
-                      Message to the customer (optional, appears in their timeline)
+                      Message to the customer
+                      {transitionTo.endsWith(">cancelled") ? " (required for a cancellation)" : " (optional, appears in their timeline)"}
                     </Label>
                     <Textarea
                       id="transition-customer-message"
@@ -682,6 +683,12 @@ const CommissionDetailPage = () => {
                       value={customerMessage}
                       onChange={(event) => setCustomerMessage(event.target.value)}
                     />
+                    {transitionTo.endsWith(">cancelled") && (
+                      <Text size="xsmall" className="text-ui-fg-subtle">
+                        Cancelling voids any unpaid charge and never refunds automatically. A
+                        captured deposit is refunded separately under the D-5 policy.
+                      </Text>
+                    )}
                   </div>
 
                   <div className="flex flex-col gap-y-1">
@@ -701,7 +708,9 @@ const CommissionDetailPage = () => {
                     disabled={
                       busy !== null ||
                       transitionTo === NONE ||
-                      edges.find((edge) => edge.edge === transitionTo)?.allowed !== true
+                      edges.find((edge) => edge.edge === transitionTo)?.allowed !== true ||
+                      (transitionTo.endsWith(">cancelled") &&
+                        customerMessage.trim().length === 0)
                     }
                     onClick={() =>
                       void run(
