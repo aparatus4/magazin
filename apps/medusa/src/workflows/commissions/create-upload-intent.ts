@@ -167,6 +167,13 @@ const createIntentStep = createStep(
       intentToken: token,
     })
 
+    // The contract tolerates `http://` on loopback so a local bucket works
+    // without a certificate. A deployed host must never hand a browser a plain
+    // HTTP upload URL, whatever the endpoint is misconfigured to say.
+    if (process.env.NODE_ENV === "production" && !signed.url.startsWith("https://")) {
+      throw new MedusaError(MedusaError.Types.INVALID_DATA, "UPLOAD_URL_INSECURE")
+    }
+
     const intent: CommissionUploadIntent = {
       asset_id: asset.id,
       upload_url: signed.url,

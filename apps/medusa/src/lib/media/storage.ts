@@ -118,6 +118,15 @@ function clientFor(config: PrivateStorageConfig, which: "staging" | "quarantine"
     // R2 (and B2) answer on the path-style form; virtual-host style needs a
     // wildcard certificate the bucket hostnames do not have in development.
     forcePathStyle: true,
+    /**
+     * AWS SDK v3 adds a flexible-checksum header to every request by default.
+     * A presigned URL cannot know the body, so the header it bakes in is
+     * computed over nothing and strict S3 servers answer `400 BadDigest` on
+     * every browser upload — the failure looks like a signing problem. Compute
+     * checksums only when an operation explicitly asks for one.
+     */
+    requestChecksumCalculation: "WHEN_REQUIRED",
+    responseChecksumValidation: "WHEN_REQUIRED",
     credentials: { accessKeyId, secretAccessKey },
   })
 }
@@ -163,6 +172,14 @@ export function createR2MediaStorage(config: PrivateStorageConfig): MediaStorage
       const url = await getSignedUrl(clients.staging, command, {
         expiresIn: UPLOAD_INTENT_TTL_SECONDS,
         signableHeaders: new Set(["content-type", "if-none-match", "x-amz-meta-intent"]),
+        /**
+         * Without this the SDK treats `x-amz-meta-*` as hoistable: it moves the
+         * header into the query string and drops it from SignedHeaders, so the
+         * object lands in the bucket with no `intent` metadata and `finalize`
+         * refuses it as `INTENT_TOKEN_MISMATCH`. Marking it unhoistable keeps
+         * the header in the signature and in the stored object.
+         */
+        unhoistableHeaders: new Set(["x-amz-meta-intent"]),
       })
 
       return { url, headers, expiresAt }

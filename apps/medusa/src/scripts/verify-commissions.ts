@@ -2121,8 +2121,30 @@ export default async function verifyCommissions({ container }: ExecArgs) {
     const authCode = JSON.parse(anonymous.body.toString("utf8")).code
     if (authCode !== "AUTHENTICATION_REQUIRED") throw new Error(authCode)
 
+    // `injectMediaObjectReader(null)` means "resolve from the environment", and
+    // in a checkout with real buckets that resolves successfully — so the
+    // unconfigured state has to be simulated by removing the environment it
+    // reads, then restored. The reader is built per call, so nothing is cached.
+    const signerEnv = [
+      "R2_PRIVATE_ENDPOINT",
+      "R2_UPLOAD_QUARANTINE_BUCKET",
+      "R2_DOWNLOAD_SIGNER_ACCESS_KEY_ID",
+      "R2_DOWNLOAD_SIGNER_SECRET_ACCESS_KEY",
+    ] as const
+    const saved = signerEnv.map((key) => [key, process.env[key]] as const)
+    for (const key of signerEnv) delete process.env[key]
+
     injectMediaObjectReader(null)
-    const unconfigured = await downloadWith({ auth: ownerAuth })
+    let unconfigured: Awaited<ReturnType<typeof downloadWith>> | undefined
+    try {
+      unconfigured = await downloadWith({ auth: ownerAuth })
+    } finally {
+      for (const [key, value] of saved) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    }
+    if (!unconfigured) throw new Error("the unconfigured download did not run")
     injectMediaObjectReader({
       async read() {
         return { body: new Uint8Array(PHOTO), contentType: "image/png", byteSize: PHOTO.byteLength }

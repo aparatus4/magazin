@@ -90,6 +90,10 @@ export function createR2DownloadSigner(
     region: config.region || "auto",
     endpoint: config.endpoint,
     forcePathStyle: true,
+    // A default flexible-checksum header makes a strict S3 server reject the
+    // request; nothing here needs one.
+    requestChecksumCalculation: "WHEN_REQUIRED",
+    responseChecksumValidation: "WHEN_REQUIRED",
     credentials: {
       accessKeyId: config.accessKeyId,
       secretAccessKey: config.secretAccessKey,
@@ -191,6 +195,8 @@ export function createR2ObjectReader(config: PrivateDownloadSignerConfig): Media
     region: config.region || "auto",
     endpoint: config.endpoint,
     forcePathStyle: true,
+    requestChecksumCalculation: "WHEN_REQUIRED",
+    responseChecksumValidation: "WHEN_REQUIRED",
     credentials: {
       accessKeyId: config.accessKeyId,
       secretAccessKey: config.secretAccessKey,

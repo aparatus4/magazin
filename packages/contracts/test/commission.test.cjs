@@ -19,6 +19,8 @@ const {
   CommissionChargeSnapshotSchema,
   CreateCommissionInputSchema,
   CreateCommissionUploadIntentSchema,
+  CommissionUploadIntentSchema,
+  isAllowedUploadUrl,
   FinalizeUploadInputSchema,
   ApproveProofSchema,
   RequestProofChangesSchema,
@@ -263,6 +265,36 @@ describe("upload inputs", () => {
       }).success,
       false
     )
+  })
+
+  test("the upload URL is https, or plain http on loopback only", () => {
+    const base = {
+      asset_id: "casset_1",
+      upload_token: "A".repeat(43),
+      required_headers: {
+        "content-type": "image/jpeg",
+        "if-none-match": "*",
+        "x-amz-meta-intent": "A".repeat(43),
+      },
+      max_bytes: 1024,
+      expires_at: new Date().toISOString(),
+    }
+    const accepts = (upload_url) =>
+      CommissionUploadIntentSchema.safeParse({ ...base, upload_url }).success
+
+    assert.equal(accepts("https://bucket.example/v1/commissions/a/b.png?X-Amz-Signature=x"), true)
+    assert.equal(accepts("http://127.0.0.1:9100/forma-upload-staging/v1/commissions/a/b.png?x=1"), true)
+    assert.equal(accepts("http://localhost:9100/v1/commissions/a/b.png"), true)
+    assert.equal(accepts("http://[::1]:9100/v1/commissions/a/b.png"), true)
+
+    assert.equal(accepts("http://example.com/v1/commissions/a/b.png"), false)
+    assert.equal(accepts("http://127.0.0.1.evil.example/b.png"), false)
+    assert.equal(accepts("ftp://127.0.0.1/b.png"), false)
+    assert.equal(accepts("not a url"), false)
+
+    assert.equal(isAllowedUploadUrl("https://anywhere.example/x"), true)
+    assert.equal(isAllowedUploadUrl("http://[::1]/x"), true)
+    assert.equal(isAllowedUploadUrl("http://10.0.0.5:9100/x"), false)
   })
 
   test("finalize accepts an optional lowercase digest only", () => {

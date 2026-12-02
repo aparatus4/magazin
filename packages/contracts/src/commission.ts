@@ -410,6 +410,27 @@ export const CommissionUploadHeadersSchema = z
   })
   .strict()
 
+/**
+ * Where a presigned upload may point (§8.7.3 A: the token travels in the URL).
+ *
+ * HTTPS anywhere, plus plain HTTP on loopback only. The loopback exception is
+ * what makes a local S3 (or a dev gateway) usable without a TLS certificate;
+ * it cannot weaken a deployed host, because a production workflow refuses
+ * anything but HTTPS before the URL is handed to a browser
+ * (`UPLOAD_URL_INSECURE`).
+ */
+const LOOPBACK_HTTP_URL =
+  /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?(?:[/?#]|$)/i
+
+/**
+ * Deliberately regex-based: `packages/contracts` is imported by the browser
+ * bundle, so it must not depend on a `URL` global or on Node types.
+ */
+export function isAllowedUploadUrl(value: string): boolean {
+  if (/^https:\/\/[^\s]+$/i.test(value)) return true
+  return LOOPBACK_HTTP_URL.test(value)
+}
+
 /** What the storefront receives for a single-use presigned PUT. */
 export const CommissionUploadIntentSchema = z
   .object({
@@ -417,7 +438,7 @@ export const CommissionUploadIntentSchema = z
     upload_url: z
       .string()
       .url()
-      .refine((value) => value.startsWith("https://")),
+      .refine(isAllowedUploadUrl, "upload_url must be https, or http on loopback"),
     upload_token: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
     required_headers: CommissionUploadHeadersSchema,
     max_bytes: z.number().int().positive().max(MAX_SOURCE_BYTE_SIZE),
