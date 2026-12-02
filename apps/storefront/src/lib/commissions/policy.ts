@@ -282,6 +282,25 @@ export function sourcePhotoAssets(
     .sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
 
+/**
+ * Can the owner delete this photograph on request? (§9.6 item 2357, D-35.)
+ *
+ * Only rows the page actually lists: an `intent` that never arrived, an
+ * `expired` one and an already `deleted` one have no bytes to point at on
+ * screen, and the sweep already handles them. The server decides the same
+ * question again with ownership and the Module Link; this only decides whether
+ * to draw the button.
+ */
+export function canDeleteSourcePhoto(asset: {
+  role: string;
+  state: string;
+}): boolean {
+  return (
+    asset.role === "source_photo" &&
+    (PHOTO_VISIBLE_STATES as readonly string[]).includes(asset.state)
+  );
+}
+
 /** The rail label of the customer's own list row: what is happening now. */
 export function commissionHeadline(
   commission: CommissionSummaryDto | CommissionDto,

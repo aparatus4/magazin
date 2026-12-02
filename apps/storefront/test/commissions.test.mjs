@@ -8,6 +8,7 @@ import {
   MAX_UPLOAD_BYTES,
   NO_PLINTH,
   PORTRAIT_CONSENT_VERSION,
+  canDeleteSourcePhoto,
   chargeNeedsPayment,
   chargeSettled,
   checkUploadCandidate,
@@ -257,6 +258,19 @@ test("private asset delivery accepts only an opaque public id and a known module
   assert.equal(isPrivateAssetModule("commissions"), true);
   assert.equal(isPrivateAssetModule("quotes"), false);
   assert.equal(isPrivateAssetModule("admin"), false);
+});
+
+test("only a listed source photograph offers the delete-on-request control", () => {
+  // The page lists exactly these states (sourcePhotoAssets); the button follows
+  // the same table, so a visible row is always deletable and a hidden one never.
+  for (const state of ["uploaded", "quarantined", "processing", "available", "rejected"]) {
+    assert.equal(canDeleteSourcePhoto({ role: "source_photo", state }), true, state);
+  }
+  for (const state of ["intent", "deleted", "expired"]) {
+    assert.equal(canDeleteSourcePhoto({ role: "source_photo", state }), false, state);
+  }
+  // A proof is the studio's deliverable, not the customer's upload: no control.
+  assert.equal(canDeleteSourcePhoto({ role: "proof", state: "available" }), false);
 });
 
 test("the proof preview URL exists only when there is a deliverable proof", () => {

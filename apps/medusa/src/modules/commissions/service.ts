@@ -2326,6 +2326,75 @@ class CommissionsModuleService extends MedusaService({
     return updated
   }
 
+  /**
+   * Tombstones one asset because its owner asked for it — the customer's
+   * "delete on request" (§9.6 item 2357, D-35).
+   *
+   * Same ordering as retention: the workflow removes the private objects first
+   * and calls this only after they are gone, so a removal failure leaves the row
+   * selectable and retryable instead of tombstoning over live bytes.
+   *
+   * Unlike retention, nothing here is conditional on the commission being
+   * terminal and the promotional consent does not protect the asset: an explicit
+   * request outranks the clock and the permission, so the consent columns are
+   * cleared with the keys — the permission dies with the photograph. The event
+   * keeps who asked and which opaque id went away; the commission, its charges
+   * and its event trail are untouched.
+   */
+  @InjectManager()
+  async retireAssetForCustomerRequest(
+    input: { asset_id: string; actor: CommissionActor },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionAssetRow> {
+    return await this.retireAssetForCustomerRequest_(input, context)
+  }
+
+  @InjectTransactionManager()
+  protected async retireAssetForCustomerRequest_(
+    input: { asset_id: string; actor: CommissionActor },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionAssetRow> {
+    const asset = await this.retrieveAssetOrThrow(input.asset_id, context)
+    if (asset.state === "deleted") return asset
+
+    const commission = await this.retrieveCommissionOrThrow(asset.commission_id, context)
+
+    const [updated] = await this.commissionAssetRepository_.update(
+      [
+        {
+          entity: asset,
+          update: {
+            state: "deleted",
+            object_key: null,
+            public_derivative_key: null,
+            staging_key: null,
+            quarantine_key: null,
+            marketing_consent_version: null,
+            marketing_consent_at: null,
+          },
+        },
+      ],
+      context
+    )
+
+    await this.appendEvent_(
+      {
+        commission_id: commission.id,
+        rule: "asset_deleted_on_request",
+        fromStatus: null,
+        toStatus: null,
+        actor: input.actor,
+        aggregateVersion: commission.aggregate_version,
+        proofRevision: commission.proof_revision,
+        message: null,
+        privateNote: `request: ${asset.role} asset ${asset.public_asset_id} deleted by owner`,
+      },
+      context
+    )
+
+    return updated
+  }
+
   /* --------------------------------------------------------------------- *
    * Draft cleanup
    * --------------------------------------------------------------------- */

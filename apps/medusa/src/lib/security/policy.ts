@@ -47,6 +47,8 @@ export const COMMISSION_RATE_LIMITS = {
   "commission:finalize": { perCustomer: 30, perIp: 60, burst: 5, windowMs: HOUR_MS },
   "commission:checkout": { perCustomer: 10, perIp: 30, burst: 2, windowMs: HOUR_MS },
   "commission:proof": { perCustomer: 10, perIp: 30, burst: 2, windowMs: HOUR_MS },
+  // Deleting a photograph is rare and irreversible; a tight budget is free.
+  "commission:delete": { perCustomer: 20, perIp: 40, burst: 4, windowMs: HOUR_MS },
 } as const satisfies Record<string, TokenBucketRule>
 
 export type CommissionRateBucket = keyof typeof COMMISSION_RATE_LIMITS
@@ -73,6 +75,12 @@ const BUCKET_PATTERNS: ReadonlyArray<{
   {
     pattern: /^\/store\/custom\/commissions\/[^/]+\/proof\/(?:approval|changes)$/,
     bucket: "commission:proof",
+  },
+  {
+    // The asset resource itself: only DELETE exists there (the customer's
+    // delete-on-request), so the budget covers the whole path.
+    pattern: /^\/store\/custom\/commissions\/[^/]+\/assets\/[^/]+$/,
+    bucket: "commission:delete",
   },
 ]
 

@@ -75,6 +75,17 @@ const FinalizeResponseSchema = z.object({
   job_id: z.string().nullable(),
 });
 
+/**
+ * The customer's "delete on request" answer (§9.6 item 2357): the full
+ * commission after the tombstone, so the page re-renders from one round trip.
+ */
+const DeleteAssetResponseSchema = z.object({
+  commission: CommissionDtoSchema,
+  deleted_asset_id: z.string(),
+  objects_removed: z.number().int().nonnegative(),
+  already_deleted: z.boolean(),
+});
+
 /** `ChargeCheckoutResult` from `apps/medusa/src/lib/commissions/charge-checkout.ts`. */
 const CheckoutResponseSchema = z.object({
   checkout: z.object({
@@ -108,7 +119,7 @@ async function request<T>(
   schema: z.ZodType<T>,
   path: string,
   token: string,
-  init: { method: "GET" | "POST"; body?: unknown } = { method: "GET" },
+  init: { method: "GET" | "POST" | "DELETE"; body?: unknown } = { method: "GET" },
 ): Promise<CommissionApiResult<T>> {
   const { baseUrl, publishableKey } = getMedusaEnv();
 
@@ -334,6 +345,39 @@ export async function requestProofChanges(
     method: "POST",
     body: input,
   });
+}
+
+export async function deleteCommissionAsset(
+  token: string,
+  id: string,
+  assetId: string,
+): Promise<
+  CommissionApiResult<{
+    commission: CommissionDto;
+    deletedAssetId: string;
+    alreadyDeleted: boolean;
+  }>
+> {
+  if (!isCommissionId(id) || !isCommissionId(assetId)) {
+    return { ok: false, failure: { status: 404, code: "ASSET_NOT_FOUND" } };
+  }
+
+  const result = await request(
+    DeleteAssetResponseSchema,
+    `/store/custom/commissions/${id}/assets/${assetId}`,
+    token,
+    { method: "DELETE" },
+  );
+  if (!result.ok) return result;
+
+  return {
+    ok: true,
+    data: {
+      commission: result.data.commission,
+      deletedAssetId: result.data.deleted_asset_id,
+      alreadyDeleted: result.data.already_deleted,
+    },
+  };
 }
 
 export async function startCommissionCheckout(

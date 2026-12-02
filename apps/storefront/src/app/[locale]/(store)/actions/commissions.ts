@@ -7,6 +7,7 @@ import { routing } from "@/i18n/routing";
 import {
   approveProof,
   createCommission,
+  deleteCommissionAsset,
   requestProofChanges,
   startCommissionCheckout,
   type CommissionCheckout,
@@ -223,6 +224,70 @@ export async function requestProofChangesAction(
       }),
     "proofChangesSent",
   );
+}
+
+/* -------------------------------------------------------------------------- *
+ * Delete a photograph on request (§9.6 item 2357)
+ * -------------------------------------------------------------------------- */
+
+export type PhotoActionState =
+  | { status: "idle" }
+  | { status: "error"; key: string }
+  | { status: "done" };
+
+const deletePhotoSchema = z.object({
+  commissionId: z.string().refine(isCommissionId),
+  assetId: z.string().refine(isCommissionId),
+});
+
+/**
+ * The customer's deletion request. Immediate, no 30-day window, and it outranks
+ * the promotional-use permission — the copy on the button says so.
+ *
+ * The asset id is the row id the detail DTO carries, never an object key; Medusa
+ * re-checks ownership and the Module Link, so a hand-edited form can only name
+ * an asset the session already owns. A repeat answers `already_deleted`, which
+ * is still a success.
+ */
+export async function deletePhotoAction(
+  _previousState: PhotoActionState,
+  formData: FormData,
+): Promise<PhotoActionState> {
+  const locale = resolveLocale(formData.get("locale"));
+  if (!locale) return { status: "error", key: "errorGeneric" };
+
+  try {
+    await guardMutation("commission:delete");
+  } catch (error) {
+    return { status: "error", key: mutationErrorKey(error) ?? "errorGeneric" };
+  }
+
+  const session = await getCustomerSession();
+  if (!session) return { status: "error", key: "errorSessionExpired" };
+
+  const parsed = deletePhotoSchema.safeParse({
+    commissionId: readField(formData, "commissionId"),
+    assetId: readField(formData, "assetId"),
+  });
+
+  if (!parsed.success) {
+    return { status: "error", key: "errorInvalidInput" };
+  }
+
+  const result = await deleteCommissionAsset(
+    session.token,
+    parsed.data.commissionId,
+    parsed.data.assetId,
+  );
+
+  if (!result.ok) {
+    console.warn(`[commissions] Delete refused (${result.failure.status}).`);
+    return { status: "error", key: "errorGeneric" };
+  }
+
+  revalidatePath(`/${locale}/account/commissions`);
+  revalidatePath(`/${locale}/account/commissions/${parsed.data.commissionId}`);
+  return { status: "done" };
 }
 
 /* -------------------------------------------------------------------------- *

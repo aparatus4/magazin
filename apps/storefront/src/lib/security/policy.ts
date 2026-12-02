@@ -129,6 +129,7 @@ export const MUTATION_RATE_LIMITS = {
   "commission:upload": { limit: 20, windowMs: 10 * 60_000 },
   "commission:finalize": { limit: 30, windowMs: 10 * 60_000 },
   "commission:proof": { limit: 10, windowMs: 10 * 60_000 },
+  "commission:delete": { limit: 10, windowMs: 10 * 60_000 },
   "commission:checkout": { limit: 10, windowMs: 10 * 60_000 },
 } as const satisfies Record<string, RateRule>;
 

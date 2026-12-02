@@ -1,6 +1,11 @@
 import { getTranslations } from "next-intl/server";
 import type { CommissionAssetDto, CommissionDto } from "@forma/contracts/commission";
-import { currentProofAsset, sourcePhotoAssets } from "@/lib/commissions/policy";
+import {
+  canDeleteSourcePhoto,
+  currentProofAsset,
+  sourcePhotoAssets,
+} from "@/lib/commissions/policy";
+import { DeletePhotoButton } from "./delete-photo";
 import { PrivateImage } from "./private-image";
 
 /**
@@ -111,13 +116,34 @@ export async function ProofViewer({ commission, locale, previewUrl }: ProofViewe
             {photos.map((photo) => (
               <li key={photo.id} className="proof-viewer__photo">
                 <span className="proof-viewer__photo-name">{photo.display_filename}</span>
-                <span className="proof-viewer__photo-meta">
-                  {t.has(assetStateKeys[photo.state] ?? "")
-                    ? t(assetStateKeys[photo.state])
-                    : photo.state}
-                  {photo.virus_scan_state !== "clean"
-                    ? ` · ${t("photoScanPending")}`
-                    : ""}
+                <span className="proof-viewer__photo-aside">
+                  <span className="proof-viewer__photo-meta">
+                    {t.has(assetStateKeys[photo.state] ?? "")
+                      ? t(assetStateKeys[photo.state])
+                      : photo.state}
+                    {photo.virus_scan_state !== "clean"
+                      ? ` · ${t("photoScanPending")}`
+                      : ""}
+                  </span>
+                  {canDeleteSourcePhoto(photo) ? (
+                    // The owner's deletion request (§9.6 2357, D-35): immediate,
+                    // no window, and it outranks the promotional permission.
+                    <DeletePhotoButton
+                      commissionId={commission.id}
+                      assetId={photo.id}
+                      locale={locale}
+                      labels={{
+                        delete: t("photoDelete"),
+                        label: t("photoDeleteLabel", { name: photo.display_filename }),
+                        confirmCopy: t("photoDeleteConfirmCopy"),
+                        confirm: t("photoDeleteConfirm"),
+                        cancel: t("photoDeleteCancel"),
+                        deleting: t("photoDeleting"),
+                        deleted: t("photoDeleted"),
+                        error: t("photoDeleteError"),
+                      }}
+                    />
+                  ) : null}
                 </span>
               </li>
             ))}

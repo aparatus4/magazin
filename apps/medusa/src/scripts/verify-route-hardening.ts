@@ -135,6 +135,16 @@ export default async function verifyRouteHardening({ container }: ExecArgs) {
     rateBucketFor("POST", "/store/custom/commissions/com_1/proof/approval"),
     "commission:proof",
   )
+  assertEqual(
+    "deleting a photograph is its own budget",
+    rateBucketFor("DELETE", "/store/custom/commissions/com_1/assets/asset_1"),
+    "commission:delete",
+  )
+  assertEqual(
+    "the asset-content read stays unmetered by the delete budget",
+    rateBucketFor("GET", "/store/custom/commissions/assets/0f3b8c1e-5a64-4b8e-9a51-6f0f0d5f1a2b/content"),
+    null,
+  )
   assertEqual("GET is not metered", rateBucketFor("GET", "/store/custom/commissions"), null)
   assertEqual(
     "an unknown child of the family is not silently given a budget",

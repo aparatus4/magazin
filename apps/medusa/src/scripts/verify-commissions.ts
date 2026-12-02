@@ -41,6 +41,8 @@ import { createMemoryMediaQueue, createMemoryMediaStorage } from "../lib/media/t
 import { createUploadIntentWorkflow } from "../workflows/commissions/create-upload-intent"
 import { finalizeUploadWorkflow } from "../workflows/commissions/finalize-upload"
 import { deleteExpiredAssetsWorkflow } from "../workflows/commissions/delete-expired-assets"
+import { deleteCommissionAssetWorkflow } from "../workflows/commissions/delete-commission-asset"
+import { DELETE as deleteAssetRoute } from "../api/store/custom/commissions/[id]/assets/[asset_id]/route"
 import { createCommissionWorkflow } from "../workflows/commissions/create-commission"
 import { cancelCommissionWorkflow } from "../workflows/commissions/cancel-commission"
 import { transitionCommissionWorkflow } from "../workflows/commissions/transition-commission"
@@ -198,6 +200,7 @@ export default async function verifyCommissions({ container }: ExecArgs) {
     "create-balance-checkout",
     "cancel-commission",
     "delete-expired-assets",
+    "delete-commission-asset",
   ]
   const missingWorkflows = workflowFiles.filter(
     (file) => !existsSync(join(srcDir, "workflows/commissions", `${file}.ts`))
@@ -586,6 +589,72 @@ export default async function verifyCommissions({ container }: ExecArgs) {
     })
     if (!result) throw new Error((errors?.[0]?.error as Error)?.message ?? "finalize failed")
     return result
+  }
+
+  /**
+   * intent → staged object → finalize → worker result: an `available` source
+   * photo on any commission. Shared by the retention sweep and the
+   * delete-on-request tests so both exercise the same production path.
+   */
+  const settleSourcePhoto = async (commissionId: string, marketingConsent = false) => {
+    const { result, errors } = await createUploadIntentWorkflow(container).run({
+      input: {
+        commission_id: commissionId,
+        actor: customer,
+        request: {
+          role: "source_photo",
+          content_type: "image/png",
+          display_filename: "front.png",
+          claimed_byte_size: PHOTO.byteLength,
+        },
+        source_photo_consent: { consent_version: SOURCE_PHOTO_CONSENT.version },
+        marketing_consent: marketingConsent
+          ? { consent_version: MARKETING_CONSENT.version }
+          : null,
+      },
+      throwOnError: false,
+    })
+    if (!result) throw new Error((errors?.[0]?.error as Error)?.message ?? "intent failed")
+    const row = await knex("commission_asset")
+      .select("*")
+      .where({ id: result.intent.asset_id })
+      .first()
+    memoryStorage.simulateBrowserUpload({
+      key: row.staging_key,
+      body: PHOTO,
+      contentType: "image/png",
+      intentToken: result.intent.upload_token,
+      claimedByteSize: PHOTO.byteLength,
+    })
+    const { result: done, errors: finalizeErrors } = await finalizeUploadWorkflow(
+      container
+    ).run({
+      input: {
+        commission_id: commissionId,
+        asset_id: row.id,
+        actor: customer,
+        claim: { claimed_byte_size: PHOTO.byteLength, client_sha256_claim: PHOTO_SHA },
+      },
+      throwOnError: false,
+    })
+    if (!done) {
+      throw new Error((finalizeErrors?.[0]?.error as Error)?.message ?? "finalize failed")
+    }
+    const applied = await service.applyWorkerResult({
+      asset_id: row.id,
+      outcome: "clean",
+      byte_size: PHOTO.byteLength,
+      sha256: PHOTO_SHA,
+      object_key: row.quarantine_key,
+      scanner_version: "verify",
+    })
+    if (applied.state !== "available") throw new Error(applied.state)
+    return {
+      assetId: row.id as string,
+      publicAssetId: row.public_asset_id as string,
+      stagingKey: row.staging_key as string,
+      quarantineKey: row.quarantine_key as string,
+    }
   }
 
   const sourceAsset = (await check(
@@ -1178,62 +1247,8 @@ export default async function verifyCommissions({ container }: ExecArgs) {
       })
       await createCommissionCustomerLink(container, commission.id, owner)
 
-      /** intent → staged object → finalize → worker result: an `available` asset. */
-      const settle = async (marketingConsent: boolean) => {
-        const { result, errors } = await createUploadIntentWorkflow(container).run({
-          input: {
-            commission_id: commission.id,
-            actor: customer,
-            request: {
-              role: "source_photo",
-              content_type: "image/png",
-              display_filename: "front.png",
-              claimed_byte_size: PHOTO.byteLength,
-            },
-            source_photo_consent: { consent_version: SOURCE_PHOTO_CONSENT.version },
-            marketing_consent: marketingConsent
-              ? { consent_version: MARKETING_CONSENT.version }
-              : null,
-          },
-          throwOnError: false,
-        })
-        if (!result) throw new Error((errors?.[0]?.error as Error)?.message ?? "intent failed")
-        const row = await knex("commission_asset")
-          .select("*")
-          .where({ id: result.intent.asset_id })
-          .first()
-        memoryStorage.simulateBrowserUpload({
-          key: row.staging_key,
-          body: PHOTO,
-          contentType: "image/png",
-          intentToken: result.intent.upload_token,
-          claimedByteSize: PHOTO.byteLength,
-        })
-        const { result: done, errors: finalizeErrors } = await finalizeUploadWorkflow(
-          container
-        ).run({
-          input: {
-            commission_id: commission.id,
-            asset_id: row.id,
-            actor: customer,
-            claim: { claimed_byte_size: PHOTO.byteLength, client_sha256_claim: PHOTO_SHA },
-          },
-          throwOnError: false,
-        })
-        if (!done) {
-          throw new Error((finalizeErrors?.[0]?.error as Error)?.message ?? "finalize failed")
-        }
-        const applied = await service.applyWorkerResult({
-          asset_id: row.id,
-          outcome: "clean",
-          byte_size: PHOTO.byteLength,
-          sha256: PHOTO_SHA,
-          object_key: row.quarantine_key,
-          scanner_version: "verify",
-        })
-        if (applied.state !== "available") throw new Error(applied.state)
-        return { assetId: row.id as string, quarantineKey: row.quarantine_key as string }
-      }
+      const settle = (marketingConsent: boolean) =>
+        settleSourcePhoto(commission.id, marketingConsent)
 
       const kept = await settle(true)
       const doomed = await settle(false)
@@ -1308,6 +1323,260 @@ export default async function verifyCommissions({ container }: ExecArgs) {
       }
     }
   )
+
+  /* ------------------------------------------------------------------ *
+   * §9.6 item 2357: the customer's delete-on-request path
+   *
+   * Objects first, tombstone second — the same recoverable ordering the
+   * retention sweep uses — and every refusal is one coded ASSET_NOT_FOUND.
+   * ------------------------------------------------------------------ */
+
+  const deleteFixture = (await check(
+    "a customer's deletion request removes the objects and tombstones the row",
+    async () => {
+      const commission = await service.createCommission({
+        owner_customer_id: owner,
+        subject_type: "person",
+        style_key: "classical",
+        size_key: "24cm",
+        finish_key: "sandstone",
+        consent_version: SOURCE_PHOTO_CONSENT.version,
+        actor: customer,
+      })
+      await createCommissionCustomerLink(container, commission.id, owner)
+
+      // One asset carries the promotional permission: an explicit request must
+      // outrank it, or "delete on request" would be a lie for anyone who ever
+      // ticked the marketing box.
+      const consented = await settleSourcePhoto(commission.id, true)
+      const plain = await settleSourcePhoto(commission.id, false)
+
+      const { result, errors } = await deleteCommissionAssetWorkflow(container).run({
+        input: { commission_id: commission.id, asset_id: consented.assetId, actor: customer },
+        throwOnError: false,
+      })
+      if (!result) throw new Error((errors?.[0]?.error as Error)?.message ?? "delete failed")
+      if (result.already_deleted) throw new Error("reported as a replay")
+      if (result.objects_removed < 1) throw new Error("no object was removed")
+
+      const row = await knex("commission_asset").select("*").where({ id: consented.assetId }).first()
+      if (row.state !== "deleted") throw new Error(row.state)
+      if (row.staging_key !== null || row.quarantine_key !== null || row.object_key !== null) {
+        throw new Error("a deleted row kept a private key")
+      }
+      if (row.marketing_consent_at !== null || row.marketing_consent_version !== null) {
+        throw new Error("promotional consent survived the deletion request")
+      }
+      if (memoryStorage.bucket("quarantine").has(consented.quarantineKey)) {
+        throw new Error("the quarantined object is still in the bucket")
+      }
+
+      const events = await knex("commission_event")
+        .select("event_type", "actor_type")
+        .where({ commission_id: commission.id, event_type: "asset_deleted_on_request" })
+      if (events.length !== 1) throw new Error(`${events.length} request event(s)`)
+      if (events[0].actor_type !== "customer") throw new Error(events[0].actor_type)
+
+      // Accounting records outlive the photograph.
+      const stillThere = await knex("commission").select("id").where({ id: commission.id }).first()
+      if (!stillThere) throw new Error("the commission row was removed")
+
+      return { commission, plain }
+    }
+  )) as any
+
+  await check(
+    "delete-on-request refuses a stranger, a dangling link and another commission's asset",
+    async () => {
+      const { commission, plain } = deleteFixture
+      const refusal = async (input: {
+        commissionId: string
+        assetId: string
+        actor: any
+      }) => {
+        const { result, errors } = await deleteCommissionAssetWorkflow(container).run({
+          input: { commission_id: input.commissionId, asset_id: input.assetId, actor: input.actor },
+          throwOnError: false,
+        })
+        if (result) throw new Error("a refused request succeeded")
+        const message = (errors?.[0]?.error as Error)?.message ?? ""
+        if (!message.includes("ASSET_NOT_FOUND")) {
+          throw new Error(`expected ASSET_NOT_FOUND, got "${message}"`)
+        }
+      }
+
+      await refusal({
+        commissionId: commission.id,
+        assetId: plain.assetId,
+        actor: { ...customer, id: `${OWNER_PREFIX}_intruder` },
+      })
+
+      await dismissCommissionCustomerLink(container, commission.id, owner)
+      try {
+        await refusal({ commissionId: commission.id, assetId: plain.assetId, actor: customer })
+      } finally {
+        await createCommissionCustomerLink(container, commission.id, owner)
+      }
+
+      // Addressed through another (owned) commission: the asset's own
+      // commission_id must match the one in the path, or the id is an oracle.
+      await refusal({ commissionId: id, assetId: plain.assetId, actor: customer })
+
+      const after = await knex("commission_asset").select("state").where({ id: plain.assetId }).first()
+      if (after.state !== "available") throw new Error(`the refusals damaged the asset (${after.state})`)
+      if (!memoryStorage.bucket("quarantine").has(plain.quarantineKey)) {
+        throw new Error("a refused request removed the object")
+      }
+    }
+  )
+
+  await check("a repeated deletion request is a no-op with no second audit event", async () => {
+    const { commission, plain } = deleteFixture
+
+    const first = await deleteCommissionAssetWorkflow(container).run({
+      input: { commission_id: commission.id, asset_id: plain.assetId, actor: customer },
+      throwOnError: false,
+    })
+    if (!first.result || first.result.already_deleted) {
+      throw new Error((first.errors?.[0]?.error as Error)?.message ?? "the first delete failed")
+    }
+
+    const second = await deleteCommissionAssetWorkflow(container).run({
+      input: { commission_id: commission.id, asset_id: plain.assetId, actor: customer },
+      throwOnError: false,
+    })
+    if (!second.result) throw new Error("the replay failed")
+    if (!second.result.already_deleted) throw new Error("not recognised as a replay")
+    if (second.result.objects_removed !== 0) throw new Error("the replay removed objects")
+
+    const events = await knex("commission_event")
+      .select("id")
+      .where({ commission_id: commission.id, event_type: "asset_deleted_on_request" })
+    if (events.length !== 2) throw new Error(`${events.length} audit event(s) for two assets`)
+  })
+
+  const ownerAuthForDelete = { actor_id: owner, actor_type: "customer" }
+
+  /* The route's own `req`/`res` contract, without an HTTP server. */
+  const deleteWith = async (input: {
+    commissionId: string
+    assetId: string
+    auth?: { actor_id: string; actor_type: string } | null
+  }) => {
+    const out = {
+      // Express answers 200 when the handler writes a body without a status.
+      status: 200,
+      headers: {} as Record<string, string>,
+      json: null as any,
+      body: Buffer.alloc(0),
+    }
+    const res: any = {
+      status(code: number) {
+        out.status = code
+        return res
+      },
+      setHeader(name: string, value: string) {
+        out.headers[name.toLowerCase()] = String(value)
+        return res
+      },
+      json(payload: unknown) {
+        out.json = payload
+        out.body = Buffer.from(JSON.stringify(payload))
+        out.headers["content-type"] = "application/json"
+        return res
+      },
+      send(payload: unknown) {
+        out.body = Buffer.from(payload as Uint8Array)
+        return res
+      },
+    }
+    const req: any = {
+      params: { id: input.commissionId, asset_id: input.assetId },
+      auth_context: input.auth ?? undefined,
+      scope: container,
+      body: {},
+    }
+    await deleteAssetRoute(req, res)
+    return out
+  }
+
+  await check("the delete route answers the full DTO and is idempotent over HTTP", async () => {
+    const { commission } = deleteFixture
+    const extra = await settleSourcePhoto(commission.id)
+
+    const response = await deleteWith({
+      commissionId: commission.id,
+      assetId: extra.assetId,
+      auth: ownerAuthForDelete,
+    })
+    if (response.status !== 200) throw new Error(JSON.stringify(response.json))
+    if (response.json.deleted_asset_id !== extra.assetId) throw new Error("wrong asset id")
+    if (response.json.already_deleted !== false) throw new Error("reported as a replay")
+    const projected = (response.json.commission.assets as any[]).find(
+      (asset) => asset.id === extra.assetId
+    )
+    if (projected?.state !== "deleted") throw new Error(`DTO state ${projected?.state}`)
+
+    const replay = await deleteWith({
+      commissionId: commission.id,
+      assetId: extra.assetId,
+      auth: ownerAuthForDelete,
+    })
+    if (replay.status !== 200 || replay.json.already_deleted !== true) {
+      throw new Error(`${replay.status} ${replay.json?.already_deleted}`)
+    }
+  })
+
+  await check("the delete route answers one coded 404 and 401 unauthenticated", async () => {
+    const { commission, plain } = deleteFixture
+
+    const anonymous = await deleteWith({
+      commissionId: commission.id,
+      assetId: "cmasset_verify_unknown",
+    })
+    if (anonymous.status !== 401) throw new Error(String(anonymous.status))
+    if (JSON.parse(anonymous.body.toString("utf8")).code !== "AUTHENTICATION_REQUIRED") {
+      throw new Error(anonymous.body.toString("utf8"))
+    }
+
+    const foreign = await deleteWith({
+      commissionId: commission.id,
+      assetId: "cmasset_verify_unknown",
+      auth: { actor_id: `${OWNER_PREFIX}_other`, actor_type: "customer" },
+    })
+    const unknown = await deleteWith({
+      commissionId: commission.id,
+      assetId: "cmasset_verify_unknown",
+      auth: ownerAuthForDelete,
+    })
+    const malformed = await deleteWith({
+      commissionId: commission.id,
+      assetId: "not an id",
+      auth: ownerAuthForDelete,
+    })
+    const wrongCommission = await deleteWith({
+      commissionId: id,
+      assetId: plain.assetId,
+      auth: ownerAuthForDelete,
+    })
+    for (const [label, response] of [
+      ["foreign", foreign],
+      ["unknown", unknown],
+      ["malformed", malformed],
+      ["wrong commission", wrongCommission],
+    ] as const) {
+      if (response.status !== 404) throw new Error(`${label}: ${response.status}`)
+    }
+    if (
+      !foreign.body.equals(unknown.body) ||
+      !unknown.body.equals(malformed.body) ||
+      !malformed.body.equals(wrongCommission.body)
+    ) {
+      throw new Error("the refusals are distinguishable")
+    }
+    const code = JSON.parse(foreign.body.toString("utf8")).code
+    if (code !== "ASSET_NOT_FOUND") throw new Error(code)
+  })
 
   /* ------------------------------------------------------------------ *
    * D-5 cancellation/refund policy + §8.7.3 G2 customer link
