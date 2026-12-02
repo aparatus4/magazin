@@ -487,6 +487,24 @@ class CommissionsModuleService extends MedusaService({
     )
   }
 
+  /**
+   * One page of every asset row, for the object-existence reconciler (§9.6 item
+   * 2357). Ordered by id so a caller can page with `skip` without repeats, and
+   * capped so a script cannot pull the whole table into memory by accident.
+   */
+  @InjectManager()
+  async listAssetsForReconciliation(
+    input: { take?: number; skip?: number } = {},
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionAssetRow[]> {
+    const take = Math.min(Math.max(input.take ?? 500, 1), 1000)
+    const skip = Math.max(input.skip ?? 0, 0)
+    return await this.commissionAssetRepository_.find(
+      { orderBy: { id: "ASC" }, take, skip },
+      context
+    )
+  }
+
   @InjectManager()
   async listCommissionsForStaff(
     input: {

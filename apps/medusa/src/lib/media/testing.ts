@@ -31,12 +31,25 @@ export type MemoryMediaStorage = MediaStorage & {
     intentToken: string
     claimedByteSize: number
   }): void
+  /**
+   * Simulates a versioned bucket: the current object is archived and a fresh
+   * copy replaces it, exactly like a second PUT under versioning. `remove` then
+   * behaves like a delete marker (hidden but recoverable); `purge` does not.
+   */
+  simulateVersion(bucket: MediaBucket, key: string): void
+  /** Current object plus archived versions — what a bucket would still hold. */
+  versionCount(bucket: MediaBucket, key: string): number
   bucket(bucket: MediaBucket): Map<string, StoredObject>
   reset(): void
 }
 
 export function createMemoryMediaStorage(): MemoryMediaStorage {
   const buckets: Record<MediaBucket, Map<string, StoredObject>> = {
+    staging: new Map(),
+    quarantine: new Map(),
+  }
+  // Older versions, keyed by object key. `head`/`read`/`list` never see them.
+  const archive: Record<MediaBucket, Map<string, StoredObject[]>> = {
     staging: new Map(),
     quarantine: new Map(),
   }
@@ -62,6 +75,15 @@ export function createMemoryMediaStorage(): MemoryMediaStorage {
     async head(bucket, key) {
       return toHead(buckets[bucket].get(key))
     },
+    async list(bucket, { prefix, limit = 5000 } = {}) {
+      const objects: { key: string; byteSize: number }[] = []
+      for (const [key, object] of buckets[bucket]) {
+        if (prefix && !key.startsWith(prefix)) continue
+        objects.push({ key, byteSize: object.body.byteLength })
+        if (objects.length >= limit) break
+      }
+      return objects
+    },
     async read(bucket, key, { maxBytes }) {
       const object = buckets[bucket].get(key)
       if (!object) throw new Error("OBJECT_MISSING")
@@ -75,7 +97,37 @@ export function createMemoryMediaStorage(): MemoryMediaStorage {
       buckets[bucket].set(key, { body, contentType, metadata: metadata ?? {} })
     },
     async remove(bucket, key) {
+      const current = buckets[bucket].get(key)
+      if (current) {
+        // A versioned bucket keeps the bytes behind a delete marker.
+        const versions = archive[bucket].get(key) ?? []
+        versions.push(current)
+        archive[bucket].set(key, versions)
+      }
       buckets[bucket].delete(key)
+    },
+    async purge(bucket, key) {
+      const current = buckets[bucket].get(key)
+      const versions = archive[bucket].get(key) ?? []
+      const removed = versions.length + (current ? 1 : 0)
+      archive[bucket].delete(key)
+      buckets[bucket].delete(key)
+      return removed
+    },
+    simulateVersion(bucket, key) {
+      const current = buckets[bucket].get(key)
+      if (!current) throw new Error("OBJECT_MISSING")
+      const versions = archive[bucket].get(key) ?? []
+      versions.push(current)
+      archive[bucket].set(key, versions)
+      buckets[bucket].set(key, {
+        body: Buffer.from(current.body),
+        contentType: current.contentType,
+        metadata: { ...current.metadata },
+      })
+    },
+    versionCount(bucket, key) {
+      return (archive[bucket].get(key)?.length ?? 0) + (buckets[bucket].has(key) ? 1 : 0)
     },
     simulateBrowserUpload(input) {
       const existing = buckets.staging.get(input.key)
@@ -93,6 +145,8 @@ export function createMemoryMediaStorage(): MemoryMediaStorage {
     reset() {
       buckets.staging.clear()
       buckets.quarantine.clear()
+      archive.staging.clear()
+      archive.quarantine.clear()
     },
   }
 }

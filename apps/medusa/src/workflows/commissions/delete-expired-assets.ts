@@ -86,7 +86,7 @@ const expireStep = createStep(
       for (const target of targets) {
         if (!target.key) continue
         try {
-          await storage.remove(target.bucket, target.key)
+          await storage.purge(target.bucket, target.key)
           objectsRemoved += 1
         } catch (error) {
           // A failed delete is recorded, not thrown: one stubborn object must
@@ -178,7 +178,9 @@ const retentionStep = createStep(
         let failed = false
         for (const target of targets) {
           try {
-            await storage.remove(target.bucket, target.key)
+            // Erasure, so every version goes: a versioned bucket would otherwise
+            // keep the photograph readable behind a delete marker.
+            await storage.purge(target.bucket, target.key)
             objectsRemoved += 1
           } catch (error) {
             failed = true

@@ -1351,6 +1351,15 @@ export default async function verifyCommissions({ container }: ExecArgs) {
       const consented = await settleSourcePhoto(commission.id, true)
       const plain = await settleSourcePhoto(commission.id, false)
 
+      // A versioned bucket keeps earlier copies behind a delete marker, so the
+      // fixture has three versions of the photograph and the request must take
+      // all of them (§8.7.3 K: erasure, not a soft delete).
+      memoryStorage.simulateVersion("quarantine", consented.quarantineKey)
+      memoryStorage.simulateVersion("quarantine", consented.quarantineKey)
+      if (memoryStorage.versionCount("quarantine", consented.quarantineKey) !== 3) {
+        throw new Error("the fixture did not build three versions")
+      }
+
       const { result, errors } = await deleteCommissionAssetWorkflow(container).run({
         input: { commission_id: commission.id, asset_id: consented.assetId, actor: customer },
         throwOnError: false,
@@ -1369,6 +1378,11 @@ export default async function verifyCommissions({ container }: ExecArgs) {
       }
       if (memoryStorage.bucket("quarantine").has(consented.quarantineKey)) {
         throw new Error("the quarantined object is still in the bucket")
+      }
+      // Every version, not just the live one: a delete marker would leave the
+      // photograph recoverable by version id.
+      if (memoryStorage.versionCount("quarantine", consented.quarantineKey) !== 0) {
+        throw new Error("a version of the photograph survived the request")
       }
 
       const events = await knex("commission_event")

@@ -125,7 +125,11 @@ const deleteAssetStep = createStep(
     for (const target of targets) {
       // A failure here propagates: publishing the tombstone over live bytes
       // would strand them forever, because nothing selects a `deleted` row.
-      await storage.remove(target.bucket, target.key)
+      //
+      // `purge`, not `remove`: on a versioned bucket a plain delete writes a
+      // delete marker and every earlier version of the photograph stays
+      // readable (§8.7.3 K). An explicit request has to mean erasure.
+      await storage.purge(target.bucket, target.key)
       removed += 1
     }
 

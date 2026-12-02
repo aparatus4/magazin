@@ -2,6 +2,8 @@ import {
   DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
+  ListObjectVersionsCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3"
@@ -35,6 +37,9 @@ export type MediaObjectHead = {
   metadata: Record<string, string>
 }
 
+/** A key/size pair from `list`; the key never leaves the server. */
+export type ListedStorageObject = { key: string; byteSize: number }
+
 export type SignedStagingPut = {
   url: string
   headers: Record<string, string>
@@ -63,6 +68,14 @@ export interface MediaStorage {
     intentToken: string
   }): Promise<SignedStagingPut>
   head(bucket: MediaBucket, key: string): Promise<MediaObjectHead | null>
+  /**
+   * Lists object keys under a prefix, for reconciliation only (§9.6 item 2357).
+   *
+   * It returns at most `limit` objects; a caller that gets exactly `limit` back
+   * must treat absence as unproven (`truncated`) rather than conclude a key is
+   * missing. Nothing in a request path calls this.
+   */
+  list(bucket: MediaBucket, options?: { prefix?: string; limit?: number }): Promise<ListedStorageObject[]>
   read(bucket: MediaBucket, key: string, options: { maxBytes: number }): Promise<Buffer>
   put(
     bucket: MediaBucket,
@@ -72,6 +85,14 @@ export interface MediaStorage {
     metadata?: Record<string, string>
   ): Promise<void>
   remove(bucket: MediaBucket, key: string): Promise<void>
+  /**
+   * Erasure: remove the key **and every stored version of it**, then answer how
+   * many versions went (§8.7.3 K). On a versioned bucket a plain `remove` only
+   * writes a delete marker, so the bytes stay readable to anyone holding a
+   * version id — a customer's photograph must not be recoverable that way.
+   * Idempotent: a key that is already gone answers `0`.
+   */
+  purge(bucket: MediaBucket, key: string): Promise<number>
 }
 
 export type PrivateStorageConfig = {
@@ -166,6 +187,29 @@ export function createR2MediaStorage(config: PrivateStorageConfig): MediaStorage
       }
     },
 
+    async list(bucket, { prefix, limit = 5000 } = {}) {
+      const objects: ListedStorageObject[] = []
+      let token: string | undefined
+      do {
+        const page = await clientForBucket(bucket).send(
+          new ListObjectsV2Command({
+            Bucket: bucketFor(bucket),
+            Prefix: prefix,
+            ContinuationToken: token,
+            MaxKeys: Math.min(1000, Math.max(limit - objects.length, 1)),
+          })
+        )
+        for (const item of page.Contents ?? []) {
+          if (!item.Key) continue
+          objects.push({ key: item.Key, byteSize: Number(item.Size ?? 0) })
+          if (objects.length >= limit) break
+        }
+        token = page.IsTruncated ? page.NextContinuationToken : undefined
+      } while (token && objects.length < limit)
+
+      return objects
+    },
+
     async read(bucket, key, { maxBytes }) {
       const response = await clientForBucket(bucket).send(
         new GetObjectCommand({ Bucket: bucketFor(bucket), Key: key })
@@ -201,6 +245,53 @@ export function createR2MediaStorage(config: PrivateStorageConfig): MediaStorage
       await clientForBucket(bucket).send(
         new DeleteObjectCommand({ Bucket: bucketFor(bucket), Key: key })
       )
+    },
+
+    /**
+     * Delete markers and versions, not just the live object.
+     *
+     * `ListObjectVersions` is the only listing that sees a versioned bucket's
+     * history; on an unversioned bucket it comes back empty and the plain delete
+     * is the whole job. Both paths are idempotent, so a retry after a partial
+     * purge finishes the rest.
+     */
+    async purge(bucket, key) {
+      const client = clientForBucket(bucket)
+      const versions: string[] = []
+      let keyMarker: string | undefined
+      let versionIdMarker: string | undefined
+
+      do {
+        const page = await client.send(
+          new ListObjectVersionsCommand({
+            Bucket: bucketFor(bucket),
+            // Prefix is not exact-match, so the key is re-checked below.
+            Prefix: key,
+            KeyMarker: keyMarker,
+            VersionIdMarker: versionIdMarker,
+          })
+        )
+        for (const entry of [...(page.Versions ?? []), ...(page.DeleteMarkers ?? [])]) {
+          if (entry.Key !== key || !entry.VersionId) continue
+          versions.push(entry.VersionId)
+        }
+        const truncated = page.IsTruncated === true && Boolean(page.NextKeyMarker)
+        keyMarker = truncated ? page.NextKeyMarker : undefined
+        versionIdMarker = truncated ? page.NextVersionIdMarker : undefined
+        if (!truncated) break
+      } while (keyMarker)
+
+      if (versions.length === 0) {
+        await client.send(new DeleteObjectCommand({ Bucket: bucketFor(bucket), Key: key }))
+        return 0
+      }
+
+      for (const versionId of versions) {
+        await client.send(
+          new DeleteObjectCommand({ Bucket: bucketFor(bucket), Key: key, VersionId: versionId })
+        )
+      }
+      return versions.length
     },
   }
 }
