@@ -2,9 +2,11 @@ import {
   StepResponse,
   createStep,
   createWorkflow,
+  transform,
   WorkflowResponse,
 } from "@medusajs/framework/workflows-sdk"
 import { MedusaError } from "@medusajs/framework/utils"
+import { emitEventStep } from "@medusajs/medusa/core-flows"
 
 import {
   CreateCommissionInputSchema,
@@ -12,6 +14,7 @@ import {
 } from "@forma/contracts/commission"
 
 import { resolveCommissions } from "../../lib/commissions/container"
+import { COMMISSION_STATUS_CHANGED_EVENT } from "../../lib/commissions/notifications/policy"
 import type {
   CommissionActor,
   CommissionRow,
@@ -103,6 +106,18 @@ export const createCommissionWorkflow = createWorkflow(
   (input: CreateCommissionWorkflowInput) => {
     validateBriefStep(input)
     const commission = createCommissionStep(input)
+
+    // The "we have your brief" email. `emitEventStep` releases the event only
+    // after this workflow commits, so a compensated draft never announces
+    // itself (§9.6).
+    const statusEvent = transform({ commission }, ({ commission }) => ({
+      commission_id: commission.id,
+      from_status: null,
+      to_status: "brief_received",
+      revision: commission.aggregate_version,
+    }))
+    emitEventStep({ eventName: COMMISSION_STATUS_CHANGED_EVENT, data: statusEvent })
+
     return new WorkflowResponse(commission)
   }
 )

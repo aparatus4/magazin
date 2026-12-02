@@ -7,6 +7,28 @@ export function isPlaceholderValue(value: string | undefined): boolean {
   return typeof value === "string" && PLACEHOLDER_PATTERN.test(value)
 }
 
+/**
+ * Whether the Resend notification provider will be registered at boot.
+ *
+ * The one rule, used by `medusa-config.ts` (registration) and by the commission
+ * notification subscriber (which must skip, not enqueue a doomed send, while the
+ * transport is absent). A live key beside a placeholder sender is *not*
+ * configured — the provider is never registered, so an `email` notification
+ * would answer "could not find a notification provider" instead of sending.
+ */
+export type EmailTransportEnv = {
+  RESEND_API_KEY?: string | undefined
+  RESEND_FROM?: string | undefined
+}
+
+export function isEmailTransportConfigured(env: EmailTransportEnv): boolean {
+  const key = env.RESEND_API_KEY?.trim()
+  const from = env.RESEND_FROM?.trim()
+
+  return Boolean(key && from && !isPlaceholderValue(key) && !isPlaceholderValue(from))
+}
+
+
 const isOrigin = (value: string) => {
   if (!value || value === "*" || value === "null") return false
 

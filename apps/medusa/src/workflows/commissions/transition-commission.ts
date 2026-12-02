@@ -2,9 +2,11 @@ import {
   StepResponse,
   createStep,
   createWorkflow,
+  transform,
   WorkflowResponse,
 } from "@medusajs/framework/workflows-sdk"
 import { MedusaError } from "@medusajs/framework/utils"
+import { emitEventStep } from "@medusajs/medusa/core-flows"
 
 import {
   CommissionStatusSchema,
@@ -13,6 +15,7 @@ import {
 } from "@forma/contracts/commission"
 
 import { resolveCommissions } from "../../lib/commissions/container"
+import { COMMISSION_STATUS_CHANGED_EVENT } from "../../lib/commissions/notifications/policy"
 import type {
   CommissionActor,
   CommissionEventRow,
@@ -87,6 +90,18 @@ export const transitionCommissionWorkflow = createWorkflow(
   (input: TransitionCommissionWorkflowInput) => {
     guardInputStep(input)
     const result = transitionStep(input)
+
+    // §9.6's stage emails. The event names the exact edge and the commission's
+    // post-transition `aggregate_version`, which is what the subscriber uses as
+    // the deduplication revision. `emitEventStep` fires only after commit.
+    const statusEvent = transform({ result }, ({ result }) => ({
+      commission_id: result.commission.id,
+      from_status: result.event.from_status,
+      to_status: result.event.to_status,
+      revision: result.event.aggregate_version,
+    }))
+    emitEventStep({ eventName: COMMISSION_STATUS_CHANGED_EVENT, data: statusEvent })
+
     return new WorkflowResponse(result)
   }
 )

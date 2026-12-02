@@ -2,6 +2,7 @@ import { defineConfig, loadEnv } from "@medusajs/framework/utils"
 
 import {
   assertRuntimeEnv,
+  isEmailTransportConfigured,
   isMedusaBuildCommand,
   isPlaceholderValue,
   readRuntimeEnv,
@@ -101,12 +102,9 @@ if (
 const resendApiKey = env.RESEND_API_KEY
 const resendFrom = env.RESEND_FROM
 
-if (
-  resendApiKey &&
-  resendFrom &&
-  !isPlaceholderValue(resendApiKey) &&
-  !isPlaceholderValue(resendFrom)
-) {
+// One rule, shared with the commission notification subscriber: a live key
+// beside a placeholder sender is not a configured transport.
+if (resendApiKey && resendFrom && isEmailTransportConfigured(env)) {
   modules.push({
     resolve: "@medusajs/medusa/notification",
     options: {
