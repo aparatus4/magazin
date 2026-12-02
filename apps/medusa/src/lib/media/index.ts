@@ -2,6 +2,7 @@ import type { MedusaContainer } from "@medusajs/framework/types"
 import { MedusaError } from "@medusajs/framework/utils"
 
 import { createBullMediaQueue, DEFAULT_MEDIA_QUEUE_NAME, type MediaQueue } from "./queue"
+import { parseResultKeyring, type ResultKeyring } from "./result-auth"
 import { createR2MediaStorage, type MediaStorage } from "./storage"
 import { isPlaceholderValue } from "../env"
 
@@ -148,6 +149,23 @@ export function resolveMediaQueue(container: MedusaContainer): MediaQueue {
     cache.queue = createBullMediaQueue({ redisUrl: config.redisUrl, queueName: config.queueName })
   }
   return cache.queue
+}
+
+/**
+ * The worker's result-keyring (`kid=secret[,kid=secret]`).
+ *
+ * Fail closed and never echo a value: a missing or malformed keyring throws
+ * `MEDIA_NOT_CONFIGURED`, which the route answers as a 503 — the sink must not
+ * accept an unsigned result just because the deployment forgot the secret, and
+ * the worker's own retry is what recovers once the secret is in place.
+ */
+export function resolveMediaResultKeyring(): ResultKeyring {
+  const raw = process.env.MEDIA_RESULT_KEYS?.trim()
+  if (!raw || isPlaceholderValue(raw)) notConfigured("missing MEDIA_RESULT_KEYS")
+  const { keyring, issues } = parseResultKeyring(raw)
+  if (issues.length > 0) notConfigured(`invalid MEDIA_RESULT_KEYS (${issues.join("; ")})`)
+  if (keyring.size === 0) notConfigured("missing MEDIA_RESULT_KEYS")
+  return keyring
 }
 
 export function resolveIntentSecret(container: MedusaContainer): string {

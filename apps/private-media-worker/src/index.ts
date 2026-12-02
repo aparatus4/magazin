@@ -3,6 +3,7 @@ import { startMediaWorker } from "./consumer.ts"
 import type { ProcessDeps } from "./consumer.ts"
 import { logEvent } from "./log.ts"
 import { createQuarantineStore } from "./quarantine-store.ts"
+import { createResultClient } from "./result-client.ts"
 import { probeImageSandbox, runImageSandbox } from "./sandbox/adapter.ts"
 import { createClamdScanner } from "./scanner.ts"
 
@@ -52,7 +53,15 @@ async function main(): Promise<void> {
     return
   }
 
+  const resultClient = createResultClient({
+    url: env.MEDUSA_RESULT_URL,
+    keyId: env.MEDIA_RESULT_KEY_ID,
+    secret: env.MEDIA_RESULT_SECRET,
+    timeoutMs: env.MEDIA_RESULT_TIMEOUT_MS,
+  })
+
   const deps: ProcessDeps = {
+    deliver: (result) => resultClient.deliver(result),
     store: createQuarantineStore({
       endpoint: env.R2_PRIVATE_ENDPOINT,
       region: env.R2_PRIVATE_REGION,
@@ -70,6 +79,8 @@ async function main(): Promise<void> {
     queue: env.QUEUE_NAME,
     concurrency: env.WORKER_CONCURRENCY,
     node_env: env.NODE_ENV,
+    // The key id, never the secret: it is what Medusa's keyring is looked up by.
+    result_key_id: env.MEDIA_RESULT_KEY_ID,
   })
 
   let shuttingDown = false

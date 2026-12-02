@@ -114,6 +114,13 @@ export const RuntimeEnvSchema = z
     R2_DOWNLOAD_SIGNER_SECRET_ACCESS_KEY: optionalString,
     UPLOAD_INTENT_SECRET: secret,
 
+    /**
+     * The private-media worker's result keyring: `kid=secret[,kid=secret]`.
+     * Two entries are a rotation without an outage. Validated structurally by
+     * `lib/media/result-auth.ts`, which refuses a short secret or a bad key id.
+     */
+    MEDIA_RESULT_KEYS: z.preprocess(emptyToUndefined, z.string().trim().min(1).optional()),
+
     RESEND_API_KEY: optionalString,
     RESEND_FROM: optionalString,
   })
@@ -162,6 +169,7 @@ const PRODUCTION_REQUIRED = [
   "R2_PUBLIC_URL",
   "RESEND_API_KEY",
   "RESEND_FROM",
+  "MEDIA_RESULT_KEYS",
 ] as const
 
 /**

@@ -15,6 +15,7 @@ import {
 import type { ImageFormat } from "./image-limits.ts"
 import { assertImageKeyExtension, assertObjectKey } from "./keys.ts"
 import { logEvent } from "./log.ts"
+import { ResultDeliveryError } from "./result-client.ts"
 import type { QuarantineStore } from "./quarantine-store.ts"
 import {
   MEDIA_RESULT_SCHEMA_VERSION,
@@ -59,6 +60,13 @@ export type ProcessDeps = {
   store: QuarantineStore
   scanner: Scanner
   sandbox: ImageSandbox
+  /**
+   * Delivery of the finished document to Medusa's internal sink. Optional so the
+   * pipeline stays unit-testable without a server; the real runtime always wires
+   * it, and a failure is a failed job (the asset stays `processing` and the
+   * expiry sweep resolves it) rather than a silent skipped result.
+   */
+  deliver?: (result: MediaResult) => Promise<unknown>
   now?: () => Date
 }
 
@@ -214,6 +222,24 @@ export function startMediaWorker(env: WorkerEnv, deps: ProcessDeps): MediaWorker
           retryable: result.retryable,
           duration_ms: duration,
         })
+      }
+
+      // The result reaches Medusa before the job counts as done. A refusal is
+      // final (the code is logged and the job fails); a delivery failure is
+      // retried inside the client, then surfaced as a failed job — the asset
+      // stays `processing` and the expiry sweep resolves it.
+      if (deps.deliver) {
+        try {
+          await deps.deliver(result)
+        } catch (error) {
+          logEvent("error", "job.result_undelivered", {
+            job_id: result.job_id,
+            asset_id: result.asset_id,
+            code: error instanceof ResultDeliveryError ? error.code : "DELIVERY_FAILED",
+            retryable: error instanceof ResultDeliveryError ? error.retryable : true,
+          })
+          throw error
+        }
       }
 
       return result

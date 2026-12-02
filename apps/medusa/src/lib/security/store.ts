@@ -610,6 +610,30 @@ function decode(value: string | null): IdempotencyRecord | null {
   }
 }
 
+/**
+ * Single-use claim for a signed worker request's nonce (§8.7.3 E9).
+ *
+ * Fails **closed**, unlike the token buckets: a nonce this process cannot
+ * remember is not a nonce, and replay protection is the whole point of it. When
+ * Redis is down, Medusa's workflow engine is down too — nothing is refused here
+ * that could have run. With no Redis configured at all (a CLI or a unit test)
+ * the in-process store is authoritative for that process and answers normally.
+ */
+export async function claimReplayNonce(input: {
+  namespace: string
+  nonce: string
+  ttlMs: number
+}): Promise<"claimed" | "replayed" | "unavailable"> {
+  const key = `security:nonce:${input.namespace}:${input.nonce}`
+  try {
+    const claimed = await runStrict((target) => target.claim(key, input.nonce, input.ttlMs))
+    return claimed ? "claimed" : "replayed"
+  } catch {
+    degraded("SECURITY_STORE_UNAVAILABLE")
+    return "unavailable"
+  }
+}
+
 /** Test seam: closes the cached client so a verifier can start clean. */
 export async function resetSecurityStoreForTesting(): Promise<void> {
   const current = store

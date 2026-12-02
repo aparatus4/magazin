@@ -8,6 +8,9 @@ const assert = require("node:assert/strict")
 const { createHash } = require("node:crypto")
 const { test, describe } = require("node:test")
 
+const { readFileSync } = require("node:fs")
+const { join } = require("node:path")
+
 const {
   COMMISSION_STATUSES,
   COMMISSION_TERMINAL_STATUSES,
@@ -29,7 +32,20 @@ const {
   PRIVATE_OBJECT_KEY_PATTERN,
   canonicalJson,
   MAX_SOURCE_BYTE_SIZE,
+  MEDIA_RESULT_SCHEMA_VERSION,
+  MediaResultSchema,
+  MEDIA_REJECTION_REASONS,
 } = require("../dist/commission.js")
+
+/**
+ * One fixture, two schemas: the worker validates the same document from its own
+ * package (`apps/private-media-worker/src/result.ts`) because its image ships
+ * without the workspace packages. Both suites read this file, so an edit to one
+ * half that the other cannot accept fails a test instead of a live upload.
+ */
+const mediaResultFixture = JSON.parse(
+  readFileSync(join(__dirname, "fixtures", "media-result.json"), "utf8")
+)
 
 describe("state machine", () => {
   test("declares the exact status tuple", () => {
@@ -390,6 +406,73 @@ describe("media queue job", () => {
     )
     assert.equal(PRIVATE_OBJECT_KEY_PATTERN.test(job.object_key.replace("QrStUv.png", "short.png")), false)
     assert.equal(PRIVATE_OBJECT_KEY_PATTERN.test(job.object_key.replace(".png", ".gif")), false)
+  })
+})
+
+describe("worker media result", () => {
+  test("accepts the shared normalized fixture", () => {
+    const parsed = MediaResultSchema.safeParse(mediaResultFixture.normalized)
+    assert.ok(parsed.success, parsed.success ? "" : JSON.stringify(parsed.error.issues))
+    assert.equal(parsed.data.result, "normalized")
+    assert.equal(parsed.data.schema_version, MEDIA_RESULT_SCHEMA_VERSION)
+  })
+
+  test("accepts the shared rejection fixture", () => {
+    const parsed = MediaResultSchema.safeParse(mediaResultFixture.rejected)
+    assert.ok(parsed.success, parsed.success ? "" : JSON.stringify(parsed.error.issues))
+    assert.equal(parsed.data.retryable, false)
+  })
+
+  test("refuses a bumped schema version and an unknown field", () => {
+    assert.equal(
+      MediaResultSchema.safeParse({ ...mediaResultFixture.normalized, schema_version: 2 }).success,
+      false
+    )
+    assert.equal(
+      MediaResultSchema.safeParse({ ...mediaResultFixture.normalized, object_key: "v1/x" }).success,
+      false
+    )
+    // A key is exactly what the worker must never send.
+    assert.equal(
+      MediaResultSchema.safeParse({ ...mediaResultFixture.rejected, object_key: "v1/x" }).success,
+      false
+    )
+  })
+
+  test("refuses a malformed digest, a zero dimension and an unknown reason", () => {
+    const bad = [
+      { ...mediaResultFixture.normalized, input_sha256: "not-a-digest" },
+      { ...mediaResultFixture.normalized, source: { ...mediaResultFixture.normalized.source, width: 0 } },
+      { ...mediaResultFixture.normalized, preview: { ...mediaResultFixture.normalized.preview, format: "png" } },
+      { ...mediaResultFixture.rejected, reason: "E_NOPE" },
+      { ...mediaResultFixture.rejected, retryable: "no" },
+      { ...mediaResultFixture.normalized, kind: "final_boss" },
+    ]
+    for (const candidate of bad) {
+      assert.equal(MediaResultSchema.safeParse(candidate).success, false, JSON.stringify(candidate))
+    }
+  })
+
+  test("the reason list is the worker's list, not a second one", () => {
+    assert.deepEqual(MEDIA_REJECTION_REASONS, [
+      "E_JOB",
+      "E_KEY",
+      "E_SIZE",
+      "E_STORE",
+      "E_CHECKSUM",
+      "E_MAGIC",
+      "E_MIME",
+      "E_ANIMATED",
+      "E_PIXELS",
+      "E_DECODE",
+      "E_GEOMETRY",
+      "E_SCAN",
+      "E_INFECTED",
+      "E_SCAN_TIMEOUT",
+      "E_TIMEOUT",
+      "E_OUTPUT",
+      "E_RESULT",
+    ])
   })
 })
 

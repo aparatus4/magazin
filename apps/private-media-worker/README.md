@@ -71,6 +71,10 @@ Read once at boot; production refuses plaintext Redis. Values are never logged.
 | `R2_WORKER_ACCESS_KEY_ID` / `R2_WORKER_SECRET_ACCESS_KEY` | yes | read-only quarantine credential |
 | `CLAMAV_HOST` / `CLAMAV_PORT` | no | default `127.0.0.1:3310` |
 | `CLAMAV_TIMEOUT_MS` | no | default 10 000, max 30 000 |
+| `MEDUSA_RESULT_URL` | yes | the sink, `…/internal/custom/media/results`; https, or http on loopback |
+| `MEDIA_RESULT_KEY_ID` | yes | 1–32 of `A-Za-z0-9_-`; Medusa holds the keyring |
+| `MEDIA_RESULT_SECRET` | yes | ≥32 characters, no whitespace; never logged |
+| `MEDIA_RESULT_TIMEOUT_MS` | no | default 10 000, max 30 000 |
 
 Boot is fail-closed: invalid config, an unreachable `clamd`, or a failed decoder
 probe stops the process before it consumes a single job.
@@ -86,6 +90,17 @@ pnpm --filter @forma/private-media-worker dev       # or: start, from dist
 
 `Dockerfile` builds a two-stage image that runs as UID 10001. Mount a tmpfs at
 `/tmp` (noexec, nosuid, ~768 MB) and keep the root filesystem read-only.
+
+## Result delivery
+
+Every finished document is POSTed to Medusa's internal sink before the job counts
+as done: HMAC-SHA256 over the exact body bytes plus key id, epoch-ms timestamp and
+a single-use nonce (`src/result-client.ts`). A `409 RESULT_REPLAYED` means an
+earlier attempt landed and its answer was lost, so it counts as success; a 4xx is
+final and fails the job; a 5xx, a timeout or a network error is retried three
+times with a fresh nonce each time. The worker never sends a key, a URL or bytes,
+and a delivery failure leaves the asset in `processing` for the expiry sweep —
+never silently `available`.
 
 ## Tests
 

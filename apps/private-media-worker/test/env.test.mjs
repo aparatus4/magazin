@@ -9,6 +9,9 @@ const base = {
   R2_UPLOAD_QUARANTINE_BUCKET: "forma-upload-quarantine",
   R2_WORKER_ACCESS_KEY_ID: "worker-key",
   R2_WORKER_SECRET_ACCESS_KEY: "worker-secret-value",
+  MEDUSA_RESULT_URL: "https://api.forma.test/internal/custom/media/results",
+  MEDIA_RESULT_KEY_ID: "worker-2026-12",
+  MEDIA_RESULT_SECRET: "0123456789abcdef0123456789abcdef",
 }
 
 const expectIssues = (env) => {
@@ -75,6 +78,31 @@ test("production requires TLS to Redis", () => {
   assert.ok(issues?.some((issue) => issue.startsWith("REDIS_URL")))
   const ok = parseWorkerEnv({ ...base, NODE_ENV: "production", REDIS_URL: "rediss://default:pw@host:6379" })
   assert.equal(ok.NODE_ENV, "production")
+})
+
+test("the result sink accepts loopback http and refuses a remote one", () => {
+  // A local Medusa over plain http is the same allowance the upload contract
+  // makes for a presigned PUT; a remote http sink would carry a signature over
+  // the wire in clear text.
+  for (const url of [
+    "http://127.0.0.1:9000/internal/custom/media/results",
+    "http://localhost:9000/internal/custom/media/results",
+  ]) {
+    assert.equal(parseWorkerEnv({ ...base, MEDUSA_RESULT_URL: url }).MEDUSA_RESULT_URL, url)
+  }
+  assert.ok(expectIssues({ ...base, MEDUSA_RESULT_URL: "http://api.forma.test/x" }))
+  assert.ok(expectIssues({ ...base, MEDUSA_RESULT_URL: "ftp://api.forma.test/x" }))
+})
+
+test("the result key is validated and never echoed", () => {
+  assert.ok(expectIssues({ ...base, MEDIA_RESULT_KEY_ID: "has space" }))
+  assert.ok(expectIssues({ ...base, MEDIA_RESULT_SECRET: "too-short" }))
+  assert.ok(expectIssues({ ...base, MEDIA_RESULT_SECRET: "has whitespace inside the secret value ok" }))
+
+  const issues = expectIssues({ ...base, MEDIA_RESULT_SECRET: "short" })
+  assert.ok(issues?.some((issue) => issue.startsWith("MEDIA_RESULT_SECRET")))
+  assert.ok(!issues.join(" ").includes("too-short"), "the value must not leak into the message")
+  assert.equal(parseWorkerEnv(base).MEDIA_RESULT_TIMEOUT_MS, 10_000)
 })
 
 test("unrelated variables are ignored rather than rejected", () => {

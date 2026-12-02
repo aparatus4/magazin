@@ -502,3 +502,171 @@ export type CommissionUploadIntent = z.infer<
   typeof CommissionUploadIntentSchema
 >
 export type UploadIntentDto = z.infer<typeof UploadIntentDtoSchema>
+
+/* ------------------------------------------------------------------------- *
+ * Worker → Medusa media result (§8.7.3 E9, §9.6)
+ * ------------------------------------------------------------------------- */
+
+/**
+ * The worker emits one small, versioned document per job — never a path, a
+ * bucket, an object key, a signed URL or image bytes.
+ *
+ * This is the consumer-side authority. The worker ships as its own image without
+ * the workspace packages, so it validates the same shape from a local copy
+ * (`apps/private-media-worker/src/result.ts`). The two halves are held together
+ * by a shared fixture that both test suites must accept — a one-sided edit fails
+ * a test instead of a live upload.
+ *
+ * The accepted object key is deliberately absent: Medusa already owns the
+ * quarantine key and derives the accepted key from its own row, so a compromised
+ * worker cannot point a delivery at another asset's object.
+ */
+export const MEDIA_RESULT_SCHEMA_VERSION = 1
+
+/** Internal sink for the worker; the origin comes from configuration. */
+export const MEDIA_RESULT_PATH = "/internal/custom/media/results"
+
+/** Signed request shape shared by the worker's client and the Medusa route. */
+export const MEDIA_RESULT_SIGNATURE_PREFIX = "forma-media-result.v1"
+/** ±5 minutes of clock skew, after which a signed request is refused. */
+export const MEDIA_RESULT_SIGNATURE_TOLERANCE_MS = 5 * 60 * 1000
+/** The request is this small by construction; the route cap is slightly larger. */
+export const MEDIA_RESULT_MAX_BYTES = 8 * 1024
+export const MEDIA_RESULT_BODY_LIMIT = "16kb"
+
+/** Header names the worker sets and the route reads. */
+export const MEDIA_RESULT_HEADERS = Object.freeze({
+  keyId: "x-forma-key-id",
+  timestamp: "x-forma-timestamp",
+  nonce: "x-forma-nonce",
+  signature: "x-forma-signature",
+})
+
+/** Stable refusal codes; the worker treats all but `REPLAYED` as terminal. */
+export const MEDIA_RESULT_CODES = [
+  "RESULT_AUTH_MISSING",
+  "RESULT_KEY_UNKNOWN",
+  "RESULT_TIMESTAMP_INVALID",
+  "RESULT_SIGNATURE_INVALID",
+  "RESULT_REPLAYED",
+  "INVALID_RESULT",
+  "ASSET_NOT_FOUND",
+  "ASSET_GONE",
+  "WORKER_RESULT_STALE",
+  "WORKER_RESULT_HASH_MISMATCH",
+  "WORKER_RESULT_INCOMPLETE",
+  "WORKER_RESULT_CONFLICT",
+] as const
+
+/**
+ * Why a file did not become deliverable. The worker's own list; a new reason
+ * must be added on both sides in the same change.
+ */
+export const MEDIA_REJECTION_REASONS = [
+  "E_JOB",
+  "E_KEY",
+  "E_SIZE",
+  "E_STORE",
+  "E_CHECKSUM",
+  "E_MAGIC",
+  "E_MIME",
+  "E_ANIMATED",
+  "E_PIXELS",
+  "E_DECODE",
+  "E_GEOMETRY",
+  "E_SCAN",
+  "E_INFECTED",
+  "E_SCAN_TIMEOUT",
+  "E_TIMEOUT",
+  "E_OUTPUT",
+  "E_RESULT",
+] as const
+export const MediaRejectionReasonSchema = z.enum(MEDIA_REJECTION_REASONS)
+export type MediaRejectionReason = z.infer<typeof MediaRejectionReasonSchema>
+
+/** Infrastructure, not the file: worth one more attempt. */
+export const MEDIA_RETRYABLE_REJECTION_REASONS = [
+  "E_STORE",
+  "E_SCAN",
+  "E_SCAN_TIMEOUT",
+  "E_TIMEOUT",
+] as const
+
+const hex64 = z.string().regex(/^[a-f0-9]{64}$/)
+const normalizerVersion = z.string().regex(/^\d+\.\d+\.\d+$/)
+
+/** Raster formats by name — the worker's own vocabulary, not MIME types. */
+export const MEDIA_IMAGE_FORMATS = ["jpeg", "png", "webp"] as const
+export const MediaImageFormatSchema = z.enum(MEDIA_IMAGE_FORMATS)
+
+export const MediaSourceImageSchema = z
+  .object({
+    format: MediaImageFormatSchema,
+    width: z.number().int().positive(),
+    height: z.number().int().positive(),
+    bytes: z.number().int().positive(),
+  })
+  .strict()
+
+export const MediaPreviewImageSchema = z
+  .object({
+    format: z.literal("webp"),
+    width: z.number().int().positive(),
+    height: z.number().int().positive(),
+    bytes: z.number().int().positive(),
+    sha256: hex64,
+  })
+  .strict()
+
+export const MediaNormalizedResultSchema = z
+  .object({
+    schema_version: z.literal(MEDIA_RESULT_SCHEMA_VERSION),
+    result: z.literal("normalized"),
+    job_id: z.string().uuid(),
+    asset_id: z.string().min(1).max(128),
+    kind: MediaQueueJobKindSchema,
+    input_sha256: hex64,
+    normalizer_version: normalizerVersion,
+    scan: z.literal("clean"),
+    source: MediaSourceImageSchema,
+    preview: MediaPreviewImageSchema,
+    exif_stripped: z.literal(true),
+    normalized_at: z.string().datetime(),
+  })
+  .strict()
+
+export const MediaRejectedResultSchema = z
+  .object({
+    schema_version: z.literal(MEDIA_RESULT_SCHEMA_VERSION),
+    result: z.literal("rejected"),
+    job_id: z.string().max(128).nullable(),
+    asset_id: z.string().max(128).nullable(),
+    kind: MediaQueueJobKindSchema.nullable(),
+    input_sha256: hex64.nullable(),
+    reason: MediaRejectionReasonSchema,
+    retryable: z.boolean(),
+    normalizer_version: normalizerVersion,
+    rejected_at: z.string().datetime(),
+  })
+  .strict()
+
+export const MediaResultSchema = z.discriminatedUnion("result", [
+  MediaNormalizedResultSchema,
+  MediaRejectedResultSchema,
+])
+
+export type MediaResult = z.infer<typeof MediaResultSchema>
+export type MediaNormalizedResult = z.infer<typeof MediaNormalizedResultSchema>
+export type MediaRejectedResult = z.infer<typeof MediaRejectedResultSchema>
+
+/** 200 body: what the sink recorded, never the object key or a hash. */
+export const MediaResultReceiptSchema = z
+  .object({
+    asset_id: z.string().min(1).max(128),
+    state: CommissionAssetStateSchema,
+    outcome: z.enum(["normalized", "rejected"]),
+    replayed: z.boolean(),
+  })
+  .strict()
+
+export type MediaResultReceipt = z.infer<typeof MediaResultReceiptSchema>

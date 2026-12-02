@@ -37,6 +37,17 @@ const RETENTION_ACTOR: CommissionActor = {
   roles: [],
 }
 
+/**
+ * The private-media worker: no session, no roles, identified by the signed
+ * request that carried its result. Recorded on the scan audit rows so a swab of
+ * the trail says which side decided a file was clean.
+ */
+export const MEDIA_WORKER_ACTOR: CommissionActor = {
+  kind: "worker",
+  id: "private-media-worker",
+  roles: [],
+}
+
 /* ------------------------------------------------------------------------- *
  * Row shapes
  *
@@ -2147,9 +2158,44 @@ class CommissionsModuleService extends MedusaService({
     const asset = await this.retrieveAssetOrThrow(input.asset_id, context)
     if (asset.state === "deleted") conflict("ASSET_DELETED")
 
+    // One writer, and only from `processing`. A result for an asset that already
+    // reached a decision is a replay (same evidence) or a contradiction; writing
+    // it again would let a second, different verdict overwrite the first.
+    if (asset.state === "available" || asset.state === "rejected") {
+      const sameOutcome =
+        (asset.state === "available" && input.outcome === "clean") ||
+        (asset.state === "rejected" && input.outcome !== "clean")
+      const sameEvidence = !input.sha256 || !asset.sha256 || input.sha256 === asset.sha256
+      if (sameOutcome && sameEvidence) return asset
+      conflict("WORKER_RESULT_CONFLICT")
+    }
+    if (asset.state !== "processing") conflict("WORKER_RESULT_STALE")
+
+    const commission = await this.retrieveCommissionOrThrow(asset.commission_id, context)
+    const audit = async (rule: string, note: string, context: Context<EntityManager>) =>
+      await this.appendEvent_(
+        {
+          commission_id: commission.id,
+          rule,
+          fromStatus: null,
+          toStatus: null,
+          actor: MEDIA_WORKER_ACTOR,
+          aggregateVersion: commission.aggregate_version,
+          proofRevision: commission.proof_revision,
+          message: null,
+          privateNote: note,
+        },
+        context
+      )
+
     if (input.outcome === "clean") {
       if (!input.sha256 || !input.byte_size || !input.object_key) {
         conflict("WORKER_RESULT_INCOMPLETE")
+      }
+      // The measured digest replaces the browser's claim; a worker that scanned
+      // different bytes cannot settle this asset.
+      if (asset.sha256 && asset.sha256 !== input.sha256) {
+        conflict("WORKER_RESULT_HASH_MISMATCH")
       }
       const [updated] = await this.commissionAssetRepository_.update(
         [
@@ -2169,6 +2215,11 @@ class CommissionsModuleService extends MedusaService({
         ],
         context
       )
+      await audit(
+        "asset_scan_clean",
+        `worker: ${asset.role} asset ${asset.public_asset_id} scanned clean (${input.byte_size} bytes)`,
+        context
+      )
       return updated
     }
 
@@ -2184,6 +2235,11 @@ class CommissionsModuleService extends MedusaService({
           },
         },
       ],
+      context
+    )
+    await audit(
+      "asset_scan_rejected",
+      `worker: ${asset.role} asset ${asset.public_asset_id} rejected (${input.reason_code ?? input.outcome})`,
       context
     )
     return updated

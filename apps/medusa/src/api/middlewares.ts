@@ -1,5 +1,7 @@
 import { authenticate, defineMiddlewares } from "@medusajs/framework/http"
 
+import { MEDIA_RESULT_BODY_LIMIT } from "@forma/contracts/commission"
+
 import { ADMIN_BODY_LIMITS, STAFF_ROUTE_ROLES } from "../lib/staff-access/policy"
 import { requireRole } from "../lib/staff-access/require-role"
 import {
@@ -188,10 +190,35 @@ export const COMMISSION_BODY_PARSER_ROUTES = [
   bodyParser: { sizeLimit: string }
 }>
 
+/**
+ * The private-media worker's result sink.
+ *
+ * No session, no role, no CORS: the request is server-to-server and proves
+ * itself with an HMAC over the raw body (`lib/media/result-auth.ts`), so adding
+ * `authenticate()` here would be the wrong guard. The body cap is the only
+ * middleware-level rule — the handler reads `req.rawBody`, which the framework's
+ * JSON parser keeps for exactly this kind of signature check.
+ */
+export const MEDIA_RESULT_BODY_PARSER_ROUTES = [
+  {
+    matcher: /^\/internal\/custom\/media\/results(?:\/+)?$/i,
+    methods: ["POST"],
+    // `preserveRawBody` is what puts the exact bytes on `req.rawBody`; without
+    // it the signature can only be checked over a re-serialised object, which is
+    // not the thing the worker signed.
+    bodyParser: { sizeLimit: MEDIA_RESULT_BODY_LIMIT, preserveRawBody: true },
+  },
+] satisfies Array<{
+  matcher: RegExp
+  methods: ("POST" | "GET" | "PUT" | "PATCH" | "DELETE" | "OPTIONS" | "HEAD" | "ALL" | "USE")[]
+  bodyParser: { sizeLimit: string; preserveRawBody?: boolean }
+}>
+
 export default defineMiddlewares({
   routes: [
     ...COMMISSION_BODY_PARSER_ROUTES,
     ...COMMISSION_ADMIN_BODY_PARSER_ROUTES,
+    ...MEDIA_RESULT_BODY_PARSER_ROUTES,
     {
       matcher: COMMISSION_STORE_ROUTE_MATCHER,
       middlewares: [
