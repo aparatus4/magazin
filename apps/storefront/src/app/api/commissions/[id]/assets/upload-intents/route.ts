@@ -5,6 +5,7 @@ import { createUploadIntent } from "@/lib/commissions/api";
 import {
   MAX_UPLOAD_BYTES,
   MAX_UPLOAD_FILENAME,
+  PORTRAIT_MARKETING_CONSENT_VERSION,
 } from "@/lib/commissions/policy";
 import { MutationRejectedError } from "@/lib/security/policy";
 import { guardMutation } from "@/lib/security/request";
@@ -29,6 +30,12 @@ const BodySchema = z
     display_filename: z.string().trim().min(1).max(MAX_UPLOAD_FILENAME),
     claimed_byte_size: z.number().int().positive().max(MAX_UPLOAD_BYTES),
     consent_version: z.string().trim().min(1).max(32),
+    /**
+     * A checkbox, not a version: the browser never chooses which consent text
+     * it is agreeing to. The version attached here is the one this deployment
+     * rendered, and Medusa refuses it if it does not recognise it.
+     */
+    marketing_consent: z.boolean().optional(),
   })
   .strict();
 
@@ -73,6 +80,9 @@ export async function POST(
     display_filename: parsed.data.display_filename,
     claimed_byte_size: parsed.data.claimed_byte_size,
     source_photo_consent: { consent_version: parsed.data.consent_version },
+    ...(parsed.data.marketing_consent
+      ? { marketing_consent: { consent_version: PORTRAIT_MARKETING_CONSENT_VERSION } }
+      : {}),
   });
 
   if (!result.ok) {

@@ -15,7 +15,7 @@ export async function POST(req: MedusaRequest, res: MedusaResponse): Promise<voi
   try {
     const { actor } = requireCustomerActor(req)
     const parsed = parseBody(UploadIntentBodySchema, req.body)
-    const { source_photo_consent, ...request } = parsed
+    const { source_photo_consent, marketing_consent, ...request } = parsed
 
     const { result } = await createUploadIntentWorkflow(req.scope).run({
       input: {
@@ -23,6 +23,7 @@ export async function POST(req: MedusaRequest, res: MedusaResponse): Promise<voi
         actor,
         request,
         source_photo_consent,
+        marketing_consent,
       },
     })
 

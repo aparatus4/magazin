@@ -39,6 +39,9 @@ export interface PhotoUploaderLabels {
   remove: string;
   empty: string;
   minimum: string;
+  /** Optional, separate promotional-use permission (§11 D-35). */
+  marketingLabel: string;
+  marketingCopy: string;
   errors: Record<string, string>;
   fallback: string;
 }
@@ -112,6 +115,9 @@ export function PhotoUploader({ commissionId, labels, onUploaded }: PhotoUploade
   const [entries, setEntries] = useState<Entry[]>([]);
   const [rejection, setRejection] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
+  // Deliberately its own control, unchecked by default: promotional use is a
+  // separate permission from processing the photos to sculpt the piece.
+  const [marketingConsent, setMarketingConsent] = useState(false);
 
   const update = (key: string, patch: Partial<Entry>) => {
     setEntries((current) =>
@@ -166,6 +172,7 @@ export function PhotoUploader({ commissionId, labels, onUploaded }: PhotoUploade
           display_filename: entry.file.name.slice(0, 180),
           claimed_byte_size: entry.file.size,
           consent_version: PORTRAIT_CONSENT_VERSION,
+          ...(marketingConsent ? { marketing_consent: true } : {}),
         }),
       },
     ).catch(() => null);
@@ -261,6 +268,21 @@ export function PhotoUploader({ commissionId, labels, onUploaded }: PhotoUploade
         {labels.choose}
       </label>
       <p className="photo-uploader__hint">{labels.hint}</p>
+
+      <div className="commission-form__consent">
+        <label className="checkbox" htmlFor="photo-marketing-consent">
+          <input
+            id="photo-marketing-consent"
+            name="marketing_consent"
+            type="checkbox"
+            checked={marketingConsent}
+            onChange={(event) => setMarketingConsent(event.target.checked)}
+            disabled={running}
+          />
+          <span>{labels.marketingLabel}</span>
+        </label>
+        <p className="commission-form__consent-copy">{labels.marketingCopy}</p>
+      </div>
 
       {rejection ? (
         <p className="photo-uploader__error" role="alert">

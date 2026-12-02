@@ -15,6 +15,7 @@ import {
 
 import { resolveCommissions } from "../../lib/commissions/container"
 import { COMMISSION_STATUS_CHANGED_EVENT } from "../../lib/commissions/notifications/policy"
+import { isSupportedSourcePhotoConsentVersion } from "../../config/commission-consent"
 import type {
   CommissionActor,
   CommissionRow,
@@ -59,6 +60,13 @@ const validateBriefStep = createStep(
           .map((issue) => `${issue.path.join(".")} ${issue.message}`)
           .join("; ")}`
       )
+    }
+
+    // The version names the words the customer actually read. An unknown one is
+    // a stale form or a copy change that shipped on one side only; refusing it
+    // keeps the record answerable (§9.6, D-35).
+    if (!isSupportedSourcePhotoConsentVersion(parsed.data.source_photo_consent.consent_version)) {
+      throw new MedusaError(MedusaError.Types.INVALID_DATA, "CONSENT_VERSION_UNSUPPORTED")
     }
 
     return new StepResponse(parsed.data)

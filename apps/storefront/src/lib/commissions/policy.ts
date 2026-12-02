@@ -59,6 +59,15 @@ export const NO_PLINTH = "none";
  */
 export const PORTRAIT_CONSENT_VERSION = "likeness-2026-12";
 
+/**
+ * Version tag of the separate promotional-use permission shown beside the
+ * uploader (§11 D-35). It is a different permission with different
+ * consequences: it is what keeps the photographs past the 30-day retention
+ * window, and it is refused by Medusa unless the version matches the copy the
+ * customer actually read. Bump both sides together.
+ */
+export const PORTRAIT_MARKETING_CONSENT_VERSION = "promotion-2026-12";
+
 /* -------------------------------------------------------------------------- *
  * Status copy, tone and journey
  * -------------------------------------------------------------------------- */

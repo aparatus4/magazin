@@ -39,6 +39,19 @@ export const UploadIntentBodySchema = z
       })
       .strict()
       .optional(),
+    /**
+     * The separate, optional permission to keep the photographs past retention
+     * and use them in the studio's portfolio and marketing (D-35). It is a
+     * deliberately distinct field: an implementation that treated it as part of
+     * the likeness consent would be collecting marketing permission by
+     * implication, which is exactly what the plan forbids.
+     */
+    marketing_consent: z
+      .object({
+        consent_version: z.string().trim().min(1).max(32),
+      })
+      .strict()
+      .optional(),
   })
   .strict()
 

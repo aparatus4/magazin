@@ -600,6 +600,8 @@
     "deadlineHint": "Îl confirmăm după ce stabilim programul atelierului.",
     "consentLabel": "Am citit și accept prelucrarea fotografiilor pentru acest portret.",
     "consentCopy": "Fotografiile sunt private: le folosim doar pentru a sculpta portretul și nu le publicăm fără un acord separat. Nu le trimitem prin e-mail și nu le folosim în reclame.",
+    "uploaderMarketingLabel": "Permit studioului să păstreze fotografiile și să arate portretul finalizat, împreună cu fotografiile din care a fost realizat, în portofoliu, prezentări și materiale de promovare.",
+    "uploaderMarketingCopy": "Opțional și separat. Fără acest acord, fotografiile sunt șterse la 30 de zile după livrarea portretului. Poți retrage acordul oricând.",
     "submit": "Trimite detaliile",
     "submitting": "Se trimite…",
     "skipUploads": "Încarc fotografiile mai târziu",

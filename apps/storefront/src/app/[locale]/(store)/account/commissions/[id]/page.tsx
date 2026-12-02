@@ -219,6 +219,8 @@ export default async function CommissionDetailPage({
                   remove: tc("uploaderRemove"),
                   empty: tc("uploaderEmpty"),
                   minimum: tc("uploaderMinimum", { count: 3 }),
+                  marketingLabel: tc("uploaderMarketingLabel"),
+                  marketingCopy: tc("uploaderMarketingCopy"),
                   errors,
                   fallback: t("errorGeneric"),
                 }}

@@ -133,6 +133,8 @@ export default async function PortraitStartPage({
                 remove: t("uploaderRemove"),
                 empty: t("uploaderEmpty"),
                 minimum: t("uploaderMinimum", { count: MIN_SOURCE_PHOTOS }),
+                marketingLabel: t("uploaderMarketingLabel"),
+                marketingCopy: t("uploaderMarketingCopy"),
                 errors,
                 fallback: t("errorGeneric"),
               },

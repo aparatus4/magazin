@@ -17,6 +17,11 @@ import {
 
 import { COMMISSIONS_MODULE } from "../modules/commissions"
 import { COMMISSION_TRANSITION_GUARDS } from "../modules/commissions/service"
+import {
+  COMMISSION_RETENTION,
+  MARKETING_CONSENT,
+  SOURCE_PHOTO_CONSENT,
+} from "../config/commission-consent"
 import { toCommissionDto } from "../lib/commissions/dto"
 import { snapshotSha256 } from "../lib/commissions/snapshot"
 import { clearInjectedMediaServices, injectMediaServices } from "../lib/media"
@@ -522,7 +527,8 @@ export default async function verifyCommissions({ container }: ExecArgs) {
 
   const uploadIntentFor = (
     actor: typeof customer | typeof artist,
-    role: "source_photo" | "proof" | "final"
+    role: "source_photo" | "proof" | "final",
+    marketingConsent = false
   ) =>
     createUploadIntentWorkflow(container).run({
       input: {
@@ -534,16 +540,22 @@ export default async function verifyCommissions({ container }: ExecArgs) {
           display_filename: "front.png",
           claimed_byte_size: PHOTO.byteLength,
         },
-        source_photo_consent: role === "source_photo" ? { consent_version: "consent-v1" } : null,
+        source_photo_consent:
+          role === "source_photo" ? { consent_version: SOURCE_PHOTO_CONSENT.version } : null,
+        marketing_consent:
+          role === "source_photo" && marketingConsent
+            ? { consent_version: MARKETING_CONSENT.version }
+            : null,
       },
       throwOnError: false,
     })
 
   const runUploadIntent = async (
     actor: typeof customer | typeof artist,
-    role: "source_photo" | "proof" | "final"
+    role: "source_photo" | "proof" | "final",
+    marketingConsent = false
   ) => {
-    const { result, errors } = await uploadIntentFor(actor, role)
+    const { result, errors } = await uploadIntentFor(actor, role, marketingConsent)
     if (!result) throw new Error((errors?.[0]?.error as Error)?.message ?? "intent failed")
     return result
   }
@@ -754,16 +766,97 @@ export default async function verifyCommissions({ container }: ExecArgs) {
   })
 
   await refuse(
-    "a retention sweep is refused while the policy is undecided",
+    "an unknown consent version is refused at upload-intent",
     async () => {
-      const { result, errors } = await deleteExpiredAssetsWorkflow(container).run({
-        input: { cutoff: new Date(), retention_cutoff: new Date() },
+      const { result, errors } = await createUploadIntentWorkflow(container).run({
+        input: {
+          commission_id: id,
+          actor: customer,
+          request: {
+            role: "source_photo",
+            content_type: "image/png",
+            display_filename: "front.png",
+            claimed_byte_size: PHOTO.byteLength,
+          },
+          source_photo_consent: { consent_version: "likeness-1999-01" },
+        },
         throwOnError: false,
       })
-      if (!result) throw new Error((errors?.[0]?.error as Error)?.message ?? "sweep failed")
-      throw new Error("retention sweep was allowed")
+      if (!result) throw new Error((errors?.[0]?.error as Error)?.message ?? "intent failed")
+      throw new Error("an unsupported consent version was accepted")
     },
-    "RETENTION_POLICY_UNDECIDED"
+    "CONSENT_VERSION_UNSUPPORTED"
+  )
+
+  await refuse(
+    "an unknown promotional-consent version is refused too",
+    async () => {
+      const { result, errors } = await createUploadIntentWorkflow(container).run({
+        input: {
+          commission_id: id,
+          actor: customer,
+          request: {
+            role: "source_photo",
+            content_type: "image/png",
+            display_filename: "front.png",
+            claimed_byte_size: PHOTO.byteLength,
+          },
+          source_photo_consent: { consent_version: SOURCE_PHOTO_CONSENT.version },
+          marketing_consent: { consent_version: "promotion-1999-01" },
+        },
+        throwOnError: false,
+      })
+      if (!result) throw new Error((errors?.[0]?.error as Error)?.message ?? "intent failed")
+      throw new Error("an unsupported promotional-consent version was accepted")
+    },
+    "MARKETING_CONSENT_VERSION_UNSUPPORTED"
+  )
+
+  await check(
+    "promotional consent is recorded separately from the likeness consent",
+    async () => {
+      // Its own commission: an asset carrying promotional consent on the main
+      // fixture would legitimately suppress that commission's retention clock,
+      // and the shipment assertion below reads it.
+      const consented = await service.createCommission({
+        owner_customer_id: owner,
+        subject_type: "person",
+        style_key: "classical",
+        size_key: "24cm",
+        finish_key: "sandstone",
+        consent_version: SOURCE_PHOTO_CONSENT.version,
+        actor: customer,
+      })
+      const { result, errors } = await createUploadIntentWorkflow(container).run({
+        input: {
+          commission_id: consented.id,
+          actor: customer,
+          request: {
+            role: "source_photo",
+            content_type: "image/png",
+            display_filename: "front.png",
+            claimed_byte_size: PHOTO.byteLength,
+          },
+          source_photo_consent: { consent_version: SOURCE_PHOTO_CONSENT.version },
+          marketing_consent: { consent_version: MARKETING_CONSENT.version },
+        },
+        throwOnError: false,
+      })
+      if (!result) throw new Error((errors?.[0]?.error as Error)?.message ?? "intent failed")
+      const row = await knex("commission_asset")
+        .select("consent_version", "consent_at", "marketing_consent_version", "marketing_consent_at")
+        .where({ id: result.intent.asset_id })
+        .first()
+      if (row.consent_version !== SOURCE_PHOTO_CONSENT.version) {
+        throw new Error(`likeness consent is ${row.consent_version}`)
+      }
+      if (row.marketing_consent_version !== MARKETING_CONSENT.version) {
+        throw new Error(`promotional consent is ${row.marketing_consent_version}`)
+      }
+      if (!row.consent_at || !row.marketing_consent_at) {
+        throw new Error("a consent timestamp is missing")
+      }
+    }
   )
 
   const proofAssetId = (await check(
@@ -1026,6 +1119,174 @@ export default async function verifyCommissions({ container }: ExecArgs) {
       throw new Error("expected the price snapshot")
     }
   })
+
+  /* ------------------------------------------------------------------ *
+   * §9.6 consent/deletion operations (D-35)
+   * ------------------------------------------------------------------ */
+
+  await check(
+    "a terminal transition starts the 30-day retention clock",
+    async () => {
+      const row = await knex("commission").select("retention_deadline").where({ id }).first()
+      if (!row?.retention_deadline) throw new Error("no deadline was stamped on shipment")
+      const deadline = new Date(row.retention_deadline).getTime()
+      const expected =
+        Date.now() + COMMISSION_RETENTION.without_promotion_days * 24 * 60 * 60 * 1000
+      if (Math.abs(deadline - expected) > 60_000) {
+        throw new Error(
+          `deadline is ${Math.round((deadline - Date.now()) / 3_600_000)}h away, expected 30 days`
+        )
+      }
+    }
+  )
+
+  await check(
+    "retention deletes a terminal commission's photographs after the window and keeps the ones the customer allowed to be shown",
+    async () => {
+      // A second commission, because the main fixture is already shipped and
+      // its assets are the ones the DTO assertions above read. Same owner: the
+      // upload workflow answers COMMISSION_NOT_FOUND for a commission the
+      // authenticated actor does not own.
+      const commission = await service.createCommission({
+        owner_customer_id: owner,
+        subject_type: "person",
+        style_key: "classical",
+        size_key: "24cm",
+        finish_key: "sandstone",
+        consent_version: SOURCE_PHOTO_CONSENT.version,
+        actor: customer,
+      })
+
+      /** intent → staged object → finalize → worker result: an `available` asset. */
+      const settle = async (marketingConsent: boolean) => {
+        const { result, errors } = await createUploadIntentWorkflow(container).run({
+          input: {
+            commission_id: commission.id,
+            actor: customer,
+            request: {
+              role: "source_photo",
+              content_type: "image/png",
+              display_filename: "front.png",
+              claimed_byte_size: PHOTO.byteLength,
+            },
+            source_photo_consent: { consent_version: SOURCE_PHOTO_CONSENT.version },
+            marketing_consent: marketingConsent
+              ? { consent_version: MARKETING_CONSENT.version }
+              : null,
+          },
+          throwOnError: false,
+        })
+        if (!result) throw new Error((errors?.[0]?.error as Error)?.message ?? "intent failed")
+        const row = await knex("commission_asset")
+          .select("*")
+          .where({ id: result.intent.asset_id })
+          .first()
+        memoryStorage.simulateBrowserUpload({
+          key: row.staging_key,
+          body: PHOTO,
+          contentType: "image/png",
+          intentToken: result.intent.upload_token,
+          claimedByteSize: PHOTO.byteLength,
+        })
+        const { result: done, errors: finalizeErrors } = await finalizeUploadWorkflow(
+          container
+        ).run({
+          input: {
+            commission_id: commission.id,
+            asset_id: row.id,
+            actor: customer,
+            claim: { claimed_byte_size: PHOTO.byteLength, client_sha256_claim: PHOTO_SHA },
+          },
+          throwOnError: false,
+        })
+        if (!done) {
+          throw new Error((finalizeErrors?.[0]?.error as Error)?.message ?? "finalize failed")
+        }
+        const applied = await service.applyWorkerResult({
+          asset_id: row.id,
+          outcome: "clean",
+          byte_size: PHOTO.byteLength,
+          sha256: PHOTO_SHA,
+          object_key: row.quarantine_key,
+          scanner_version: "verify",
+        })
+        if (applied.state !== "available") throw new Error(applied.state)
+        return { assetId: row.id as string, quarantineKey: row.quarantine_key as string }
+      }
+
+      const kept = await settle(true)
+      const doomed = await settle(false)
+
+      // Uploads are refused once a commission ships, so the terminal state and
+      // the expired clock are fixture-written last: the transition itself would
+      // stamp `now + 30 days`, and this row is the 31st day.
+      await knex("commission")
+        .where({ id: commission.id })
+        .update({ status: "shipped", retention_deadline: new Date(Date.now() - 60_000) })
+
+      const chargesBefore = (
+        await knex("commission_charge").where({ commission_id: commission.id }).count()
+      )[0].count as string
+
+      const { result, errors } = await deleteExpiredAssetsWorkflow(container).run({
+        input: { cutoff: new Date() },
+        throwOnError: false,
+      })
+      if (!result) throw new Error((errors?.[0]?.error as Error)?.message ?? "sweep failed")
+      if (result.retention_assets < 1) throw new Error("nothing was retired")
+      if (result.kept_by_promotion_consent < 1) {
+        throw new Error("promotional consent did not protect its asset")
+      }
+
+      const afterDoomed = await knex("commission_asset")
+        .select("*")
+        .where({ id: doomed.assetId })
+        .first()
+      if (afterDoomed.state !== "deleted") throw new Error(`doomed asset is ${afterDoomed.state}`)
+      if (afterDoomed.object_key !== null) throw new Error("a deleted asset kept its object key")
+      if (afterDoomed.staging_key !== null || afterDoomed.quarantine_key !== null) {
+        throw new Error("a deleted asset kept a private key")
+      }
+      if (memoryStorage.bucket("quarantine").has(doomed.quarantineKey)) {
+        throw new Error("the quarantined object is still in the bucket")
+      }
+
+      const afterKept = await knex("commission_asset")
+        .select("state")
+        .where({ id: kept.assetId })
+        .first()
+      if (afterKept.state === "deleted") throw new Error("the consented asset was deleted")
+
+      const events = await knex("commission_event")
+        .select("event_type")
+        .where({ commission_id: commission.id })
+      if (!events.some((event: { event_type: string }) => event.event_type === "asset_retention_deleted")) {
+        throw new Error("no deletion audit event")
+      }
+
+      // Accounting records outlive the photographs: the commission and its
+      // charges are still there, only the bytes are gone.
+      const accounting = await knex("commission").select("id").where({ id: commission.id }).first()
+      if (!accounting) throw new Error("the commission row was removed")
+      const chargesAfter = (
+        await knex("commission_charge").where({ commission_id: commission.id }).count()
+      )[0].count as string
+      if (chargesAfter !== chargesBefore) throw new Error("a charge row was removed")
+
+      // Idempotent: the next tick finds nothing left to retire.
+      const second = await deleteExpiredAssetsWorkflow(container).run({
+        input: { cutoff: new Date() },
+        throwOnError: false,
+      })
+      if (!second.result) throw new Error("the second sweep failed")
+      if (second.result.retention_assets !== 0) {
+        throw new Error(`the second sweep retired ${second.result.retention_assets} again`)
+      }
+      if (second.result.kept_by_promotion_consent < 1) {
+        throw new Error("the consented asset stopped being counted")
+      }
+    }
+  )
 
   await check("fixtures removed", async () => {
     clearInjectedMediaServices()

@@ -24,6 +24,18 @@ import { Commission } from "./models/commission"
 import { CommissionAsset } from "./models/commission-asset"
 import { CommissionCharge } from "./models/commission-charge"
 import { CommissionEvent } from "./models/commission-event"
+import {
+  TERMINAL_COMMISSION_STATUSES,
+  isTerminalCommissionStatus,
+  retentionDeadlineFor,
+} from "../../config/commission-consent"
+
+/** The actor recorded on an audit row the sweep writes on a customer's behalf. */
+const RETENTION_ACTOR: CommissionActor = {
+  kind: "system",
+  id: "retention-sweep",
+  roles: [],
+}
 
 /* ------------------------------------------------------------------------- *
  * Row shapes
@@ -706,8 +718,45 @@ class CommissionsModuleService extends MedusaService({
       context
     )
 
+    await this.stampRetentionDeadline_(input.id, input.to_status, context)
+
     const commission = await this.retrieveCommissionOrThrow(input.id, context)
     return { commission, event }
+  }
+
+  /**
+   * Starts the retention clock (§9.6, D-35).
+   *
+   * Runs inside the transition's own transaction, so a commission that reaches
+   * a terminal state without a deadline is not a state the database can hold.
+   * A customer who allowed promotional use gets `null` — no deadline, because
+   * the permission is what keeps the photographs. The sweep re-checks that
+   * permission on each asset anyway: a consent given *after* delivery must
+   * protect the photographs, and a withdrawn one must not shield them.
+   */
+  private async stampRetentionDeadline_(
+    id: string,
+    toStatus: CommissionStatus,
+    context: Context<EntityManager>
+  ): Promise<void> {
+    if (!isTerminalCommissionStatus(toStatus)) return
+
+    const assets = await this.listAssets(id, context)
+    const deadline = retentionDeadlineFor(new Date(), {
+      promotionConsentActive: assets.some(
+        (asset) =>
+          asset.role === "source_photo" &&
+          asset.marketing_consent_at !== null &&
+          asset.state !== "deleted"
+      ),
+    })
+
+    const manager = context.transactionManager as EntityManager
+    await manager.nativeUpdate(
+      "commission",
+      { id },
+      { retention_deadline: deadline, updated_at: new Date() }
+    )
   }
 
   /**
@@ -2047,6 +2096,98 @@ class CommissionsModuleService extends MedusaService({
       )
       updated.push(row)
     }
+    return updated
+  }
+
+  /**
+   * Commissions whose retention clock has run out (§9.6, D-35).
+   *
+   * Bounded read: the sweep takes a page at a time and stops when a page comes
+   * back short, so it can never grow with the whole commission history. Only
+   * terminal commissions carry a deadline at all — the column is null for
+   * everything still in progress.
+   */
+  @InjectManager()
+  async listCommissionsDueForRetention(
+    cutoff: Date,
+    take = 200,
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionRow[]> {
+    return await this.commissionRepository_.find(
+      {
+        where: {
+          status: { $in: [...TERMINAL_COMMISSION_STATUSES] },
+          retention_deadline: { $lte: cutoff },
+        },
+        take,
+      },
+      context
+    )
+  }
+
+  /**
+   * Tombstones one asset after its private objects are gone, and records it.
+   *
+   * This deliberately runs **after** the objects are removed, not before: a row
+   * marked `deleted` whose bytes still sit in a bucket is unretryable, because
+   * the sweep selects on state. A failed removal therefore leaves the row
+   * intact and the next tick tries again, and removal itself is idempotent (a
+   * missing object is a success). §9.6 item 2357 words this "tombstone-first";
+   * the ordering is reversed here on purpose and the reason is recorded in the
+   * plan rather than hidden in the code.
+   */
+  @InjectManager()
+  async retireAssetForRetention(
+    input: { asset_id: string },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionAssetRow> {
+    return await this.retireAssetForRetention_(input, context)
+  }
+
+  @InjectTransactionManager()
+  protected async retireAssetForRetention_(
+    input: { asset_id: string },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionAssetRow> {
+    const asset = await this.retrieveAssetOrThrow(input.asset_id, context)
+    if (asset.state === "deleted") return asset
+
+    const commission = await this.retrieveCommissionOrThrow(asset.commission_id, context)
+
+    const [updated] = await this.commissionAssetRepository_.update(
+      [
+        {
+          entity: asset,
+          update: {
+            state: "deleted",
+            object_key: null,
+            public_derivative_key: null,
+            staging_key: null,
+            quarantine_key: null,
+          },
+        },
+      ],
+      context
+    )
+
+    // An audit row, not a transition: the status and both revisions are the
+    // values just read, so the append-only trail stays non-decreasing while the
+    // aggregate itself does not move.
+    await this.appendEvent_(
+      {
+        commission_id: commission.id,
+        rule: "asset_retention_deleted",
+        fromStatus: null,
+        toStatus: null,
+        actor: RETENTION_ACTOR,
+        aggregateVersion: commission.aggregate_version,
+        proofRevision: commission.proof_revision,
+        message: null,
+        privateNote: `retention: ${asset.role} asset ${asset.public_asset_id} deleted`,
+      },
+      context
+    )
+
     return updated
   }
 

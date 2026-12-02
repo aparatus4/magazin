@@ -600,6 +600,8 @@
     "deadlineHint": "We confirm it once the atelier schedule is set.",
     "consentLabel": "I have read and accept the processing of my photographs for this portrait.",
     "consentCopy": "The photographs stay private: we use them only to sculpt the portrait and never publish them without a separate agreement. We do not email them and we do not use them in advertising.",
+    "uploaderMarketingLabel": "I allow the studio to keep my photographs and show the finished portrait, and the photographs it was made from, in its portfolio, presentations and marketing material.",
+    "uploaderMarketingCopy": "Optional and separate. Without it, the photographs are deleted 30 days after your portrait is delivered. You can withdraw this at any time.",
     "submit": "Send the details",
     "submitting": "Sending…",
     "skipUploads": "I'll add the photographs later",

@@ -23,6 +23,10 @@ import {
 import { mintIntentToken } from "../../lib/media/intent-token"
 import { resolveIntentSecret, resolveMediaStorage } from "../../lib/media"
 import { assertUploadAllowed } from "../../lib/media/upload-policy"
+import {
+  isSupportedMarketingConsentVersion,
+  isSupportedSourcePhotoConsentVersion,
+} from "../../config/commission-consent"
 import type {
   CommissionActor,
   CommissionAssetRow,
@@ -40,6 +44,12 @@ export type CreateUploadIntentWorkflowInput = {
   }
   /** Required for a customer's source photo: the exact consent text accepted. */
   source_photo_consent?: { consent_version: string } | null
+  /**
+   * Optional, separate permission to keep the photographs past retention and
+   * show the piece in the studio's portfolio and marketing (§11 D-35). Never
+   * implied by the likeness consent above.
+   */
+  marketing_consent?: { consent_version: string } | null
 }
 
 export type CreateUploadIntentWorkflowOutput = {
@@ -87,6 +97,25 @@ const createIntentStep = createStep(
       }
     }
 
+    // Recorded consent is only meaningful if the words it names still exist.
+    // Refusing an unknown version is what stops a copy change on one side of the
+    // wire from being stored as consent the customer never read (D-35).
+    if (
+      request.role === "source_photo" &&
+      input.source_photo_consent &&
+      !isSupportedSourcePhotoConsentVersion(input.source_photo_consent.consent_version)
+    ) {
+      invalid("CONSENT_VERSION_UNSUPPORTED")
+    }
+    if (
+      input.marketing_consent &&
+      !isSupportedMarketingConsentVersion(input.marketing_consent.consent_version)
+    ) {
+      invalid("MARKETING_CONSENT_VERSION_UNSUPPORTED")
+    }
+    const marketingConsentAt =
+      request.role === "source_photo" && input.marketing_consent ? new Date() : null
+
     // Server-generated keys: the display filename never becomes a path.
     const keys = buildUploadKeys({
       ownerId: commission.id,
@@ -108,6 +137,10 @@ const createIntentStep = createStep(
       consent_version:
         request.role === "source_photo" ? input.source_photo_consent?.consent_version ?? null : null,
       consent_at: request.role === "source_photo" && input.source_photo_consent ? new Date() : null,
+      marketing_consent_version: marketingConsentAt
+        ? input.marketing_consent?.consent_version ?? null
+        : null,
+      marketing_consent_at: marketingConsentAt,
       retention_deadline: null,
     })
 
