@@ -556,6 +556,27 @@ class CommissionsModuleService extends MedusaService({
     return row
   }
 
+  /**
+   * Asset lookup by the opaque id that appears in a URL (§8.7.3 C).
+   *
+   * The browser never carries a storage id or an object key: a delivery URL is
+   * `/api/private/commissions/<public_asset_id>`, so this is the read the proxy
+   * starts from. `public_asset_id` is unique and server-generated; a miss is the
+   * same `ASSET_NOT_FOUND` the id-based read raises.
+   */
+  @InjectManager()
+  async retrieveAssetByPublicId(
+    publicAssetId: string,
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<CommissionAssetRow> {
+    const [row] = await this.commissionAssetRepository_.find(
+      { where: { public_asset_id: publicAssetId } },
+      context
+    )
+    if (!row) notFound("ASSET_NOT_FOUND")
+    return row
+  }
+
   /* --------------------------------------------------------------------- *
    * Create
    * --------------------------------------------------------------------- */

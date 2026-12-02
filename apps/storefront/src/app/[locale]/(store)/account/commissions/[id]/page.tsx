@@ -15,6 +15,7 @@ import { formatRon } from "@/lib/currency/display";
 import {
   commissionCustomerActions,
   commissionStatusKey,
+  proofPreviewPath,
 } from "@/lib/commissions/policy";
 import { getMyCommission } from "@/lib/commissions/reads";
 
@@ -197,7 +198,11 @@ export default async function CommissionDetailPage({
             </section>
           ) : null}
 
-          <ProofViewer commission={commission} locale={locale} />
+          <ProofViewer
+            commission={commission}
+            locale={locale}
+            previewUrl={proofPreviewPath(commission)}
+          />
 
           {actions.canUploadPhotos ? (
             <section

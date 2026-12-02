@@ -299,6 +299,16 @@ export const ACCEPTED_UPLOAD_EXTENSIONS = [".jpg", ".jpeg", ".png", ".webp"] as 
 export const MAX_UPLOAD_BYTES = MAX_SOURCE_BYTE_SIZE;
 export const MAX_UPLOAD_FILENAME = 180;
 
+/** The same three raster types, as a guard on the response side. */
+export function isAcceptedUploadType(
+  value: unknown,
+): value is (typeof ACCEPTED_UPLOAD_TYPES)[number] {
+  return (
+    typeof value === "string" &&
+    (ACCEPTED_UPLOAD_TYPES as readonly string[]).includes(value)
+  );
+}
+
 export type UploadRejection =
   | "type"
   | "size"
@@ -331,6 +341,61 @@ export const MAX_SOURCE_PHOTOS = 5;
 /** Ids are opaque, but they become path segments: refuse anything that is not one. */
 export function isCommissionId(value: unknown): value is string {
   return typeof value === "string" && /^[A-Za-z0-9_]{1,128}$/.test(value);
+}
+
+/* -------------------------------------------------------------------------- *
+ * Private asset delivery (D-1)
+ * -------------------------------------------------------------------------- */
+
+/**
+ * D-1 is settled as a hybrid: proofs and models are proxied through this server,
+ * a signed redirect is reserved for thumbnails. The proxy URL is therefore the
+ * only thing the browser ever sees, and it carries the *public* asset id — never
+ * a storage key, a bucket, a parent id or a filename (§9.6).
+ *
+ * The module allowlist is the first gate: the resolver route is generic so a
+ * later quote/model module can join it, and an unknown module is a 404 rather
+ * than a pass-through to any upstream path.
+ */
+export const PRIVATE_ASSET_MODULES = ["commissions"] as const;
+export type PrivateAssetModule = (typeof PRIVATE_ASSET_MODULES)[number];
+
+export function isPrivateAssetModule(value: unknown): value is PrivateAssetModule {
+  return (
+    typeof value === "string" &&
+    (PRIVATE_ASSET_MODULES as readonly string[]).includes(value)
+  );
+}
+
+/** `public_asset_id` is a UUID minted by the upload workflow. */
+export function isPublicAssetId(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
+  );
+}
+
+export function privateAssetPath(
+  module: PrivateAssetModule,
+  publicAssetId: string,
+): string {
+  return `/api/private/${module}/${publicAssetId}`;
+}
+
+/**
+ * The proof image URL, or `null` when there is nothing to deliver yet.
+ *
+ * `currentProofAsset` already filters to `available`, so this only has to refuse
+ * an id that could not be a path segment. Returning `null` — rather than a URL
+ * that will fail — is what keeps the card on its honest "sent separately" state
+ * instead of a broken image.
+ */
+export function proofPreviewPath(
+  commission: Pick<CommissionDto, "assets">,
+): string | null {
+  const proof = currentProofAsset(commission);
+  if (!proof || !isPublicAssetId(proof.public_asset_id)) return null;
+  return privateAssetPath("commissions", proof.public_asset_id);
 }
 
 /* -------------------------------------------------------------------------- *

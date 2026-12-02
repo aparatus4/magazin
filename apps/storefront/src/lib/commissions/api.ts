@@ -11,7 +11,13 @@ import {
 } from "@forma/contracts/commission";
 import { z } from "zod";
 import { getMedusaEnv } from "../env";
-import { isCommissionId } from "./policy";
+import {
+  ACCEPTED_UPLOAD_TYPES,
+  isAcceptedUploadType,
+  isCommissionId,
+  isPublicAssetId,
+  MAX_UPLOAD_BYTES,
+} from "./policy";
 
 /**
  * The one place the storefront speaks to the commission Store API.
@@ -28,6 +34,9 @@ import { isCommissionId } from "./policy";
 
 /** A Medusa call that will not hang a render: the pages are request-scoped. */
 const COMMISSION_API_TIMEOUT_MS = 8_000;
+
+/** A private image is read on demand, not during a render: shorter is fine. */
+const COMMISSION_ASSET_TIMEOUT_MS = 10_000;
 
 export type CommissionApiFailure = {
   /** HTTP status, or 0 for a network/timeout failure. */
@@ -221,6 +230,81 @@ export async function finalizeUpload(
   return {
     ok: true,
     data: { asset: result.data.asset, alreadyFinalized: result.data.already_finalized },
+  };
+}
+
+/**
+ * The bytes of one private asset, for the `/api/private/...` proxy (D-1 hybrid).
+ *
+ * Separate from `request()` because the response is not JSON: it is the object
+ * itself. The MIME type is re-checked here against the same raster allowlist the
+ * upload accepts, so a compromised or misconfigured upstream cannot make this
+ * server emit `text/html` — the header the guard exists to prevent.
+ *
+ * The body is streamed through rather than buffered: Medusa has already bounded
+ * the object by the size finalize measured, and buffering a second copy would
+ * double the memory per concurrent viewer for no security gain.
+ */
+export type CommissionAssetContent =
+  | {
+      ok: true;
+      body: ReadableStream<Uint8Array>;
+      contentType: (typeof ACCEPTED_UPLOAD_TYPES)[number];
+      byteSize: number | null;
+    }
+  | { ok: false; failure: CommissionApiFailure };
+
+export async function fetchCommissionAssetContent(
+  token: string,
+  publicAssetId: string,
+): Promise<CommissionAssetContent> {
+  if (!isPublicAssetId(publicAssetId)) {
+    return { ok: false, failure: { status: 404, code: "ASSET_NOT_FOUND" } };
+  }
+
+  const { baseUrl, publishableKey } = getMedusaEnv();
+  const path = `/store/custom/commissions/assets/${encodeURIComponent(publicAssetId)}/content`;
+
+  let response: Response;
+  try {
+    response = await fetch(`${baseUrl}${path}`, {
+      headers: {
+        "x-publishable-api-key": publishableKey,
+        authorization: `Bearer ${token}`,
+      },
+      cache: "no-store",
+      signal: AbortSignal.timeout(COMMISSION_ASSET_TIMEOUT_MS),
+    });
+  } catch (error) {
+    console.warn(
+      `[commissions] asset read failed: ${error instanceof Error ? error.name : "unknown"}`,
+    );
+    return { ok: false, failure: { status: 0, code: null } };
+  }
+
+  if (!response.ok || !response.body) {
+    return { ok: false, failure: await failureFrom(response) };
+  }
+
+  const contentType = (response.headers.get("content-type") ?? "")
+    .split(";")[0]
+    .trim()
+    .toLowerCase();
+  if (!isAcceptedUploadType(contentType)) {
+    // Drain nothing: the body is discarded with the response.
+    return { ok: false, failure: { status: 502, code: "UNSUPPORTED_MEDIA_TYPE" } };
+  }
+
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > MAX_UPLOAD_BYTES) {
+    return { ok: false, failure: { status: 502, code: "ASSET_TOO_LARGE" } };
+  }
+
+  return {
+    ok: true,
+    body: response.body as ReadableStream<Uint8Array>,
+    contentType: contentType as (typeof ACCEPTED_UPLOAD_TYPES)[number],
+    byteSize: Number.isFinite(declared) ? declared : null,
   };
 }
 

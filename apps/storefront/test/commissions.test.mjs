@@ -18,8 +18,13 @@ import {
   commissionStatusTone,
   currentProofAsset,
   findCharge,
+  isAcceptedUploadType,
   isCommissionId,
   isCommissionOption,
+  isPrivateAssetModule,
+  isPublicAssetId,
+  privateAssetPath,
+  proofPreviewPath,
   sourcePhotoAssets,
 } from "../src/lib/commissions/policy.ts";
 import { COMMISSION_STATUSES } from "@forma/contracts/commission";
@@ -229,4 +234,61 @@ test("refusals map to copy keys, never to raw server text", () => {
 
 test("the consent version is a stable non-empty tag", () => {
   assert.match(PORTRAIT_CONSENT_VERSION, /^[a-z0-9-]+$/);
+});
+
+test("private asset delivery accepts only an opaque public id and a known module", () => {
+  const id = "0f3b8c1e-5a64-4b8e-9a51-6f0f0d5f1a2b";
+  assert.equal(isPublicAssetId(id), true);
+  assert.equal(privateAssetPath("commissions", id), `/api/private/commissions/${id}`);
+
+  // Anything that is not a UUID is refused before it can become a path segment:
+  // a storage key, a traversal, a filename, a parent id.
+  for (const bad of [
+    "v1/commissions/cus_1/asset/nonce.png",
+    "../secrets",
+    "asset_123",
+    "0f3b8c1e-5a64-4b8e-9a51-6f0f0d5f1a2b/../../x",
+    "",
+    null,
+  ]) {
+    assert.equal(isPublicAssetId(bad), false, String(bad));
+  }
+
+  assert.equal(isPrivateAssetModule("commissions"), true);
+  assert.equal(isPrivateAssetModule("quotes"), false);
+  assert.equal(isPrivateAssetModule("admin"), false);
+});
+
+test("the proof preview URL exists only when there is a deliverable proof", () => {
+  const id = "0f3b8c1e-5a64-4b8e-9a51-6f0f0d5f1a2b";
+  const proof = (state, publicAssetId = id, created_at = "2026-12-02T10:00:00.000Z") => ({
+    id: `asset_${state}`,
+    role: "proof",
+    state,
+    public_asset_id: publicAssetId,
+    created_at,
+  });
+
+  assert.equal(
+    proofPreviewPath({ assets: [proof("available")] }),
+    `/api/private/commissions/${id}`,
+  );
+  // No proof, a quarantined proof, or a row whose public id is not an id: no
+  // URL at all, so the card keeps its honest "sent separately" state instead
+  // of pointing an <img> at a route that must refuse it.
+  assert.equal(proofPreviewPath({ assets: [] }), null);
+  assert.equal(proofPreviewPath({ assets: [proof("quarantined")] }), null);
+  assert.equal(
+    proofPreviewPath({ assets: [proof("available", "not-a-uuid")] }),
+    null,
+  );
+});
+
+test("the response-side MIME guard is the same three raster types", () => {
+  for (const type of ["image/jpeg", "image/png", "image/webp"]) {
+    assert.equal(isAcceptedUploadType(type), true, type);
+  }
+  for (const type of ["text/html", "image/svg+xml", "application/pdf", "", null]) {
+    assert.equal(isAcceptedUploadType(type), false, String(type));
+  }
 });

@@ -148,3 +148,120 @@ export function resolveMediaDownloadSigner(
   const config = readPrivateDownloadSignerConfig()
   return config ? createR2DownloadSigner(config) : null
 }
+
+/* ------------------------------------------------------------------------- *
+ * Byte reads for the authorized proxy
+ * ------------------------------------------------------------------------- */
+
+/**
+ * The customer-facing half of D-1 (hybrid: proxy proofs and models, sign only
+ * thumbnails).
+ *
+ * A proxy cannot hand the browser a URL, so it needs the bytes in this process.
+ * The read uses the **same** `R2_DOWNLOAD_SIGNER_*` credential as the staff
+ * preview: that key is already the one allowed to read the quarantine bucket,
+ * and giving the proxy a third credential would be one more secret to rotate
+ * for the same privilege. It is still not the upload path's key — a compromise
+ * of the staging signer must not become a read grant.
+ *
+ * The read is bounded by the byte count the finalize step measured, so an
+ * object that grew after verification cannot be streamed to a browser: the
+ * reader refuses rather than truncating.
+ */
+
+export type MediaObjectBytes = {
+  body: Uint8Array
+  contentType: string | null
+  byteSize: number
+}
+
+export interface MediaObjectReader {
+  read(input: { key: string; maxBytes: number }): Promise<MediaObjectBytes>
+}
+
+export class MediaObjectReadError extends Error {
+  constructor(message: "OBJECT_TOO_LARGE" | "OBJECT_READ_FAILED") {
+    super(message)
+    this.name = "MediaObjectReadError"
+  }
+}
+
+export function createR2ObjectReader(config: PrivateDownloadSignerConfig): MediaObjectReader {
+  const client = new S3Client({
+    region: config.region || "auto",
+    endpoint: config.endpoint,
+    forcePathStyle: true,
+    credentials: {
+      accessKeyId: config.accessKeyId,
+      secretAccessKey: config.secretAccessKey,
+    },
+  })
+
+  return {
+    async read({ key, maxBytes }) {
+      let response
+      try {
+        response = await client.send(
+          new GetObjectCommand({ Bucket: config.bucket, Key: key })
+        )
+      } catch {
+        // The S3 error text can name the bucket and the key: never surface it.
+        throw new MediaObjectReadError("OBJECT_READ_FAILED")
+      }
+
+      const stream = response.Body as AsyncIterable<Uint8Array> | undefined
+      if (!stream) throw new MediaObjectReadError("OBJECT_READ_FAILED")
+
+      const chunks: Uint8Array[] = []
+      let byteSize = 0
+      try {
+        for await (const chunk of stream) {
+          byteSize += chunk.byteLength
+          if (byteSize > maxBytes) {
+            // Stop reading rather than buffering an object we will refuse: the
+            // whole point of the cap is not to hold the bytes.
+            throw new MediaObjectReadError("OBJECT_TOO_LARGE")
+          }
+          chunks.push(chunk)
+        }
+      } catch (error) {
+        if (error instanceof MediaObjectReadError) throw error
+        throw new MediaObjectReadError("OBJECT_READ_FAILED")
+      }
+
+      return {
+        body: Buffer.concat(chunks),
+        contentType: response.ContentType ?? null,
+        byteSize,
+      }
+    },
+  }
+}
+
+export const MEDIA_OBJECT_READER_KEY = "formaMediaObjectReader"
+
+let injectedReader: MediaObjectReader | null = null
+
+export function injectMediaObjectReader(reader: MediaObjectReader | null): void {
+  injectedReader = reader
+}
+
+/**
+ * `null` when no private storage is provisioned — the route answers a coded 503
+ * instead of a stack trace, exactly like the preview route.
+ */
+export function resolveMediaObjectReader(container: MedusaContainer): MediaObjectReader | null {
+  if (injectedReader) return injectedReader
+
+  try {
+    const preexisting = container.resolve(MEDIA_OBJECT_READER_KEY, {
+      allowUnregistered: true,
+    }) as MediaObjectReader | undefined
+    if (preexisting) return preexisting
+  } catch {
+    // Not registered: fall through to the environment.
+  }
+
+  const config = readPrivateDownloadSignerConfig()
+  return config ? createR2ObjectReader(config) : null
+}

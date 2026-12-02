@@ -1,21 +1,24 @@
 import { getTranslations } from "next-intl/server";
 import type { CommissionAssetDto, CommissionDto } from "@forma/contracts/commission";
 import { currentProofAsset, sourcePhotoAssets } from "@/lib/commissions/policy";
+import { PrivateImage } from "./private-image";
 
 /**
  * The proof the studio has sent, and the photographs the customer provided.
  *
- * Delivery of the private image is decision D-1 (proxy versus short-lived signed
- * redirect), which is still open and additionally needs the private buckets this
- * checkout does not have. The component therefore renders the proof's metadata
- * today and takes an optional `previewUrl`: the day the delivery route lands it
- * is the only prop that changes, and no page has to be rewritten.
+ * D-1 is settled as a hybrid: proofs and models are proxied through
+ * `/api/private/commissions/<public_asset_id>`, and only thumbnails may use a
+ * short-lived signed redirect. The page therefore passes `previewUrl` — built
+ * from the public asset id, never a storage key — and this component renders
+ * the bytes through the proxy. When there is nothing to deliver yet (no proof,
+ * no private storage in this checkout) it states that plainly instead of
+ * showing a broken image.
  */
 
 export interface ProofViewerProps {
   commission: CommissionDto;
   locale: string;
-  /** Absent until private asset delivery is decided and configured (D-1). */
+  /** The proxy URL for the current proof, or `null` when there is nothing to deliver. */
   previewUrl?: string | null;
 }
 
@@ -39,6 +42,14 @@ export async function ProofViewer({ commission, locale, previewUrl }: ProofViewe
     dateStyle: "medium",
   });
 
+  /** The one honest state for "no bytes to show", shared by both branches. */
+  const deliveryPending = (
+    <div className="proof-viewer__placeholder" role="status">
+      <p className="proof-viewer__placeholder-title">{t("proofDeliveryPending")}</p>
+      <p>{t("proofDeliveryPendingCopy")}</p>
+    </div>
+  );
+
   return (
     <section className="proof-viewer" aria-labelledby="proof-viewer-title">
       <p className="section-label">{t("proofLabel")}</p>
@@ -51,20 +62,19 @@ export async function ProofViewer({ commission, locale, previewUrl }: ProofViewe
       {proof ? (
         <div className="proof-viewer__card">
           {previewUrl ? (
-            // The proxy/signed URL is authenticated server-side; this element
-            // only ever renders the URL it was handed.
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
+            // D-1 is settled as a hybrid: this URL is the local proxy, so no
+            // signed storage URL ever reaches the browser. `PrivateImage` falls
+            // back to the same honest state the un-deliverable case shows when
+            // the proxy answers 404/503 (no bucket here, asset retired,
+            // session expired mid-page).
+            <PrivateImage
               className="proof-viewer__image"
               src={previewUrl}
               alt={t("proofAlt", { revision: commission.proof_revision })}
-              referrerPolicy="no-referrer"
+              fallback={deliveryPending}
             />
           ) : (
-            <div className="proof-viewer__placeholder" role="status">
-              <p className="proof-viewer__placeholder-title">{t("proofDeliveryPending")}</p>
-              <p>{t("proofDeliveryPendingCopy")}</p>
-            </div>
+            deliveryPending
           )}
 
           <dl className="proof-viewer__meta">

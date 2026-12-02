@@ -34,6 +34,9 @@ import {
 import { toCommissionDto } from "../lib/commissions/dto"
 import { snapshotSha256 } from "../lib/commissions/snapshot"
 import { clearInjectedMediaServices, injectMediaServices } from "../lib/media"
+import { injectMediaObjectReader } from "../lib/media/download-signer"
+import { resolveDeliverableAsset } from "../lib/media/asset-delivery"
+import { GET as downloadAssetContent } from "../api/store/custom/commissions/assets/[public_asset_id]/content/route"
 import { createMemoryMediaQueue, createMemoryMediaStorage } from "../lib/media/testing"
 import { createUploadIntentWorkflow } from "../workflows/commissions/create-upload-intent"
 import { finalizeUploadWorkflow } from "../workflows/commissions/finalize-upload"
@@ -1630,8 +1633,226 @@ export default async function verifyCommissions({ container }: ExecArgs) {
     })
   }
 
+  /* ------------------------------------------------------------------ *
+   * D-1: private asset delivery — proxied bytes, never a signed URL
+   *
+   * The byte reader is injected (no private bucket in this checkout), so what
+   * is proven here is the authorization and response half: ownership + link
+   * before anything else, one indistinguishable 404 for missing/foreign/
+   * unavailable, a fixed MIME type, the five no-store/no-referrer headers, the
+   * measured byte size as the read cap, and a coded 503 when storage is absent.
+   * ------------------------------------------------------------------ */
+
+  const deliveryAsset = await knex("commission_asset")
+    .select("*")
+    .where({ id: proofAssetId })
+    .first()
+  const deliveryCommission = await service.retrieveCommissionOrThrow(id)
+
+  await check("the proof asset resolves to its private object and a server-composed name", async () => {
+    if (deliveryAsset.state !== "available") throw new Error(deliveryAsset.state)
+    const delivery = resolveDeliverableAsset({
+      asset: deliveryAsset,
+      commission: deliveryCommission,
+      customerId: owner,
+      linkMatched: true,
+    })
+    if (!delivery.ok) throw new Error(delivery.refusal)
+    if (delivery.key !== deliveryAsset.quarantine_key) throw new Error("wrong object key")
+    if (delivery.content_type !== "image/png") throw new Error(delivery.content_type)
+    if (!/^forma-proof-r\d+\.png$/.test(delivery.filename)) {
+      throw new Error(`filename ${delivery.filename}`)
+    }
+    // The customer's own display name never becomes a response filename.
+    if (delivery.filename.includes("front")) throw new Error("display filename leaked")
+  })
+
+  await check("delivery refuses a foreign owner, a dangling link and a non-available state", async () => {
+    const foreign = resolveDeliverableAsset({
+      asset: deliveryAsset,
+      commission: deliveryCommission,
+      customerId: `${OWNER_PREFIX}_other`,
+      linkMatched: true,
+    })
+    if (foreign.ok || foreign.refusal !== "ASSET_NOT_FOUND") {
+      throw new Error("a foreign customer was not answered not-found")
+    }
+    const unlinked = resolveDeliverableAsset({
+      asset: deliveryAsset,
+      commission: deliveryCommission,
+      customerId: owner,
+      linkMatched: false,
+    })
+    if (unlinked.ok || unlinked.refusal !== "ASSET_NOT_FOUND") {
+      throw new Error("a dangling link was not answered not-found")
+    }
+    // Ownership is decided before state, so the state never becomes an oracle.
+    const foreignQuarantined = resolveDeliverableAsset({
+      asset: { ...deliveryAsset, state: "quarantined" },
+      commission: deliveryCommission,
+      customerId: `${OWNER_PREFIX}_other`,
+      linkMatched: true,
+    })
+    if (foreignQuarantined.ok || foreignQuarantined.refusal !== "ASSET_NOT_FOUND") {
+      throw new Error("a foreign owner learned the asset state")
+    }
+    const quarantined = resolveDeliverableAsset({
+      asset: { ...deliveryAsset, state: "quarantined" },
+      commission: deliveryCommission,
+      customerId: owner,
+      linkMatched: true,
+    })
+    if (quarantined.ok || quarantined.refusal !== "ASSET_NOT_AVAILABLE") {
+      throw new Error("an unscanned asset resolved")
+    }
+    const svg = resolveDeliverableAsset({
+      asset: { ...deliveryAsset, content_type: "image/svg+xml" },
+      commission: deliveryCommission,
+      customerId: owner,
+      linkMatched: true,
+    })
+    if (svg.ok || svg.refusal !== "UNSUPPORTED_MEDIA_TYPE") {
+      throw new Error("a non-raster type resolved")
+    }
+    const keyless = resolveDeliverableAsset({
+      asset: { ...deliveryAsset, quarantine_key: null, public_derivative_key: null },
+      commission: deliveryCommission,
+      customerId: owner,
+      linkMatched: true,
+    })
+    if (keyless.ok || keyless.refusal !== "ASSET_OBJECT_MISSING") {
+      throw new Error("a keyless row resolved")
+    }
+  })
+
+  /** The route's own `req`/`res` contract, without an HTTP server. */
+  const downloadWith = async (input: {
+    auth?: { actor_id: string; actor_type: string } | null
+    publicAssetId?: string
+  }) => {
+    const out = {
+      status: 0,
+      headers: {} as Record<string, string>,
+      json: null as unknown,
+      body: Buffer.alloc(0),
+    }
+    const res: any = {
+      status(code: number) {
+        out.status = code
+        return res
+      },
+      setHeader(name: string, value: string) {
+        out.headers[name.toLowerCase()] = String(value)
+        return res
+      },
+      json(payload: unknown) {
+        out.json = payload
+        // `sendCommissionError` answers through `.json()`; mirror the bytes so a
+        // "the two refusals are byte-identical" assertion compares real output.
+        out.body = Buffer.from(JSON.stringify(payload))
+        out.headers["content-type"] = "application/json"
+        return res
+      },
+      send(payload: unknown) {
+        out.body = Buffer.from(payload as Uint8Array)
+        return res
+      },
+    }
+    const req: any = {
+      params: { public_asset_id: input.publicAssetId ?? deliveryAsset.public_asset_id },
+      auth_context: input.auth ?? undefined,
+      scope: container,
+    }
+    await downloadAssetContent(req, res)
+    return out
+  }
+
+  const ownerAuth = { actor_id: owner, actor_type: "customer" }
+  const reads: { key: string; maxBytes: number }[] = []
+
+  injectMediaObjectReader({
+    async read({ key, maxBytes }) {
+      reads.push({ key, maxBytes })
+      return { body: new Uint8Array(PHOTO), contentType: "image/png", byteSize: PHOTO.byteLength }
+    },
+  })
+
+  await check("the owner downloads the exact bytes with the private-proxy headers", async () => {
+    const response = await downloadWith({ auth: ownerAuth })
+    if (response.status !== 200) throw new Error(JSON.stringify(response.json))
+    if (!response.body.equals(PHOTO)) throw new Error("bytes differ from the stored object")
+    const expected: Record<string, string> = {
+      "content-type": "image/png",
+      "content-length": String(PHOTO.byteLength),
+      "cache-control": "private, no-store, max-age=0",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "cross-origin-resource-policy": "same-origin",
+    }
+    for (const [name, value] of Object.entries(expected)) {
+      if (response.headers[name] !== value) {
+        throw new Error(`${name}=${response.headers[name] ?? "missing"}`)
+      }
+    }
+    if (!/^inline; filename="forma-proof-r\d+\.png"$/.test(response.headers["content-disposition"] ?? "")) {
+      throw new Error(`disposition ${response.headers["content-disposition"]}`)
+    }
+    const last = reads[reads.length - 1]
+    if (last.key !== deliveryAsset.quarantine_key) throw new Error("read the wrong object")
+    // The cap is the size finalize measured, not a client-supplied number.
+    if (last.maxBytes !== deliveryAsset.byte_size) {
+      throw new Error(`cap ${last.maxBytes} vs ${deliveryAsset.byte_size}`)
+    }
+  })
+
+  await check("every customer refusal is the same coded 404", async () => {
+    const foreign = await downloadWith({
+      auth: { actor_id: `${OWNER_PREFIX}_other`, actor_type: "customer" },
+    })
+    const unknown = await downloadWith({ auth: ownerAuth, publicAssetId: "0f3b8c1e-5a64-4b8e-9a51-6f0f0d5f1a2b" })
+    const malformed = await downloadWith({ auth: ownerAuth, publicAssetId: "not-an-id" })
+    if (foreign.status !== 404 || unknown.status !== 404 || malformed.status !== 404) {
+      throw new Error(`${foreign.status}/${unknown.status}/${malformed.status}`)
+    }
+    if (foreign.body.length === PHOTO.byteLength) throw new Error("a foreign read returned bytes")
+    if (!foreign.body.equals(unknown.body) || !unknown.body.equals(malformed.body)) {
+      throw new Error("the refusals are distinguishable")
+    }
+    const coded = (body: Buffer) => JSON.parse(body.toString("utf8")).code
+    if (coded(foreign.body) !== "ASSET_NOT_FOUND") throw new Error(coded(foreign.body))
+
+    // A dismissed Module Link is the same answer: the link is authorization,
+    // not a hint that an asset exists.
+    await dismissCommissionCustomerLink(container, deliveryCommission.id, owner)
+    const unlinked = await downloadWith({ auth: ownerAuth })
+    await createCommissionCustomerLink(container, deliveryCommission.id, owner)
+    if (unlinked.status !== 404) throw new Error(`unlinked ${unlinked.status}`)
+    if (!unlinked.body.equals(foreign.body)) throw new Error("the link refusal differs")
+  })
+
+  await check("an unauthenticated download is 401 and no storage is a coded 503", async () => {
+    const anonymous = await downloadWith({})
+    if (anonymous.status !== 401) throw new Error(String(anonymous.status))
+    // 401 answers the coded JSON, never the object.
+    if (anonymous.body.equals(PHOTO)) throw new Error("anonymous read returned bytes")
+    const authCode = JSON.parse(anonymous.body.toString("utf8")).code
+    if (authCode !== "AUTHENTICATION_REQUIRED") throw new Error(authCode)
+
+    injectMediaObjectReader(null)
+    const unconfigured = await downloadWith({ auth: ownerAuth })
+    injectMediaObjectReader({
+      async read() {
+        return { body: new Uint8Array(PHOTO), contentType: "image/png", byteSize: PHOTO.byteLength }
+      },
+    })
+    if (unconfigured.status !== 503) throw new Error(String(unconfigured.status))
+    const code = JSON.parse(unconfigured.body.toString("utf8")).code
+    if (code !== "MEDIA_NOT_CONFIGURED") throw new Error(code)
+  })
+
   await check("fixtures removed", async () => {
     clearInjectedMediaServices()
+    injectMediaObjectReader(null)
     await purgeFixtures()
     const remaining = await knex("commission").select("id").whereLike(
       "owner_customer_id",
