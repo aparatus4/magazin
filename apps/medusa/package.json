@@ -15,6 +15,7 @@
     "verify:notifications": "medusa exec ./src/scripts/verify-notifications.ts",
     "verify:commissions": "medusa exec ./src/scripts/verify-commissions.ts",
     "verify:object-existence": "medusa exec ./src/scripts/verify-object-existence.ts",
+    "verify:security-gates": "medusa exec ./src/scripts/verify-security-gates.ts",
     "verify:marketing": "medusa exec ./src/scripts/verify-marketing.ts",
     "commissions:backfill-links": "medusa exec ./src/scripts/backfill-commission-customer-links.ts",
     "verify:route-hardening": "medusa exec ./src/scripts/verify-route-hardening.ts",

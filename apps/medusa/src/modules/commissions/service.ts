@@ -371,7 +371,22 @@ function isUniqueViolation(error: unknown): boolean {
     if (candidate.code === "23505") return true
     current = candidate.driverError ?? candidate.cause
   }
-  return false
+  /**
+   * Medusa's `dbErrorMapper` usually replaces the raw 23505 with a
+   * `MedusaError` (`__isMedusaError`, type `invalid_data`) whose message is
+   * "<model> with <fields> already exists", so a driver-code walk alone misses
+   * it — the concurrent-checkout gate caught that: the losing create answered a
+   * generic 400 instead of the coded 409 the retry path depends on. The message
+   * test is narrow to this table's own unique indexes so a validation refusal
+   * can never be mistaken for a race.
+   */
+  const translated = error as { __isMedusaError?: unknown; type?: unknown; message?: unknown }
+  return (
+    translated?.__isMedusaError === true &&
+    translated.type === "invalid_data" &&
+    typeof translated.message === "string" &&
+    /commission charge with .* already exists/i.test(translated.message)
+  )
 }
 
 /**
@@ -1271,7 +1286,11 @@ class CommissionsModuleService extends MedusaService({
     if (current.aggregate_version !== input.expected_aggregate_version) {
       conflict("STALE_STATE")
     }
-    if (!["sculpting", "changes_requested"].includes(current.status)) {
+    // The plan's state machine has no `changes_requested > proof_sent` edge: the
+    // artist restarts from `sculpting` (changes_requested > sculpting) and sends
+    // the replacement from there. Accepting `changes_requested` here only ever
+    // reached `UNGUARDED_TRANSITION`, so the guard table is followed instead.
+    if (current.status !== "sculpting") {
       conflict("PROOF_NOT_ALLOWED")
     }
     const guard = COMMISSION_TRANSITION_GUARDS[`${current.status}>proof_sent`]
@@ -1349,7 +1368,21 @@ class CommissionsModuleService extends MedusaService({
     },
     @MedusaContext() context: Context<EntityManager> = {}
   ): Promise<CommissionChargeRow> {
-    return await this.createCommissionCharge_(input, context)
+    /**
+     * The catch has to sit **outside** the transaction. MikroORM flushes the
+     * insert when `@InjectTransactionManager` commits, so a losing concurrent
+     * create surfaces here rather than inside `createCommissionCharge_` — and a
+     * driver-code check inside the transaction never sees it (the same shape the
+     * staff-access grant probe found). Without this the double-click path
+     * answered a generic invalid-data error instead of the coded 409 that tells
+     * the caller to retry on the replay path.
+     */
+    try {
+      return await this.createCommissionCharge_(input, context)
+    } catch (error) {
+      if (isUniqueViolation(error)) conflict("ACTIVE_CHARGE_EXISTS")
+      throw error
+    }
   }
 
   @InjectTransactionManager()
