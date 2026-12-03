@@ -464,3 +464,11 @@ export function startMediaWorker(env: WorkerEnv, deps: ProcessDeps): MediaWorker
 
 /** Exposed for tests: the MIME↔format mapping the pipeline enforces. */
 export const __mimeMapForTest = { FORMAT_BY_MIME, formatFor: mimeForFormat, extensionMap: IMAGE_FORMAT_BY_EXTENSION }
+
+/**
+ * The mesh consumer lives beside this one in `mesh-consumer.ts` and is
+ * re-exported here so the package has a single consumer entry point (§9.7 item
+ * 2567 names `src/consumer.ts`). Importing this module starts nothing: the
+ * workers are started by `index.ts`.
+ */
+export { processMeshJob, startMeshWorker } from "./mesh-consumer.ts"

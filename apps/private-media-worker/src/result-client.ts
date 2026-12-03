@@ -1,13 +1,17 @@
 import { createHash, createHmac, randomBytes } from "node:crypto"
 
+import type { MeshAnalysisResult } from "./mesh-result.ts"
 import type { MediaResult } from "./result.ts"
 
 /**
- * Delivery of one result document to Medusa's internal sink (§8.7.3 E9).
+ * Delivery of one result document to Medusa's internal sinks (§8.7.3 E9,
+ * §9.7 items 2567/2590).
  *
- * The worker cannot read Medusa, has no Medusa credential and never sees a
- * bucket key: it signs the exact bytes it sends and drops the response. Four
- * rules make that safe and useful:
+ * Three surfaces share this transport: the media result sink, the quote
+ * analysis result sink and the quote analysis-failure report. Each signs the
+ * exact bytes it sends with its **own** purpose prefix and its own keyring, so
+ * one credential can never satisfy another route. Four rules make the transport
+ * safe and useful:
  *
  * 1. **Sign the bytes, not the object.** The digest is taken over the serialised
  *    body that goes on the wire, so Medusa can verify `req.rawBody` without
@@ -15,16 +19,17 @@ import type { MediaResult } from "./result.ts"
  * 2. **A fresh nonce per attempt.** Medusa claims each nonce once; retrying a
  *    request whose response was lost must therefore be signed again, not
  *    replayed verbatim.
- * 3. **`409 RESULT_REPLAYED` is success.** It means an earlier attempt landed and
- *    the answer was lost — exactly the case retries exist for.
+ * 3. **A recorded replay is success.** `409` with the route's own replay code
+ *    means an earlier attempt landed and the answer was lost — exactly the case
+ *    retries exist for.
  * 4. **A 4xx is final.** A bad signature, an unknown asset or a stale state will
  *    fail identically forever, so the job fails loudly instead of burning the
  *    queue with retries. A 5xx or a network error is retried here, briefly.
  *
  * The header names and the signed string are duplicated from
- * `@forma/contracts/commission` on purpose: this image ships without the
- * workspace packages. A drift is caught by the contracts test fixture and by the
- * live HTTP matrix, not by an import.
+ * `@forma/contracts` on purpose: this image ships without the workspace
+ * packages. A drift is caught by the contracts test fixture and by the live
+ * HTTP matrix, not by an import.
  */
 
 export const RESULT_HEADERS = {
@@ -36,12 +41,42 @@ export const RESULT_HEADERS = {
 
 /** Must match `MEDIA_RESULT_SIGNATURE_PREFIX` in the contracts package. */
 export const RESULT_SIGNATURE_PREFIX = "forma-media-result.v1"
+/** Must match `QUOTE_RESULT_SIGNATURE_PREFIX`. */
+export const QUOTE_RESULT_SIGNATURE_PREFIX = "forma-quote-analysis-result.v1"
+/** Must match `QUOTE_FAILURE_SIGNATURE_PREFIX`. */
+export const QUOTE_FAILURE_SIGNATURE_PREFIX = "forma-quote-analysis-failure.v1"
+
+/** The codes each sink answers when it has already applied this document. */
+export const MEDIA_REPLAY_CODE = "RESULT_REPLAYED"
+export const QUOTE_RESULT_REPLAY_CODE = "RESULT_REPLAYED"
+export const QUOTE_FAILURE_REPLAY_CODE = "FAILURE_REPLAYED"
+
+/** The fixed four-code vocabulary (`QUOTE_ANALYSIS_FAILURE_CODES`). */
+export type QuoteAnalysisFailureCode =
+  | "timeout"
+  | "sandbox_exit"
+  | "resource_limit"
+  | "transient_parser_error"
+
+export type QuoteAnalysisFailure = {
+  job_id: string
+  asset_id: string
+  spec_revision: number
+  failure_code: QuoteAnalysisFailureCode
+}
 
 export type ResultDeliveryConfig = {
   url: string
   keyId: string
   secret: string
   timeoutMs?: number
+}
+
+export type SignedDeliveryConfig = ResultDeliveryConfig & {
+  /** The purpose prefix that makes this credential route-specific. */
+  prefix: string
+  /** The coded 409 the sink answers for an already-applied document. */
+  replayCode: string
 }
 
 export type ResultDeliveryDeps = {
@@ -87,9 +122,11 @@ export function signatureInput(input: {
   timestamp: string
   nonce: string
   bodySha256: string
+  /** Defaults to the media prefix so the existing media contract is untouched. */
+  prefix?: string
 }): string {
   return [
-    RESULT_SIGNATURE_PREFIX,
+    input.prefix ?? RESULT_SIGNATURE_PREFIX,
     input.keyId,
     input.timestamp,
     input.nonce,
@@ -103,6 +140,7 @@ export function signResultBody(input: {
   body: string
   timestamp: string
   nonce: string
+  prefix?: string
 }): string {
   return createHmac("sha256", input.secret)
     .update(
@@ -111,7 +149,8 @@ export function signResultBody(input: {
         timestamp: input.timestamp,
         nonce: input.nonce,
         bodySha256: sha256Hex(input.body),
-      })
+        prefix: input.prefix,
+      }),
     )
     .digest("hex")
 }
@@ -132,10 +171,16 @@ async function refusalCode(response: Response): Promise<string> {
   return `HTTP_${response.status}`
 }
 
-export function createResultClient(
-  config: ResultDeliveryConfig,
-  deps: ResultDeliveryDeps = {}
-): { deliver: (result: MediaResult) => Promise<ResultDeliveryOutcome> } {
+/**
+ * One signed POST, retried only for transient failures.
+ *
+ * Exported so each sink builds on one implementation instead of a second copy
+ * of the retry loop. The document is serialised once and signed as bytes.
+ */
+export function createSignedDelivery(
+  config: SignedDeliveryConfig,
+  deps: ResultDeliveryDeps = {},
+): { deliver: (document: unknown) => Promise<ResultDeliveryOutcome> } {
   const fetchImpl = deps.fetchImpl ?? fetch
   const now = deps.now ?? (() => new Date())
   const nonce = deps.nonce ?? (() => randomBytes(16).toString("hex"))
@@ -144,10 +189,8 @@ export function createResultClient(
   const timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS
 
   return {
-    async deliver(result) {
-      // Serialised once and signed as bytes: `JSON.stringify` of the validated
-      // result, which Medusa parses back into an equal document.
-      const body = JSON.stringify(result)
+    async deliver(document) {
+      const body = JSON.stringify(document)
 
       for (let attempt = 1; attempt <= attempts; attempt += 1) {
         const timestamp = String(now().getTime())
@@ -158,6 +201,7 @@ export function createResultClient(
           body,
           timestamp,
           nonce: nonceValue,
+          prefix: config.prefix,
         })
 
         try {
@@ -179,7 +223,7 @@ export function createResultClient(
           }
 
           const code = await refusalCode(response)
-          if (response.status === 409 && code === "RESULT_REPLAYED") {
+          if (response.status === 409 && code === config.replayCode) {
             return { status: response.status, replayed: true }
           }
 
@@ -212,4 +256,40 @@ export function createResultClient(
       throw new ResultDeliveryError({ status: null, code: "DELIVERY_FAILED", retryable: true })
     },
   }
+}
+
+/** The media sink (`/internal/custom/media/results`). */
+export function createResultClient(
+  config: ResultDeliveryConfig,
+  deps: ResultDeliveryDeps = {},
+): { deliver: (result: MediaResult) => Promise<ResultDeliveryOutcome> } {
+  const delivery = createSignedDelivery(
+    { ...config, prefix: RESULT_SIGNATURE_PREFIX, replayCode: MEDIA_REPLAY_CODE },
+    deps,
+  )
+  return { deliver: (result) => delivery.deliver(result) }
+}
+
+/** The mesh-analysis sink (`/internal/custom/quotes/analysis-results`, 2590). */
+export function createQuoteResultClient(
+  config: ResultDeliveryConfig,
+  deps: ResultDeliveryDeps = {},
+): { deliver: (result: MeshAnalysisResult) => Promise<ResultDeliveryOutcome> } {
+  const delivery = createSignedDelivery(
+    { ...config, prefix: QUOTE_RESULT_SIGNATURE_PREFIX, replayCode: QUOTE_RESULT_REPLAY_CODE },
+    deps,
+  )
+  return { deliver: (result) => delivery.deliver(result) }
+}
+
+/** The analysis-failure sink (`/internal/custom/quotes/analysis-failures`). */
+export function createQuoteFailureClient(
+  config: ResultDeliveryConfig,
+  deps: ResultDeliveryDeps = {},
+): { report: (failure: QuoteAnalysisFailure) => Promise<ResultDeliveryOutcome> } {
+  const delivery = createSignedDelivery(
+    { ...config, prefix: QUOTE_FAILURE_SIGNATURE_PREFIX, replayCode: QUOTE_FAILURE_REPLAY_CODE },
+    deps,
+  )
+  return { report: (failure) => delivery.deliver(failure) }
 }

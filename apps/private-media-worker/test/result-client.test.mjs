@@ -3,9 +3,13 @@ import { createHash, createHmac } from "node:crypto"
 import { test } from "node:test"
 
 import {
+  QUOTE_FAILURE_SIGNATURE_PREFIX,
+  QUOTE_RESULT_SIGNATURE_PREFIX,
   RESULT_HEADERS,
   RESULT_SIGNATURE_PREFIX,
   ResultDeliveryError,
+  createQuoteFailureClient,
+  createQuoteResultClient,
   createResultClient,
   signResultBody,
   signatureInput,
@@ -222,5 +226,108 @@ test("a network failure is reported by name, never by URL", async () => {
       assert.ok(!error.message.includes("leak"))
       return true
     }
+  )
+})
+
+/**
+ * The two quote sinks (§9.7 items 2567/2590).
+ *
+ * Each client must sign with its *own* purpose prefix, because Medusa verifies
+ * the prefix as part of the signed string: a swapped or copy-pasted prefix is a
+ * 401 on every delivery, and only a test of the producer half catches it before
+ * an inbox full of quotes sits unanalysed.
+ */
+const QUOTE_RESULT = {
+  schema_version: 1,
+  job_id: "6f1a1c0e-5c3b-4b8f-9a6f-2f6a1b0c9d8e",
+  asset_id: "qasset_01M8SZEM0000000000000000",
+  spec_revision: 1,
+  input_sha256: "c".repeat(64),
+  parser_version: "1.0.0",
+  result: "rejected",
+  reason: "E_MAGIC",
+}
+
+const QUOTE_FAILURE = {
+  job_id: "6f1a1c0e-5c3b-4b8f-9a6f-2f6a1b0c9d8e",
+  asset_id: "qasset_01M8SZEM0000000000000000",
+  spec_revision: 1,
+  failure_code: "timeout",
+}
+
+function captureFetch(status, body) {
+  const calls = []
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, init })
+    return new Response(JSON.stringify(body ?? {}), {
+      status,
+      headers: { "content-type": "application/json" },
+    })
+  }
+  return { calls, fetchImpl }
+}
+
+test("the quote result client signs under its own prefix", async () => {
+  const { calls, fetchImpl } = captureFetch(200)
+  const client = createQuoteResultClient(
+    { url: "https://api.forma.test/internal/custom/quotes/analysis-results", keyId: KEY_ID, secret: SECRET },
+    { fetchImpl, now: () => new Date(1_700_000_000_000), nonce: () => "n".repeat(32) },
+  )
+
+  assert.deepEqual(await client.deliver(QUOTE_RESULT), { status: 200, replayed: false })
+  assert.equal(calls.length, 1)
+
+  const body = calls[0].init.body
+  assert.deepEqual(JSON.parse(body), QUOTE_RESULT)
+  const expected = createHmac("sha256", SECRET)
+    .update(
+      [
+        QUOTE_RESULT_SIGNATURE_PREFIX,
+        KEY_ID,
+        "1700000000000",
+        "n".repeat(32),
+        createHash("sha256").update(body).digest("hex"),
+      ].join("\n"),
+    )
+    .digest("hex")
+  assert.equal(calls[0].init.headers[RESULT_HEADERS.signature], expected)
+  assert.notEqual(QUOTE_RESULT_SIGNATURE_PREFIX, RESULT_SIGNATURE_PREFIX)
+})
+
+test("the failure client signs under the failure prefix and treats FAILURE_REPLAYED as success", async () => {
+  const { calls, fetchImpl } = captureFetch(409, { code: "FAILURE_REPLAYED" })
+  const client = createQuoteFailureClient(
+    { url: "https://api.forma.test/internal/custom/quotes/analysis-failures", keyId: KEY_ID, secret: SECRET },
+    { fetchImpl, now: () => new Date(1_700_000_000_000), nonce: () => "m".repeat(32) },
+  )
+
+  assert.deepEqual(await client.report(QUOTE_FAILURE), { status: 409, replayed: true })
+
+  const body = calls[0].init.body
+  const expected = createHmac("sha256", SECRET)
+    .update(
+      [
+        QUOTE_FAILURE_SIGNATURE_PREFIX,
+        KEY_ID,
+        "1700000000000",
+        "m".repeat(32),
+        createHash("sha256").update(body).digest("hex"),
+      ].join("\n"),
+    )
+    .digest("hex")
+  assert.equal(calls[0].init.headers[RESULT_HEADERS.signature], expected)
+  assert.notEqual(QUOTE_FAILURE_SIGNATURE_PREFIX, QUOTE_RESULT_SIGNATURE_PREFIX)
+})
+
+test("the failure client does not accept the result sink's replay code", async () => {
+  const { fetchImpl } = captureFetch(409, { code: "RESULT_REPLAYED" })
+  const client = createQuoteFailureClient(
+    { url: "https://api.forma.test/internal/custom/quotes/analysis-failures", keyId: KEY_ID, secret: SECRET },
+    { fetchImpl, attempts: 1 },
+  )
+
+  await assert.rejects(
+    () => client.report(QUOTE_FAILURE),
+    (error) => error instanceof ResultDeliveryError && error.code === "RESULT_REPLAYED" && error.retryable === false,
   )
 })

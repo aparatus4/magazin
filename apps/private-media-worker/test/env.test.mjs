@@ -110,3 +110,88 @@ test("unrelated variables are ignored rather than rejected", () => {
   assert.equal(env.QUEUE_NAME, "forma-private-media-quarantine")
   assert.ok(!("STRIPE_API_KEY" in env))
 })
+
+/* ------------------------------------------------------------------------- *
+ * Mesh parser configuration (§9.7 items 2567/2568)
+ * ------------------------------------------------------------------------- */
+
+const mesh = {
+  QUOTE_REDIS_URL: "redis://127.0.0.1:6380",
+  QUOTE_RESULT_URL: "https://api.forma.test/internal/custom/quotes/analysis-results",
+  QUOTE_FAILURE_URL: "https://api.forma.test/internal/custom/quotes/analysis-failures",
+  QUOTE_RESULT_KEY_ID: "mesh-result-2026-12",
+  QUOTE_RESULT_SECRET: "0123456789abcdef0123456789abcdef",
+  QUOTE_FAILURE_KEY_ID: "mesh-failure-2026-12",
+  QUOTE_FAILURE_SECRET: "fedcba9876543210fedcba9876543210",
+}
+
+test("the mesh pipeline is off unless its Redis URL is set", () => {
+  const env = parseWorkerEnv(base)
+  assert.equal(env.QUOTE_REDIS_URL, undefined)
+  assert.equal(env.PARSER_SANDBOX_MODE, "direct")
+  assert.equal(env.PARSER_TIMEOUT_MS, 60_000)
+  assert.equal(env.PARSER_PYTHON, "python3")
+})
+
+test("enabling the mesh consumer demands every credential it reports with", () => {
+  const env = parseWorkerEnv({ ...base, ...mesh })
+  assert.equal(env.QUOTE_RESULT_KEY_ID, "mesh-result-2026-12")
+
+  for (const key of [
+    "QUOTE_RESULT_URL",
+    "QUOTE_FAILURE_URL",
+    "QUOTE_RESULT_KEY_ID",
+    "QUOTE_RESULT_SECRET",
+    "QUOTE_FAILURE_KEY_ID",
+    "QUOTE_FAILURE_SECRET",
+  ]) {
+    const without = { ...base, ...mesh }
+    delete without[key]
+    const issues = expectIssues(without)
+    assert.ok(
+      issues?.some((issue) => issue.startsWith(key)),
+      `expected ${key} to be required when QUOTE_REDIS_URL is set`,
+    )
+  }
+})
+
+test("the mesh queue may share the worker queue instance", () => {
+  // It must be an instance the Medusa producer can reach (D-53). Sharing the
+  // media worker's queue instance is the deployment that already exists; a
+  // boot-time prohibition made every honouring deployment a queue with no
+  // consumer, so the separation enforced here is only "you must name it".
+  const env = parseWorkerEnv({ ...base, ...mesh, QUOTE_REDIS_URL: base.REDIS_URL })
+  assert.equal(env.QUOTE_REDIS_URL, base.REDIS_URL)
+})
+
+test("production will not run the mesh parser without kernel isolation", () => {
+  const secure = {
+    ...base,
+    ...mesh,
+    NODE_ENV: "production",
+    REDIS_URL: "rediss://default:secret@host:6379",
+    QUOTE_REDIS_URL: "rediss://default:secret@quote-host:6379",
+  }
+  const issues = expectIssues(secure)
+  assert.ok(issues?.some((issue) => issue.startsWith("PARSER_SANDBOX_MODE")))
+
+  const runsc = parseWorkerEnv({ ...secure, PARSER_SANDBOX_MODE: "runsc" })
+  assert.equal(runsc.PARSER_SANDBOX_MODE, "runsc")
+})
+
+test("production requires TLS to the parse queue too, because it carries the object key", () => {
+  const issues = expectIssues({
+    ...base,
+    ...mesh,
+    NODE_ENV: "production",
+    PARSER_SANDBOX_MODE: "runsc",
+    REDIS_URL: "rediss://default:secret@host:6379",
+  })
+  assert.ok(issues?.some((issue) => issue.startsWith("QUOTE_REDIS_URL")))
+})
+
+test("the parser wall clock is bounded", () => {
+  assert.ok(expectIssues({ ...base, ...mesh, PARSER_TIMEOUT_MS: "0" }))
+  assert.ok(expectIssues({ ...base, ...mesh, PARSER_TIMEOUT_MS: "600000" }))
+  assert.ok(expectIssues({ ...base, ...mesh, PARSER_SANDBOX_MODE: "chroot" }))
+})

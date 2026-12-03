@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url"
 
 import { IMAGE_PREVIEW_MAX_BYTES, IMAGE_SOURCE_MAX_BYTES, IMAGE_WALL_TIME_MS } from "../image-limits.ts"
 import type { ImageFormat } from "../image-limits.ts"
+import { MeshAnalysisResultSchema, PARSER_MAX_OUTPUT_BYTES } from "../mesh-result.ts"
+import type { MeshAnalysisResult } from "../mesh-result.ts"
 import { REJECTION_REASONS } from "../result.ts"
 import type { RejectionReason } from "../result.ts"
 
@@ -275,5 +277,296 @@ export async function probeImageSandbox(options: SandboxOptions = {}): Promise<v
   const probe = await runImageSandbox(PROBE_PNG, { ...options, wallTimeMs: options.wallTimeMs ?? 10_000 })
   if (probe.result.previewMeta.width !== 1 || probe.result.previewMeta.height !== 1) {
     throw new SandboxError("E_RESULT")
+  }
+}
+
+/* ------------------------------------------------------------------------- *
+ * Mesh parser sandbox (§9.7 items 2567/2568)
+ *
+ * The supervisor holds the R2 credential and the bytes; the parser holds
+ * nothing. What crosses: one file in, one bounded JSON document out. The parser
+ * is Python (`apps/private-media-worker/parser/`), invoked as a child process
+ * with an allowlisted environment, a private working directory and a hard kill.
+ *
+ * ISOLATION. A plain child process is **not** the Phase 4 boundary: a hostile
+ * mesh parser must run under gVisor/microVM (§8.7.3 E1, §9.7 item 2568). This
+ * adapter therefore has two modes:
+ *
+ *   - `direct` — the development shortcut. It spawns the interpreter directly
+ *     with no kernel isolation. It is refused at boot in production, so an
+ *     unisolated parser can never accept a customer file there.
+ *   - `runsc`  — the deployment mode. It is deliberately unimplemented until
+ *     item 2568 proves a gVisor bundle on the sandbox box; resolving it today
+ *     throws, which fails the boot closed rather than pretending.
+ */
+
+export type MeshFailureCode = "timeout" | "sandbox_exit" | "resource_limit" | "transient_parser_error"
+
+export type MeshSandboxMode = "direct" | "runsc"
+
+export type MeshSandboxContext = {
+  job_id: string
+  asset_id: string
+  spec_revision: number
+  /** The digest Medusa measured; the parser re-measures and must agree. */
+  sha256: string
+  /** From the object key; a hint for preflight, never trusted over magic. */
+  extension: string
+}
+
+export type MeshSandbox = (input: Uint8Array, context: MeshSandboxContext) => Promise<MeshAnalysisResult>
+
+export type MeshSandboxOptions = {
+  mode?: MeshSandboxMode
+  /** Interpreter or launcher command; `runsc` supplies its own. */
+  pythonPath?: string
+  wallTimeMs?: number
+  tmpRoot?: string
+}
+
+export class MeshSandboxError extends Error {
+  readonly code: MeshFailureCode
+
+  constructor(code: MeshFailureCode) {
+    super(code)
+    this.name = "MeshSandboxError"
+    this.code = code
+  }
+}
+
+export const PARSER_WALL_TIME_MS = 60_000
+
+/**
+ * The command line the parser documents in `parser/PROTOCOL.md`. Building it in
+ * one function keeps the protocol and the spawn in agreement.
+ */
+export function meshParserArgs(inputPath: string, context: MeshSandboxContext): string[] {
+  return [
+    "-m",
+    "forma_mesh_parser.main",
+    "--input",
+    inputPath,
+    "--extension",
+    context.extension,
+    "--expected-sha256",
+    context.sha256,
+    "--job-id",
+    context.job_id,
+    "--asset-id",
+    context.asset_id,
+    "--spec-revision",
+    String(context.spec_revision),
+  ]
+}
+
+/**
+ * The parser's environment. Anything added here is a deliberate decision:
+ * storage, Redis, Medusa and callback credentials must never be.
+ */
+export function parserEnvironment(tempDir: string): Record<string, string> {
+  return {
+    PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+    HOME: tempDir,
+    TMPDIR: tempDir,
+    LANG: "C",
+    PYTHONDONTWRITEBYTECODE: "1",
+  }
+}
+
+type ChildOutcome = {
+  code: number | null
+  signal: NodeJS.Signals | null
+  timedOut: boolean
+  spawnError: boolean
+  stdout: string
+  stdoutBytes: number
+  stderrBytes: number
+}
+
+/** One spawn with a wall clock, a bounded stdout and no inherited stdio. */
+async function spawnBounded(
+  command: string,
+  args: string[],
+  options: { cwd: string; env: Record<string, string>; wallTimeMs: number },
+): Promise<ChildOutcome> {
+  return await new Promise<ChildOutcome>((resolve) => {
+    let settled = false
+    let timedOut = false
+    let stdoutBytes = 0
+    const stdoutChunks: Buffer[] = []
+
+    const child = spawn(command, args, {
+      cwd: options.cwd,
+      env: options.env,
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    })
+
+    const timer = setTimeout(() => {
+      timedOut = true
+      child.kill("SIGKILL")
+    }, options.wallTimeMs)
+
+    let stderrBytes = 0
+
+    const finish = (value: ChildOutcome) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(value)
+    }
+
+    child.stdout.on("data", (chunk: Buffer) => {
+      stdoutBytes += chunk.byteLength
+      if (stdoutBytes > PARSER_MAX_OUTPUT_BYTES) {
+        // A document larger than its contract is not a document.
+        child.kill("SIGKILL")
+        return
+      }
+      stdoutChunks.push(chunk)
+    })
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderrBytes += chunk.byteLength
+    })
+    child.on("error", () => {
+      child.kill("SIGKILL")
+      finish({ code: null, signal: null, timedOut, spawnError: true, stdout: "", stdoutBytes, stderrBytes })
+    })
+    child.on("close", (code, signal) => {
+      finish({
+        code,
+        signal,
+        timedOut,
+        spawnError: false,
+        stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+        stdoutBytes,
+        stderrBytes,
+      })
+    })
+  })
+}
+
+/**
+ * Exit code → failure code. `PROTOCOL.md` owns this table; the parser treats a
+ * hostile file as an ordinary result, so anything non-zero is infrastructure.
+ */
+export function failureCodeFor(outcome: ChildOutcome): MeshFailureCode {
+  if (outcome.timedOut) return "timeout"
+  if (outcome.signal === "SIGKILL" && outcome.code === null) {
+    // Killed from outside the wall clock: the cgroup's OOM killer looks exactly
+    // like this, and a memory refusal is retryable at the same input size only
+    // after the box is healthy.
+    return "resource_limit"
+  }
+  if (outcome.code === 3 || outcome.code === 2) return "sandbox_exit"
+  if (outcome.code === 4 || (outcome.code !== 0 && outcome.code !== null)) {
+    return "transient_parser_error"
+  }
+  return "sandbox_exit"
+}
+
+/** The last JSON object line on stdout, or null when the parser said nothing. */
+export function parseParserDocument(stdout: string): unknown | null {
+  const line = stdout
+    .trim()
+    .split("\n")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.startsWith("{"))
+    .pop()
+  if (!line) return null
+  try {
+    return JSON.parse(line)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Resolve the sandbox for this deployment. Production refuses `direct`: the
+ * parser must not see a customer file without kernel isolation (item 2568).
+ */
+export function resolveMeshSandboxMode(input: {
+  configured: MeshSandboxMode
+  nodeEnv: string | undefined
+}): MeshSandboxMode {
+  if (input.nodeEnv === "production" && input.configured === "direct") {
+    throw new MeshSandboxError("sandbox_exit")
+  }
+  return input.configured
+}
+
+export async function runMeshSandbox(
+  input: Uint8Array,
+  context: MeshSandboxContext,
+  options: MeshSandboxOptions = {},
+): Promise<MeshAnalysisResult> {
+  const mode = resolveMeshSandboxMode({
+    configured: options.mode ?? "direct",
+    nodeEnv: process.env.NODE_ENV,
+  })
+
+  if (mode === "runsc") {
+    // Item 2568 supplies the gVisor bundle and its boot proof. Until then the
+    // deployment mode fails closed rather than running unisolated.
+    throw new MeshSandboxError("sandbox_exit")
+  }
+
+  const command = options.pythonPath ?? "python3"
+  const tempDir = await mkdtemp(join(options.tmpRoot ?? tmpdir(), "forma-mesh-"))
+  const inputPath = join(tempDir, "input.bin")
+
+  try {
+    await writeFile(inputPath, input, { mode: 0o600, flag: "wx" })
+
+    const outcome = await spawnBounded(command, meshParserArgs(inputPath, context), {
+      cwd: tempDir,
+      env: parserEnvironment(tempDir),
+      wallTimeMs: options.wallTimeMs ?? PARSER_WALL_TIME_MS,
+    })
+
+    if (outcome.timedOut) throw new MeshSandboxError("timeout")
+    if (outcome.spawnError) throw new MeshSandboxError("sandbox_exit")
+    if (outcome.code !== 0) throw new MeshSandboxError(failureCodeFor(outcome))
+
+    // A document over the cap was already killed above; treat the truncated
+    // capture as a failure rather than parsing half a JSON object.
+    if (outcome.stdoutBytes > PARSER_MAX_OUTPUT_BYTES) throw new MeshSandboxError("sandbox_exit")
+
+    const document = parseParserDocument(outcome.stdout)
+    if (!document) throw new MeshSandboxError("sandbox_exit")
+
+    const parsed = MeshAnalysisResultSchema.safeParse(document)
+    if (!parsed.success) throw new MeshSandboxError("sandbox_exit")
+    return parsed.data
+  } finally {
+    await rm(tempDir, { recursive: true, force: true })
+  }
+}
+
+/** The version the parser reports, for the boot log and the allowlist. */
+export const PARSER_PROBE = "import forma_mesh_parser as m; print(m.__version__)"
+
+/**
+ * Boot probe: the interpreter is present and the parser package imports.
+ *
+ * It proves importability, not isolation — `runsc` mode is item 2568's proof.
+ */
+export async function probeMeshSandbox(options: { pythonPath?: string; wallTimeMs?: number } = {}): Promise<string> {
+  const command = options.pythonPath ?? "python3"
+  const tempDir = await mkdtemp(join(tmpdir(), "forma-mesh-probe-"))
+
+  try {
+    const outcome = await spawnBounded(command, ["-c", PARSER_PROBE], {
+      cwd: tempDir,
+      env: parserEnvironment(tempDir),
+      wallTimeMs: options.wallTimeMs ?? 15_000,
+    })
+    if (outcome.timedOut) throw new MeshSandboxError("timeout")
+    if (outcome.spawnError || outcome.code !== 0) throw new MeshSandboxError("sandbox_exit")
+    const version = outcome.stdout.trim()
+    if (!/^\d+\.\d+\.\d+$/.test(version)) throw new MeshSandboxError("sandbox_exit")
+    return version
+  } finally {
+    await rm(tempDir, { recursive: true, force: true })
   }
 }

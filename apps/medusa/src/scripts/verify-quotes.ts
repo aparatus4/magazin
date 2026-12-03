@@ -390,8 +390,16 @@ export default async function verifyQuotes({ container }: ExecArgs) {
     jobId = queue.jobs[0].job_id
     const payload = queue.jobs[0] as unknown as Record<string, unknown>
     const keys = Object.keys(payload).sort()
-    if (keys.join(",") !== "asset_id,job_id,quote_id,sha256,spec_revision") {
+    if (keys.join(",") !== "asset_id,job_id,object_key,quote_id,sha256,spec_revision") {
       throw new Error(`payload keys ${keys.join(",")}`)
+    }
+    // The value matters as much as the key set: this one string is what the
+    // supervisor will read, so it must be the row's own quarantine key.
+    if (payload.object_key !== finalized.asset.quarantine_key) {
+      throw new Error("payload object_key is not the finalized row's quarantine key")
+    }
+    if (!String(payload.object_key).startsWith(`v1/quotes/${quoteId}/`)) {
+      throw new Error("payload object_key is not under this quote")
     }
   })
 

@@ -79,9 +79,19 @@ Read once at boot; production refuses plaintext Redis. Values are never logged.
 | `MEDIA_RESULT_KEY_ID` | yes | 1–32 of `A-Za-z0-9_-`; Medusa holds the keyring |
 | `MEDIA_RESULT_SECRET` | yes | ≥32 characters, no whitespace; never logged |
 | `MEDIA_RESULT_TIMEOUT_MS` | no | default 10 000, max 30 000 |
+| `QUOTE_REDIS_URL` | no | enables the mesh consumer; the producer reads the same name, so one setting configures both. Unset, both use the media worker's queue instance. `rediss://` in production |
+| `QUOTE_RESULT_URL` | with mesh | `…/internal/custom/quotes/analysis-results` |
+| `QUOTE_FAILURE_URL` | with mesh | `…/internal/custom/quotes/analysis-failures` |
+| `QUOTE_RESULT_KEY_ID` / `QUOTE_RESULT_SECRET` | with mesh | result sink credential, its own keyring |
+| `QUOTE_FAILURE_KEY_ID` / `QUOTE_FAILURE_SECRET` | with mesh | failure sink credential, a **different** keyring |
+| `PARSER_SANDBOX_MODE` | no | `direct` (development only) or `runsc`; production refuses `direct` |
+| `PARSER_TIMEOUT_MS` | no | default 60 000, max 120 000 |
+| `PARSER_PYTHON` | no | default `python3`; the parser venv's interpreter in development |
 
 Boot is fail-closed: invalid config, an unreachable `clamd`, or a failed decoder
-probe stops the process before it consumes a single job.
+probe stops the process before it consumes a single job. When the mesh pipeline
+is enabled, a failed parser probe (or a request for `runsc` isolation, which item
+2568 supplies) also stops the boot rather than running the parser unisolated.
 
 ## Run
 
@@ -92,8 +102,9 @@ pnpm --filter @forma/private-media-worker build
 pnpm --filter @forma/private-media-worker dev       # or: start, from dist
 ```
 
-`Dockerfile` builds a two-stage image that runs as UID 10001. Mount a tmpfs at
-`/tmp` (noexec, nosuid, ~768 MB) and keep the root filesystem read-only.
+`Dockerfile` builds a three-stage image (Node supervisor, Python parser venv,
+runtime) that runs as UID 10001. Mount a tmpfs at `/tmp` (noexec, nosuid,
+~768 MB) and keep the root filesystem read-only.
 
 ## Preview derivative
 
@@ -122,6 +133,45 @@ bytes; the only object name it reports is `preview_key`, which Medusa keeps
 server-side. A delivery failure leaves the asset in `processing` for the expiry
 sweep — never silently `available`.
 
+## Mesh analysis (Phase 4, §9.7 item 2567)
+
+A second queue consumer handles custom-quote model files. The pipeline is:
+
+```
+forma-quote-analysis (BullMQ, its own Redis)
+  job: job_id, asset_id, quote_id, spec_revision, sha256, object_key   (D-52)
+      │
+supervisor (this process, the same read-only quarantine credential)
+  1. strict job schema; the object key must be a `v1/quotes/<quote_id>/…` mesh key
+  2. stream the object under the 25 MiB intake cap, verifying the trusted digest
+  3. run the Python parser in a child with an allowlisted env, a private cwd,
+     a bounded stdout (64 KiB) and a SIGKILL at the wall clock
+  4. validate the returned document, then require it to name this job, asset,
+     revision and digest before anything is forwarded
+      ▼
+  POST analysis-results  (its own keyring)   or   POST analysis-failures  (its own)
+```
+
+The parser lives in `parser/`; `parser/PROTOCOL.md` is the contract between the
+two processes (argv, exit codes, the one-line JSON document, rejection codes and
+caps). A hostile file is an ordinary `rejected` result, not an exception.
+
+Two properties are deliberate:
+
+- **The key travels in the job.** It cannot be derived (the quarantine key ends
+  in a random nonce) and a supervisor has no database. It is re-validated
+  against `quote_id` before a byte is read, it never reaches a log, and it never
+  enters the sandbox. Recorded as D-52.
+- **A document that names another job is not forwarded.** The sandbox is
+  untrusted, so `resultMatchesJob` compares job, asset, revision and digest and
+  reports `sandbox_exit` on any disagreement.
+
+Not built in this item and said plainly: item 2568 owns the gVisor/`runsc`
+bundle and the isolation proof (production boot refuses `direct` until then),
+2569 the full hostile-archive cap set, 2570 the preflight/parse hardening, 2579
+the hostile fixture corpus, 2590 the internal result route. `@aws-sdk/s3-request-presigner`
+is named by the plan but not installed: the supervisor only reads and never signs.
+
 ## Tests
 
 `test/*.test.mjs` covers the limits, env rules, key shape, the clamd INSTREAM
@@ -148,4 +198,6 @@ missing key → `E_STORE`.
   itself is covered by tests.
 - **Container image.** `Dockerfile` is authored but not built here — the local
   Docker socket is not accessible to this user.
-- **Mesh parsing.** Phase 4; requires `runsc` isolation per §8.7.3 E1.
+- **Mesh parsing isolation.** The parser, its queue consumer and the Python
+  package exist (2567); the gVisor/`runsc` boundary and its boot proof are item
+  2568, and production refuses to start the mesh consumer until they land.

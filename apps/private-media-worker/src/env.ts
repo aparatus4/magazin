@@ -80,6 +80,90 @@ export const WorkerEnvSchema = z.object({
   CLAMAV_HOST: nonEmpty.default("127.0.0.1"),
   CLAMAV_PORT: z.coerce.number().int().min(1).max(65535).default(3310),
   CLAMAV_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(30_000).default(10_000),
+
+  /* --------------------------------------------------------------------- *
+   * Mesh parser (PLAN.md §9.7 items 2567/2568).
+   *
+   * All of it is optional: a deployment that only scans photographs keeps
+   * booting. Setting QUOTE_REDIS_URL turns the mesh consumer on, and the
+   * refinement below then demands the rest — a half-configured mesh pipeline
+   * would accept jobs it can never report on.
+   * --------------------------------------------------------------------- */
+
+  /**
+   * The quote analysis queue. It must be an instance Medusa's producer can also
+   * reach — Medusa reads the same variable name (D-53) — and a split deployment
+   * sets it on both sides; unset, both use the media worker's queue instance.
+   */
+  QUOTE_REDIS_URL: redisUrl.optional(),
+  /** `/internal/custom/quotes/analysis-results` on the app box. */
+  QUOTE_RESULT_URL: resultUrl.optional(),
+  /** `/internal/custom/quotes/analysis-failures`; a separate keyring. */
+  QUOTE_FAILURE_URL: resultUrl.optional(),
+  QUOTE_RESULT_KEY_ID: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9_-]{1,32}$/, "must be 1-32 of A-Za-z0-9_-")
+    .optional(),
+  QUOTE_RESULT_SECRET: z
+    .string()
+    .trim()
+    .min(32, "must be at least 32 characters")
+    .refine((value) => !/\s/.test(value), "must not contain whitespace")
+    .optional(),
+  /** `/internal/custom/quotes/analysis-failures`; a separate keyring. */
+  QUOTE_FAILURE_KEY_ID: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9_-]{1,32}$/, "must be 1-32 of A-Za-z0-9_-")
+    .optional(),
+  QUOTE_FAILURE_SECRET: z
+    .string()
+    .trim()
+    .min(32, "must be at least 32 characters")
+    .refine((value) => !/\s/.test(value), "must not contain whitespace")
+    .optional(),
+  /**
+   * `direct` spawns the interpreter with no kernel isolation and is refused in
+   * production. `runsc` is the deployment mode and requires the gVisor bundle
+   * that item 2568 installs.
+   */
+  PARSER_SANDBOX_MODE: z.enum(["direct", "runsc"]).default("direct"),
+  /** The parser's own wall clock, under the supervisor's kill at the same value. */
+  PARSER_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(120_000).default(60_000),
+  /** `python3` in the image, or the parser venv's interpreter in development. */
+  PARSER_PYTHON: nonEmpty.default("python3"),
+}).superRefine((env, context) => {
+  if (!env.QUOTE_REDIS_URL) return
+
+  const required = [
+    "QUOTE_RESULT_URL",
+    "QUOTE_FAILURE_URL",
+    "QUOTE_RESULT_KEY_ID",
+    "QUOTE_RESULT_SECRET",
+    "QUOTE_FAILURE_KEY_ID",
+    "QUOTE_FAILURE_SECRET",
+  ] as const
+  for (const key of required) {
+    if (!env[key]) {
+      context.addIssue({
+        code: "custom",
+        path: [key],
+        message: "is required when QUOTE_REDIS_URL enables the mesh consumer",
+      })
+    }
+  }
+
+  // An unisolated parser must never accept a customer file in production
+  // (§9.7 item 2568). runsc is installed by that item; until then a production
+  // mesh deployment fails to boot instead of running directly.
+  if (env.NODE_ENV === "production" && env.PARSER_SANDBOX_MODE === "direct") {
+    context.addIssue({
+      code: "custom",
+      path: ["PARSER_SANDBOX_MODE"],
+      message: "production requires runsc isolation for the mesh parser",
+    })
+  }
 })
 
 export type WorkerEnv = Readonly<z.infer<typeof WorkerEnvSchema>>
@@ -117,6 +201,18 @@ export function parseWorkerEnv(source: Record<string, string | undefined>): Work
 
   if (parsed.data.NODE_ENV === "production" && !parsed.data.REDIS_URL.startsWith("rediss://")) {
     throw new WorkerEnvError(["REDIS_URL: production requires rediss:// (the queue carries asset identifiers)"])
+  }
+
+  // The parse queue carries a quarantined object key (D-52), so a plaintext
+  // Redis there is the same defect in a second place.
+  if (
+    parsed.data.NODE_ENV === "production" &&
+    parsed.data.QUOTE_REDIS_URL &&
+    !parsed.data.QUOTE_REDIS_URL.startsWith("rediss://")
+  ) {
+    throw new WorkerEnvError([
+      "QUOTE_REDIS_URL: production requires rediss:// (the queue carries the quarantine object key)",
+    ])
   }
 
   return Object.freeze(parsed.data)

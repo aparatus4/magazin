@@ -48,6 +48,11 @@ const prepareJobStep = createStep(
     if (!asset.sha256) {
       throw new MedusaError(MedusaError.Types.CONFLICT, "ASSET_HASH_MISSING")
     }
+    // The supervisor reads the quarantined object directly (D-52). A row
+    // without a key has not been finalized, so there is nothing to parse.
+    if (!asset.quarantine_key) {
+      throw new MedusaError(MedusaError.Types.CONFLICT, "ASSET_INTENT_INCOMPLETE")
+    }
 
     // The trusted hash and revision come from the row, never the caller: the
     // queue payload can only describe bytes Medusa already measured.
@@ -57,6 +62,7 @@ const prepareJobStep = createStep(
       quote_id: asset.quote_id,
       spec_revision: asset.spec_revision,
       sha256: asset.sha256,
+      object_key: asset.quarantine_key,
     } satisfies QuoteAnalysisJob)
 
     return new StepResponse(job)
@@ -70,6 +76,12 @@ const allocateAndPublishStep = createStep(
     { container },
   ): Promise<StepResponse<EnqueueAnalysisWorkflowOutput>> => {
     const service = resolveQuotes(container)
+
+    // Resolve (and therefore validate) the publisher before the counter moves:
+    // a bad Redis configuration must not cost the asset one of its three
+    // attempts. The queue object is created here either way; an injected
+    // double makes this free in the verifier.
+    const queue = resolveQuoteAnalysisQueue(container)
 
     // The attempt counter is incremented by this method and nowhere else; a
     // fourth attempt is refused and the quote goes terminal (§9.7 item 2566).
@@ -93,7 +105,7 @@ const allocateAndPublishStep = createStep(
     // Publishing after the allocation: an uncertain acknowledgement is
     // recoverable by re-running with the same job id (idempotent jobId), while
     // publishing first would allow a job with no attempt row.
-    await resolveQuoteAnalysisQueue(container).enqueue(job)
+    await queue.enqueue(job)
 
     return new StepResponse({
       enqueued: true,

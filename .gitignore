@@ -15,6 +15,13 @@ out/
 .pnpm-store/
 npm-cache-temp/
 
+# Python (the mesh parser in apps/private-media-worker/parser)
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.uv/
+
 # TypeScript build info
 *.tsbuildinfo
 

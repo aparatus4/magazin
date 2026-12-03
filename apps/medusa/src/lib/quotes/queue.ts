@@ -67,11 +67,48 @@ export function createBullQuoteAnalysisQueue(input: {
   }
 }
 
+export class QuoteQueueConfigError extends Error {
+  readonly code: string
+
+  constructor(code: string) {
+    super(code)
+    this.name = "QuoteQueueConfigError"
+    this.code = code
+  }
+}
+
+/**
+ * Which Redis the parse queue lives on (D-53).
+ *
+ * One variable name on both sides: the worker reads `QUOTE_REDIS_URL`, so the
+ * producer reads the same one and no split can be configured on one end only.
+ * Without it the media queue's instance is used, which is what a single-box
+ * deployment already has, and what a split deployment overrides.
+ *
+ * Validated here rather than at the Redis client so a bad value fails before
+ * `allocateAnalysisAttempt` spends an attempt on a job nobody can publish; the
+ * message names the rule and never the value.
+ */
+export function resolveQuoteAnalysisQueueUrl(input: {
+  source: NodeJS.ProcessEnv
+  mediaRedisUrl: string
+}): string {
+  const dedicated = input.source.QUOTE_REDIS_URL?.trim()
+  const url = dedicated && dedicated.length > 0 ? dedicated : input.mediaRedisUrl
+
+  if (!/^rediss?:\/\/[^\s/]/.test(url)) {
+    throw new QuoteQueueConfigError("QUOTE_QUEUE_REDIS_INVALID")
+  }
+  if (input.source.NODE_ENV === "production" && !url.startsWith("rediss://")) {
+    // The payload carries the quarantine object key (D-52).
+    throw new QuoteQueueConfigError("QUOTE_QUEUE_REDIS_INSECURE")
+  }
+  return url
+}
+
 /**
  * Resolve the queue from the container first — the verification seam — and fall
- * back to the same private-media Redis configuration the pipeline already
- * requires. No new environment: a quote analysis and a photograph scan are two
- * consumers of one worker host.
+ * back to the configured Redis.
  */
 export function resolveQuoteAnalysisQueue(
   container: MedusaContainer,
@@ -87,9 +124,11 @@ export function resolveQuoteAnalysisQueue(
     // Fall through to the configured queue.
   }
 
-  const config = readPrivateMediaConfig()
   return createBullQuoteAnalysisQueue({
-    redisUrl: config.redisUrl,
+    redisUrl: resolveQuoteAnalysisQueueUrl({
+      source: process.env,
+      mediaRedisUrl: readPrivateMediaConfig().redisUrl,
+    }),
     queueName: QUOTE_ANALYSIS_QUEUE_NAME,
   })
 }

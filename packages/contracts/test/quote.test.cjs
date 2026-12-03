@@ -40,6 +40,9 @@ const {
   QuoteAnalysisFailureSchema,
   QUOTE_ANALYSIS_FAILURE_CODES,
   QUOTE_FAILURE_SIGNATURE_PREFIX,
+  QuoteAnalysisJobSchema,
+  QUOTE_RESULT_SIGNATURE_PREFIX,
+  QUOTE_RESULT_BODY_LIMIT,
 } = require("../dist/quote.js")
 const { MEDIA_RESULT_SIGNATURE_PREFIX } = require("../dist/commission.js")
 
@@ -698,5 +701,58 @@ describe("FinalizeQuoteUploadSchema and the supervisor report (item 2562)", () =
   test("the failure prefix is its own purpose, not the media result prefix", () => {
     assert.equal(QUOTE_FAILURE_SIGNATURE_PREFIX.startsWith("forma-quote-analysis-failure"), true)
     assert.notEqual(QUOTE_FAILURE_SIGNATURE_PREFIX, MEDIA_RESULT_SIGNATURE_PREFIX)
+  })
+})
+
+describe("the analysis job payload (D-52)", () => {
+  const fixture = require("./fixtures/quote-analysis-job.json")
+
+  test("the shared fixture is a valid job", () => {
+    const parsed = QuoteAnalysisJobSchema.safeParse(fixture)
+    assert.equal(parsed.success, true, parsed.success ? "" : JSON.stringify(parsed.error.issues))
+  })
+
+  test("a job without an object key is refused, because the supervisor cannot derive it", () => {
+    const { object_key: _omitted, ...withoutKey } = fixture
+    assert.equal(QuoteAnalysisJobSchema.safeParse(withoutKey).success, false)
+  })
+
+  test("a key outside the private object pattern is refused before the worker reads it", () => {
+    for (const object_key of [
+      "v1/commissions/quo_x/3f8a1e9c-4b7d-4e2a-9c1b-0d6e5f4a3b2c/AAAAAAAAAAAAAAAAAAAAAA.stl",
+      "v1/quotes/quo_x/../secrets/AAAAAAAAAAAAAAAAAAAAAA.stl",
+      "https://bucket.example/v1/quotes/quo_x/a/b.stl",
+      "v1/quotes/quo_x/3f8a1e9c-4b7d-4e2a-9c1b-0d6e5f4a3b2c/AAAAAAAAAAAAAAAAAAAAAA.exe",
+      // A mesh job may not name a photograph: the worker refuses it, so the
+      // producer must too or the attempt is spent on a job nobody can run.
+      `v1/quotes/${fixture.quote_id}/3f8a1e9c-4b7d-4e2a-9c1b-0d6e5f4a3b2c/AAAAAAAAAAAAAAAAAAAAAA.png`,
+      // …and it may not name another quote's container.
+      `v1/quotes/quo_other${fixture.quote_id}/3f8a1e9c-4b7d-4e2a-9c1b-0d6e5f4a3b2c/AAAAAAAAAAAAAAAAAAAAAA.stl`,
+    ]) {
+      assert.equal(
+        QuoteAnalysisJobSchema.safeParse({ ...fixture, object_key }).success,
+        false,
+        object_key,
+      )
+    }
+  })
+
+  test("the payload is strict: a size claim or a filename cannot ride along", () => {
+    for (const extra of [{ byte_size: 134 }, { filename: "model.stl" }, { owner_id: "cus_1" }]) {
+      assert.equal(QuoteAnalysisJobSchema.safeParse({ ...fixture, ...extra }).success, false)
+    }
+  })
+
+  test("the ids use the worker's own shapes, so a producer bug cannot enqueue a job it will drop", () => {
+    assert.equal(QuoteAnalysisJobSchema.safeParse({ ...fixture, quote_id: "quo-1" }).success, false)
+    assert.equal(QuoteAnalysisJobSchema.safeParse({ ...fixture, asset_id: "qasset-1" }).success, false)
+    assert.equal(QuoteAnalysisJobSchema.safeParse({ ...fixture, quote_id: "q".repeat(65) }).success, false)
+  })
+
+  test("the result transport has its own purpose prefix and body cap", () => {
+    assert.equal(QUOTE_RESULT_SIGNATURE_PREFIX.startsWith("forma-quote-analysis-result"), true)
+    assert.notEqual(QUOTE_RESULT_SIGNATURE_PREFIX, QUOTE_FAILURE_SIGNATURE_PREFIX)
+    assert.notEqual(QUOTE_RESULT_SIGNATURE_PREFIX, MEDIA_RESULT_SIGNATURE_PREFIX)
+    assert.equal(QUOTE_RESULT_BODY_LIMIT, "64kb")
   })
 })

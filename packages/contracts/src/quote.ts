@@ -1,6 +1,6 @@
 import { z } from "zod"
 
-import { isAllowedUploadUrl } from "./commission"
+import { isAllowedUploadUrl, PRIVATE_OBJECT_KEY_PATTERN } from "./commission"
 import {
   MESH_REJECTION_REASONS,
   MESH_REVIEW_REASONS,
@@ -677,7 +677,8 @@ export type QuotePriceSnapshot = z.infer<typeof QuotePriceSnapshotSchema>
  * Mesh-analysis jobs (§9.7 items 2566/2567)
  *
  * The queue payload is named here once so the Medusa publisher and the worker
- * supervisor cannot drift. It carries identities only — no key, no URL, no
+ * supervisor cannot drift. It carries identities plus the one read target
+ * D-52 added — no URL, no filename, no size claim, no owner id.
  * bytes: the plan (§9.7 item 2564) is explicit that a Redis payload holds
  * `asset_id`, `quote_id`, `job_id`, `spec_revision` and the trusted hash, and
  * nothing else.
@@ -689,13 +690,52 @@ export const QUOTE_ANALYSIS_JOB_NAME = "quote.mesh-analysis"
 export const QuoteAnalysisJobSchema = z
   .object({
     job_id: z.string().uuid(),
-    asset_id: z.string().min(1).max(128),
-    quote_id: z.string().min(1).max(128),
+    /** The same shapes the worker enforces, so a producer bug fails to enqueue. */
+    asset_id: z.string().regex(/^[A-Za-z0-9_]{1,128}$/),
+    quote_id: z.string().regex(/^[A-Za-z0-9_]{1,64}$/),
     spec_revision: z.number().int().positive(),
     /** The server-measured digest of the quarantined bytes. */
     sha256: z.string().regex(/^[a-f0-9]{64}$/),
+    /**
+     * The quarantine object the supervisor must read (D-52).
+     *
+     * The key cannot be derived: `buildQuoteObjectKey` appends a random nonce,
+     * and a supervisor with no database cannot look the row up. §9.7 §2593's
+     * "no object keys in queue payloads" rule was written before the worker
+     * existed; a key is not a capability (the supervisor's read credential is),
+     * so it travels here and still never reaches a log or the sandbox. The
+     * supervisor re-validates its shape, its module and its owner segment
+     * against `quote_id` before reading a byte, so a compromised queue cannot
+     * redirect it to another quote's object.
+     */
+    object_key: z
+      .string()
+      .min(1)
+      .max(512)
+      .refine(
+        (value) =>
+          PRIVATE_OBJECT_KEY_PATTERN.test(value) &&
+          value.startsWith("v1/quotes/") &&
+          // A mesh job may only name a mesh: the worker refuses anything else,
+          // and a photograph in a parse job would be dropped after an attempt
+          // had already been counted.
+          QUOTE_MESH_EXTENSIONS.some((extension) => value.endsWith(`.${extension}`)),
+        "must be a private quote mesh object key",
+      ),
   })
   .strict()
+  .superRefine((job, context) => {
+    // The owner segment is the quote the job names: a producer that publishes
+    // another quote's object is a bug here, not something the worker must
+    // discover after it has fetched the bytes.
+    if (!job.object_key.startsWith(`v1/quotes/${job.quote_id}/`)) {
+      context.addIssue({
+        code: "custom",
+        path: ["object_key"],
+        message: "must belong to quote_id",
+      })
+    }
+  })
 export type QuoteAnalysisJob = z.infer<typeof QuoteAnalysisJobSchema>
 
 /**
@@ -765,3 +805,22 @@ export const QUOTE_FAILURE_HEADERS = Object.freeze({
 
 /** A parser job is retried at most this many times (§9.7 item 2566). */
 export const QUOTE_MAX_PARSE_ATTEMPTS = 3
+
+/* ------------------------------------------------------------------------- *
+ * Supervisor result transport (§9.7 items 2567/2590)
+ *
+ * The result sink is the third server-to-server surface. It gets its own
+ * keyring and its own purpose prefix for the same reason the failure report
+ * does: a key that can deliver a mesh analysis must not be able to report a
+ * failure (and send a quote round the retry loop), and neither may satisfy the
+ * media result sink.
+ * ------------------------------------------------------------------------- */
+
+export const QUOTE_RESULT_SIGNATURE_PREFIX = "forma-quote-analysis-result.v1"
+/** ±5 minutes of clock skew, the same window the failure report uses. */
+export const QUOTE_RESULT_SIGNATURE_TOLERANCE_MS = 5 * 60 * 1000
+/** The V1 document plus envelope room; the route caps the raw body. */
+export const QUOTE_RESULT_BODY_LIMIT = "64kb"
+
+/** Same header names, separate credential: the key id selects the keyring. */
+export const QUOTE_RESULT_HEADERS = QUOTE_FAILURE_HEADERS
