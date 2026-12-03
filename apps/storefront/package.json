@@ -10,7 +10,8 @@
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "node --test test/",
-    "verify:env": "node --env-file-if-exists=.env scripts/verify-env.mjs"
+    "verify:env": "node --env-file-if-exists=.env scripts/verify-env.mjs",
+    "umami:bootstrap": "node scripts/umami-bootstrap.mjs"
   },
   "dependencies": {
     "@forma/contracts": "workspace:*",

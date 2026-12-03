@@ -27,6 +27,26 @@ import { guardMutation } from "@/lib/security/request";
 const MAX_BODY_BYTES = 2_048;
 const COLLECTOR_TIMEOUT_MS = 2_000;
 
+/**
+ * A `User-Agent` Umami will not classify as a bot.
+ *
+ * Umami answers `200 {"beep":"boop"}` to a request whose agent matches its bot
+ * list and drops the event without a word — measured against a real v2.20.2 with
+ * "FORMA storefront beacon", which `isbot` flags. So the browser's own agent is
+ * forwarded when the request carries one (that is the honest value, and it keeps
+ * Umami's device class correct), and an agent shaped like a browser is the
+ * fallback rather than a description of this server.
+ */
+const FALLBACK_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) FORMA/1.0";
+
+function forwardedUserAgent(request: Request): string {
+  const raw = request.headers.get("user-agent") ?? "";
+  // Bound it: an agent longer than this is not a browser's.
+  const cleaned = raw.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 300);
+  return cleaned.length > 0 ? cleaned : FALLBACK_USER_AGENT;
+}
+
+
 const noContent = (status: number, marker: string): Response =>
   new Response(null, { status, headers: { "cache-control": "no-store", "x-analytics": marker } });
 
@@ -104,9 +124,10 @@ export async function POST(request: Request): Promise<Response> {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        // Umami records a device class from the agent; the honest value for a
-        // server-forwarded beacon is that it is not a browser.
-        "user-agent": "FORMA storefront beacon",
+        // Umami silently drops an event whose agent it reads as a bot
+        // (`200 {beep:"boop"}`); the visitor's own agent is the honest value and
+        // the one that keeps the device class right.
+        "user-agent": forwardedUserAgent(request),
       },
       body: JSON.stringify(payload),
       cache: "no-store",

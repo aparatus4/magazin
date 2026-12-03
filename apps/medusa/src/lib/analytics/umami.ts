@@ -30,6 +30,18 @@ const WEBSITE_ID_PATTERN =
 
 export const UMAMI_SEND_TIMEOUT_MS = 2_000
 
+/**
+ * The agent Medusa presents to the collector.
+ *
+ * Umami drops a request whose agent its bot list matches, and answers `200
+ * {"beep":"boop"}` — measured against v2.20.2, where "FORMA medusa" was flagged.
+ * A drop that looks like a success is the worst failure mode for a funnel, so the
+ * agent is browser-shaped and names this sender. The visitor's own agent is not
+ * available here: these events are emitted after a capture, often long after the
+ * tab closed.
+ */
+export const UMAMI_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) FORMA/1.0"
+
 export type AnalyticsConfig = {
   /** The collector's origin, on the private network (`http://umami:3000`). */
   url: string
@@ -105,9 +117,7 @@ export async function sendFunnelEvent(input: {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        // Umami derives a device class from the agent; a server-forwarded event
-        // should not claim to be the customer's browser.
-        "user-agent": "FORMA medusa",
+        "user-agent": UMAMI_USER_AGENT,
       },
       body: JSON.stringify({
         type: "event",

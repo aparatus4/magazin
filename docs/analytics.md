@@ -67,19 +67,58 @@ body.
 
 ## Wiring it on the box
 
-1. `deploy/.env`: `UMAMI_WEBSITE_ID` and `UMAMI_HOSTNAME` (the Caddy vhost is
-   `ANALYTICS_HOST`; the compose file already passes `http://umami:3000` to both
-   the storefront and Medusa as `UMAMI_URL`).
-2. Sign in to `https://$ANALYTICS_HOST`, **Settings → Websites → Add website**:
-   name `FORMA`, domain = `UMAMI_HOSTNAME`.
-3. Copy the website id into `UMAMI_WEBSITE_ID`, then `forma up`.
-4. Under **Reports → Funnels**, create "Portrait Studio" with the six steps in
-   the order above; each step is the event name, not a URL. Save it as a shared
-   report so the owner sees it without an account.
+1. `deploy/.env`: `UMAMI_HOSTNAME` (the site's domain) and, once step 2 has run,
+   `UMAMI_WEBSITE_ID`. The Caddy vhost is `ANALYTICS_HOST`; the compose file
+   already passes `http://umami:3000` to both the storefront and Medusa as
+   `UMAMI_URL`.
+2. Bring the stack up, then create the website and the funnel with one command —
+   it logs in, creates what is missing, and prints the id to paste into
+   `deploy/.env`:
 
-Until step 3 the routes stay silent by design: `verify:env` reports a
+   ```sh
+   UMAMI_URL=http://localhost:3000 \
+   UMAMI_ADMIN_PASSWORD=<the admin password> \
+   UMAMI_HOSTNAME=$UMAMI_HOSTNAME \
+   pnpm --filter @forma/storefront umami:bootstrap
+   # ... UMAMI_WEBSITE_ID=<uuid>
+   ```
+
+   Re-run it whenever the contract gains an event: it updates the "Portrait
+   Studio" report in place, so the funnel follows `ANALYTICS_EVENTS` instead of
+   drifting from it. The report is saved with a 7-day default range and a 30-day
+   step window (the six steps really do span weeks); the window is minutes in
+   Umami's API.
+3. Restart the storefront and Medusa (`forma up`) so they pick the id up.
+
+Until the id is set the routes stay silent by design: `verify:env` reports a
 half-configured deployment, and `/api/analytics/events` answers `202` with
 `x-analytics: off`.
+
+## A local Umami, if the box is not up yet
+
+This is what proved the plumbing here (2026-12-03): Umami **v2.20.2** from
+source, against a second database on the dev Postgres (Neon) — `create database
+umami`, then
+
+```sh
+git clone --depth 1 --branch v2.20.2 https://github.com/umami-software/umami.git
+pnpm install --frozen-lockfile --dangerously-allow-all-builds   # pnpm 11 blocks postinstalls
+DATABASE_TYPE=postgresql DATABASE_URL=.../umami pnpm build-db
+DATABASE_TYPE=postgresql DATABASE_URL=.../umami pnpm update-db
+DATABASE_TYPE=postgresql DATABASE_URL=.../umami APP_SECRET=<random> next dev -p 3005
+```
+
+The first boot seeds `admin` / `umami`; change it immediately on anything that
+is not a throwaway. `pnpm dev` is enough — a production build is not needed to
+create a website or read a funnel.
+
+**One pitfall this found:** `/api/send` answers `200 {"beep":"boop"}` to a
+request whose `User-Agent` its bot list matches, and drops the event silently —
+`isbot` flags "FORMA storefront beacon" and "FORMA medusa". Both senders are
+fixed: the storefront forwards the visitor's own agent (honest, and it keeps the
+device class right), and Medusa sends a browser-shaped agent that names itself.
+A funnel that silently stays empty is the failure this costs you an afternoon to
+find.
 
 ## What is proven, and what is not
 
@@ -94,6 +133,17 @@ refused with their own marker; Medusa's mapping and sender against a stubbed
 unauthenticated, `cleared: 2` for one owner, another owner's row untouched,
 repeat `0`); and the module migration on the live database.
 
-Not yet: a browser run of the three client events (it needs a signed-in customer
-whose account is past the 24-hour Turnstile window), and the funnel definition
-itself, which only exists once the box runs and a website id is created.
+**Against a real Umami v2.20.2** (local stand-in, one website, one funnel): the
+six events written through the two real transports — the browser path via
+`/api/analytics/events` for start/upload/proof-view, and `sendFunnelEvent` from
+Medusa for deposit/approval/balance — landed as six `website_event` rows with
+`hostname=localhost:3000`, `url_path=/`, and the same session; the saved
+"Portrait Studio" funnel then reported **1 visitor at every one of the six steps
+(100%)** in the UI, and `pnpm --filter @forma/storefront umami:bootstrap`
+created the website and report idempotently (a second run updated the report in
+place and printed the same id).
+
+Not yet: a browser run of the three client events from a real commission (it
+needs a signed-in customer past the 24-hour Turnstile window; the beacon path
+itself is proven above), and the box itself — Umami on the PidginHost VM with
+the real hostname and its own database, which the same bootstrap command sets up.
