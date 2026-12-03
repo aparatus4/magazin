@@ -14,6 +14,7 @@
     "verify:files": "medusa exec ./src/scripts/verify-files.ts",
     "verify:notifications": "medusa exec ./src/scripts/verify-notifications.ts",
     "verify:commissions": "medusa exec ./src/scripts/verify-commissions.ts",
+    "verify:reviews": "medusa exec ./src/scripts/verify-reviews.ts",
     "verify:object-existence": "medusa exec ./src/scripts/verify-object-existence.ts",
     "verify:security-gates": "medusa exec ./src/scripts/verify-security-gates.ts",
     "verify:marketing": "medusa exec ./src/scripts/verify-marketing.ts",

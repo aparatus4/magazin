@@ -14,6 +14,7 @@ import {
   COMMISSION_ADMIN_ROLE_ROUTES,
   COMMISSION_ADMIN_ROUTE_MATCHER,
   QUOTE_ADMIN_ROLE_ROUTES,
+  REVIEW_ADMIN_ROLE_ROUTES,
 } from "../api/middlewares"
 import { COMMISSIONS_MODULE } from "../modules/commissions"
 import { STAFF_ACCESS_MODULE } from "../modules/staff-access"
@@ -202,11 +203,14 @@ export default async function verifyStaffAccess({ container }: ExecArgs) {
       "/admin/custom/quotes/quo_1/send",
       "/admin/custom/quotes/quo_1/price",
     ],
+    reviewRead: ["/admin/custom/reviews", "/admin/custom/reviews/rev_1"],
+    reviewModerate: ["/admin/custom/reviews/rev_1/moderate"],
   }
 
   const ADMIN_ROLE_ROUTES = [
     ...COMMISSION_ADMIN_ROLE_ROUTES,
     ...QUOTE_ADMIN_ROLE_ROUTES,
+    ...REVIEW_ADMIN_ROLE_ROUTES,
   ]
 
   for (const [action, samplePaths] of Object.entries(SAMPLE_PATHS) as Array<

@@ -42,6 +42,13 @@ export const STAFF_ROUTE_ROLES = {
   quoteReview: ["ops", "admin"],
   /** Approve, price and send are money/commitment edges: `finance|admin`. */
   quotePrice: ["finance", "admin"],
+  /**
+   * Reviews (§9.8 item 6). Reading the moderation queue is an ops view like the
+   * commission board, and publishing a customer's words publicly is the same
+   * act as publishing a proof: `ops|admin`, never `artist` or `finance`.
+   */
+  reviewRead: ["ops", "admin"],
+  reviewModerate: ["ops", "admin"],
 } as const satisfies Record<string, readonly StaffRole[]>
 
 export type StaffRouteAction = keyof typeof STAFF_ROUTE_ROLES

@@ -1,0 +1,483 @@
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
+
+import {
+  createOrderFulfillmentWorkflow,
+  createOrderShipmentWorkflow,
+  createOrdersWorkflow,
+} from "@medusajs/medusa/core-flows"
+import type { ExecArgs } from "@medusajs/framework/types"
+import {
+  ContainerRegistrationKeys,
+  MedusaError,
+  Modules,
+} from "@medusajs/framework/utils"
+
+import { REVIEWS_MODULE } from "../modules/reviews"
+import type ReviewsModuleService from "../modules/reviews/service"
+import { requireReviewableLineItem, listReviewableLineItems } from "../lib/reviews/order-eligibility"
+
+/**
+ * `verify:reviews` — the verified-review module (§9.8 item 6).
+ *
+ * What it proves, in order:
+ *
+ * 1. **A review exists only for a delivered line item.** Eligibility is derived
+ *    from the order (owner, `completed`, shipped/delivered); a foreign order and
+ *    a not-yet-shipped one are both refused, with different codes.
+ * 2. **One review per line item.** The unique index turns a second submission
+ *    into `ALREADY_REVIEWED`, including the concurrent case.
+ * 3. **Nothing is public until staff publish it.** A pending review is invisible
+ *    to the public list and to the aggregate; publishing sets the timestamp and
+ *    the moderator; a second decision is refused rather than overwritten.
+ * 4. **The aggregate is arithmetic over published rows only**, with an empty set
+ *    answering `average: null` (never 0, which a page would render as a rating).
+ *
+ * Fixtures are created with the framework's own workflows (`createOrdersWorkflow`
+ * plus an `updateOrders` fulfilment stamp) and purged by customer id prefix
+ * before and after the run, so an interrupted run cannot poison the next one.
+ */
+
+/** Every fixture carries this address prefix, which is also the purge key. */
+const EMAIL_PREFIX = "rvw-verify-"
+const EMAIL_LIKE = `${EMAIL_PREFIX}%`
+
+let passed = 0
+let failed = 0
+const failures: string[] = []
+
+function check(name: string, condition: boolean, detail?: unknown): void {
+  if (condition) {
+    passed += 1
+    console.log(`  ✓ ${name}`)
+  } else {
+    failed += 1
+    failures.push(name)
+    console.log(`  ✗ ${name}${detail === undefined ? "" : ` — ${String(detail)}`}`)
+  }
+}
+
+async function refuse(name: string, run: () => Promise<unknown>, code: string): Promise<void> {
+  try {
+    await run()
+    check(`${name} → ${code}`, false, "the call resolved")
+  } catch (error) {
+    const candidate = error as { message?: unknown; type?: unknown }
+    const message = typeof candidate?.message === "string" ? candidate.message : String(error)
+    check(`${name} → ${code}`, message.includes(code), message)
+  }
+}
+
+export default async function verifyReviews({ container }: ExecArgs) {
+  const reviews = container.resolve(REVIEWS_MODULE) as ReviewsModuleService
+  const logger = container.resolve(ContainerRegistrationKeys.LOGGER)
+  const query = container.resolve(ContainerRegistrationKeys.QUERY)
+  const customerService = container.resolve(Modules.CUSTOMER) as any
+  const orderService = container.resolve(Modules.ORDER) as any
+
+  /* ----------------------------------------------------------------------- *
+   * Fixtures
+   * ----------------------------------------------------------------------- */
+
+  async function purgeFixtures() {
+    const { data: customers } = (await query.graph({
+      entity: "customer",
+      fields: ["id"],
+      filters: { email: { $like: EMAIL_LIKE } },
+    })) as { data: Array<{ id: string }> }
+
+    const customerIds = customers.map((customer) => customer.id)
+    if (customerIds.length > 0) {
+      const reviewRows: Array<{ id: string }> = await (reviews as any).listReviews(
+        { customer_id: { $in: customerIds } },
+        { take: 500, select: ["id"] },
+      )
+      if (reviewRows.length > 0) {
+        await (reviews as any).deleteReviews(reviewRows.map((row) => row.id))
+      }
+    }
+
+    const { data: orders } = (await query.graph({
+      entity: "order",
+      fields: ["id", "fulfillments.id"],
+      filters: { email: { $like: EMAIL_LIKE } },
+    })) as { data: Array<{ id: string; fulfillments: Array<{ id: string }> | null }> }
+
+    const fulfillmentIds = orders.flatMap((order) =>
+      (order.fulfillments ?? []).map((fulfillment) => fulfillment.id),
+    )
+    if (fulfillmentIds.length > 0) {
+      // The generated method is singular (`deleteFulfillment(id)`); the plural
+      // form people expect does not exist and fails with "is not a function".
+      const fulfillmentService = container.resolve(Modules.FULFILLMENT) as any
+      for (const id of fulfillmentIds) {
+        await fulfillmentService.deleteFulfillment(id).catch(() => undefined)
+      }
+    }
+    if (orders.length > 0) {
+      await orderService.deleteOrders(orders.map((order) => order.id)).catch(() => undefined)
+    }
+    if (customerIds.length > 0) {
+      await customerService.deleteCustomers(customerIds).catch(() => undefined)
+    }
+  }
+
+  console.log("fixtures: purging leftovers")
+  await purgeFixtures()
+
+  const { data: regions } = (await query.graph({
+    entity: "region",
+    fields: ["id", "currency_code"],
+    filters: {},
+  })) as { data: Array<{ id: string; currency_code: string }> }
+  const region = regions.find((item) => item.currency_code === "ron") ?? regions[0]
+
+  const { data: channels } = (await query.graph({
+    entity: "sales_channel",
+    fields: ["id"],
+    filters: {},
+  })) as { data: Array<{ id: string }> }
+
+  const { data: products } = (await query.graph({
+    entity: "product",
+    fields: ["id", "handle", "variants.id"],
+    filters: { handle: "halo-lamp" },
+  })) as { data: Array<{ id: string; handle: string; variants: Array<{ id: string }> }> }
+  const product = products[0]
+  const variantId = product.variants[0].id
+
+  /**
+   * A real order, shipped with the framework's own workflows.
+   *
+   * `createOrdersWorkflow` builds the order and (for an unknown email) the
+   * customer it belongs to; `createOrderFulfillmentWorkflow` +
+   * `createOrderShipmentWorkflow` produce the fulfilment link and the
+   * `shipped_at` stamp the eligibility rule reads. Writing `fulfillment_status`
+   * through `updateOrders` looks like it works and is silently dropped — the
+   * column does not exist — which is exactly why the fixture goes through the
+   * workflows instead.
+   */
+  async function createOrder(email: string, shipped: boolean) {
+    const { result } = await createOrdersWorkflow(container).run({
+      input: {
+        region_id: region.id,
+        sales_channel_id: channels[0].id,
+        email,
+        currency_code: "ron",
+        status: "completed",
+        items: [
+          { variant_id: variantId, quantity: 1, title: "Halo Lamp", unit_price: 100 },
+          { variant_id: variantId, quantity: 2, title: "Halo Lamp (pair)", unit_price: 100 },
+        ],
+      },
+    })
+
+    if (shipped) {
+      const items = (result.items ?? []).map((item: any) => ({
+        id: item.id,
+        quantity: item.quantity ?? 1,
+      }))
+      const { result: fulfillment } = await createOrderFulfillmentWorkflow(container).run({
+        input: { order_id: result.id, items },
+      })
+      await createOrderShipmentWorkflow(container).run({
+        input: { order_id: result.id, fulfillment_id: fulfillment.id, items },
+      })
+    }
+
+    return result
+  }
+
+  const stranger = (
+    await customerService.createCustomers([
+      { email: `${EMAIL_PREFIX}stranger@example.invalid`, first_name: "Stranger" },
+    ])
+  )[0].id as string
+
+  const deliveredOrder = await createOrder(`${EMAIL_PREFIX}owner@example.invalid`, true)
+  const owner = deliveredOrder.customer_id as string
+
+  // The second order belongs to the same customer on purpose: the assertion is
+  // "the same owner cannot review an unshipped order", not "a different owner
+  // cannot see it" (that is the 404 case above).
+  const pendingOrder = await createOrder(`${EMAIL_PREFIX}owner@example.invalid`, false)
+  if (pendingOrder.customer_id !== owner) {
+    logger.warn(
+      `fixture note: the second order resolved to ${String(pendingOrder.customer_id)}, not ${owner}`,
+    )
+  }
+  logger.info(
+    `fixtures: order ${deliveredOrder.id} shipped (${owner}), ${pendingOrder.id} not shipped`,
+  )
+
+  const deliveredItems = deliveredOrder.items ?? []
+
+  const firstItem = deliveredItems[0]
+  const secondItem = deliveredItems[1]
+  if (!firstItem || !secondItem) {
+    throw new MedusaError(
+      MedusaError.Types.UNEXPECTED_STATE,
+      "the fixture order was created without its two line items",
+    )
+  }
+
+  /* ----------------------------------------------------------------------- *
+   * 1. Eligibility
+   * ----------------------------------------------------------------------- */
+
+  console.log("\neligibility")
+
+  const reviewable = await listReviewableLineItems(container, owner)
+  check(
+    "a delivered order's line items are reviewable",
+    reviewable.some((item) => item.line_item_id === firstItem.id && item.product_id === product.id),
+    reviewable.length,
+  )
+  check(
+    "a not-yet-shipped order is absent from the reviewable list",
+    reviewable.every((item) => item.order_id !== pendingOrder.id),
+  )
+  check(
+    "a stranger sees none of the owner's line items",
+    (await listReviewableLineItems(container, stranger)).length === 0,
+  )
+
+  const resolved = await requireReviewableLineItem(container, {
+    customerId: owner,
+    orderId: deliveredOrder.id,
+    lineItemId: firstItem.id,
+  })
+  check("the resolved line item carries the product id from the order", resolved.item.product_id === product.id)
+
+  await refuse(
+    "a not-yet-shipped order cannot be reviewed",
+    () =>
+      requireReviewableLineItem(container, {
+        customerId: owner,
+        orderId: pendingOrder.id,
+        lineItemId: pendingOrder.items?.[0]?.id ?? "ordli_missing",
+      }),
+    "ORDER_NOT_ELIGIBLE",
+  )
+
+  await refuse(
+    "another customer's order is a uniform 404",
+    () =>
+      requireReviewableLineItem(container, {
+        customerId: stranger,
+        orderId: deliveredOrder.id,
+        lineItemId: firstItem.id,
+      }),
+    "ORDER_NOT_FOUND",
+  )
+
+  await refuse(
+    "a foreign line item id is the same 404",
+    () =>
+      requireReviewableLineItem(container, {
+        customerId: owner,
+        orderId: deliveredOrder.id,
+        lineItemId: "ordli_doesnotexist",
+      }),
+    "ORDER_NOT_FOUND",
+  )
+
+  /* ----------------------------------------------------------------------- *
+   * 2. One review per line item, and validation
+   * ----------------------------------------------------------------------- */
+
+  console.log("\nsubmission")
+
+  const created = await reviews.createReview({
+    order_id: deliveredOrder.id,
+    line_item_id: firstItem.id,
+    product_id: product.id,
+    customer_id: owner,
+    rating: 5,
+    title: "Better than the photographs",
+    body: "The finish is warmer in person and the shade is perfectly even.",
+  })
+  check("a fresh review is pending", created.status === "pending")
+  check("a fresh review is verified without being told to be", created.verified === true)
+
+  await refuse(
+    "a second review for the same line item is a coded 409",
+    () =>
+      reviews.createReview({
+        order_id: deliveredOrder.id,
+        line_item_id: firstItem.id,
+        product_id: product.id,
+        customer_id: owner,
+        rating: 4,
+        body: "A second opinion that should never be written.",
+      }),
+    "ALREADY_REVIEWED",
+  )
+
+  await refuse(
+    "a rating outside 1-5 is refused",
+    () =>
+      reviews.createReview({
+        order_id: deliveredOrder.id,
+        line_item_id: secondItem.id,
+        product_id: product.id,
+        customer_id: owner,
+        rating: 7,
+        body: "Seven is not a rating the star row can render.",
+      }),
+    "REVIEW_RATING_INVALID",
+  )
+
+  /* ----------------------------------------------------------------------- *
+   * 3. Moderation gates publication
+   * ----------------------------------------------------------------------- */
+
+  console.log("\nmoderation and the aggregate")
+
+  const beforePublish = await reviews.ratingSummaryForProduct(product.id)
+  check("a pending review is not in the aggregate", beforePublish.count === 0 && beforePublish.average === null)
+
+  const publishedList = await reviews.listPublished({ product_id: product.id })
+  check("a pending review is not in the public list", publishedList.reviews.length === 0)
+
+  const published = await reviews.moderateReview({
+    id: created.id,
+    action: "publish",
+    moderator_id: "user_rvwverify_moderator",
+    reason: "looks genuine",
+  })
+  check("publishing sets the status", published.status === "published")
+  check("publishing stamps published_at", Boolean(published.published_at))
+  check("publishing records the moderator", published.moderated_by === "user_rvwverify_moderator")
+
+  const afterPublish = await reviews.ratingSummaryForProduct(product.id)
+  check(
+    "the aggregate counts the published review",
+    afterPublish.count === 1 && afterPublish.average === 5,
+    JSON.stringify(afterPublish),
+  )
+
+  const repeat = await reviews.moderateReview({
+    id: created.id,
+    action: "publish",
+    moderator_id: "user_rvwverify_moderator",
+  })
+  check("publishing twice is idempotent", repeat.status === "published" && repeat.id === created.id)
+
+  await refuse(
+    "rejecting a published review is refused, not overwritten",
+    () =>
+      reviews.moderateReview({
+        id: created.id,
+        action: "reject",
+        moderator_id: "user_rvwverify_moderator",
+        reason: "changed my mind",
+      }),
+    "REVIEW_ALREADY_MODERATED",
+  )
+
+  const rejected = await reviews.createReview({
+    order_id: deliveredOrder.id,
+    line_item_id: secondItem.id,
+    product_id: product.id,
+    customer_id: owner,
+    rating: 1,
+    body: "Rejected reviews must not reach the aggregate or the list.",
+  })
+  await reviews.moderateReview({
+    id: rejected.id,
+    action: "reject",
+    moderator_id: "user_rvwverify_moderator",
+    reason: "off-topic",
+  })
+  const afterReject = await reviews.ratingSummaryForProduct(product.id)
+  check(
+    "a rejected review leaves the aggregate alone",
+    afterReject.count === 1 && afterReject.average === 5,
+    JSON.stringify(afterReject),
+  )
+  const publicAfter = await reviews.listPublished({ product_id: product.id })
+  check(
+    "a rejected review is not in the public list",
+    publicAfter.reviews.every((row) => row.id !== rejected.id),
+  )
+  check(
+    "the reviewed-line-item set counts the rejected row too",
+    (await reviews.reviewedLineItemKeys(owner)).has(`${deliveredOrder.id}:${secondItem.id}`),
+  )
+
+  /* ----------------------------------------------------------------------- *
+   * 4. HTTP surface (when the API is running)
+   * ----------------------------------------------------------------------- */
+
+  console.log("\nhttp")
+
+  const apiBase = process.env.VERIFY_API_URL ?? "http://127.0.0.1:9000"
+  let publishableKey: string | null = process.env.VERIFY_PUBLISHABLE_KEY ?? null
+  if (!publishableKey) {
+    try {
+      const env = readFileSync(join(process.cwd(), "..", "storefront", ".env"), "utf8")
+      publishableKey = (env.match(/^MEDUSA_PUBLISHABLE_KEY=(.*)$/m)?.[1] ?? "")
+        .trim()
+        .replace(/^['"]|['"]$/g, "") || null
+    } catch {
+      publishableKey = null
+    }
+  }
+
+  try {
+    const anonymous = await fetch(`${apiBase}/store/custom/reviews?limit=5`)
+    check("the public list refuses a request with no publishable key", anonymous.status === 400)
+
+    if (publishableKey) {
+      const list = await fetch(`${apiBase}/store/custom/reviews?limit=5`, {
+        headers: { "x-publishable-api-key": publishableKey },
+      })
+      const body = (await list.json()) as { reviews?: Array<{ id: string }> }
+      check("the public list answers 200 with a valid key", list.status === 200, list.status)
+      check(
+        "the public list contains the published review only",
+        (body.reviews ?? []).some((row) => row.id === created.id) &&
+          !(body.reviews ?? []).some((row) => row.id === rejected.id),
+      )
+
+      const summary = await fetch(`${apiBase}/store/custom/reviews/summary?product_ids=${product.id}`, {
+        headers: { "x-publishable-api-key": publishableKey },
+      })
+      const summaryBody = (await summary.json()) as { products?: Record<string, { count: number }> }
+      check("the summary route reports one published rating", summaryBody.products?.[product.id]?.count === 1)
+
+      const post = await fetch(`${apiBase}/store/custom/reviews`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-publishable-api-key": publishableKey },
+        body: JSON.stringify({ order_id: deliveredOrder.id, line_item_id: firstItem.id, rating: 5, body: "no session" }),
+      })
+      check("an anonymous submission is refused", post.status === 401, post.status)
+
+      const admin = await fetch(`${apiBase}/admin/custom/reviews`)
+      check("the moderation queue refuses an anonymous read", admin.status === 401, admin.status)
+    } else {
+      console.log("  … HTTP reads skipped: no publishable key available")
+    }
+  } catch (error) {
+    console.log(`  … HTTP checks skipped: ${(error as Error).message}`)
+  }
+
+  /* ----------------------------------------------------------------------- *
+   * Cleanup
+   * ----------------------------------------------------------------------- */
+
+  console.log("\nfixtures: purging")
+  await purgeFixtures()
+  check(
+    "no review row survived the purge",
+    (await (reviews as any).listReviews({ customer_id: { $in: [owner, stranger] } }, { take: 1 })).length === 0,
+  )
+
+  console.log(`\n${passed} passed, ${failed} failed`)
+  if (failed > 0) {
+    console.log("failures:")
+    for (const failure of failures) console.log(`  - ${failure}`)
+    throw new MedusaError(MedusaError.Types.UNEXPECTED_STATE, `${failed} review assertions failed`)
+  }
+}

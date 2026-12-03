@@ -8,7 +8,9 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import {
   COMMISSION_RATE_LIMITS,
   IDEMPOTENCY_INFLIGHT_TTL_MS,
+  PUBLIC_REVIEW_RATE,
   QUOTE_RATE_LIMITS,
+  REVIEW_RATE_LIMITS,
   anonymousRateLimitRequests,
   checkOrigin,
   idempotencyAppliesTo,
@@ -17,6 +19,7 @@ import {
   quoteRateBucketFor,
   rateBucketFor,
   rateLimitKeysFor,
+  reviewRateBucketFor,
 } from "./policy"
 import {
   claimIdempotency,
@@ -358,6 +361,55 @@ export async function quoteRateLimitGuard(
     limits: QUOTE_RATE_LIMITS,
     action: "quote action",
   })
+}
+
+/**
+ * The review family's budget (§9.8 item 6): five submissions per hour per
+ * customer, burst two. Reads are unmetered here and carry the anonymous budget
+ * below instead, because a published review is public content.
+ */
+export async function reviewRateLimitGuard(
+  req: HardenedRequest,
+  res: MedusaResponse,
+  next: MedusaNextFunction,
+): Promise<void> {
+  await runRateLimitGuard(req, res, next, {
+    bucketFor: reviewRateBucketFor,
+    limits: REVIEW_RATE_LIMITS,
+    action: "review action",
+  })
+}
+
+/**
+ * The anonymous counterpart for public review reads.
+ *
+ * A product page and the `/reviews` index are visitor-facing and load without an
+ * account, so the only key is the address. Nothing here mints a credential (the
+ * photos that would need one are not built), so the budget is a flood break, not
+ * a security control.
+ */
+export async function publicReviewRateLimitGuard(
+  req: HardenedRequest,
+  res: MedusaResponse,
+  next: MedusaNextFunction,
+): Promise<void> {
+  const result = await takeTokens(
+    anonymousRateLimitRequests("reviews", clientAddress(req), PUBLIC_REVIEW_RATE),
+  )
+  if (result.allowed) {
+    next()
+    return
+  }
+
+  const retryAfterSeconds = Math.max(1, Math.ceil(result.retryAfterMs / 1000))
+  res.setHeader("Retry-After", String(retryAfterSeconds))
+  sendRefusal(
+    res,
+    429,
+    "rate_limited",
+    "RATE_LIMITED",
+    `Too many requests; retry in ${retryAfterSeconds}s`,
+  )
 }
 
 /**

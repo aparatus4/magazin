@@ -8,6 +8,7 @@ import { marketingPublishRateLimitGuard } from "../lib/commissions/marketing-rat
 import {
   COMMISSION_BODY_LIMITS,
   QUOTE_BODY_LIMITS,
+  REVIEW_BODY_LIMITS,
 } from "../lib/security/policy"
 import {
   adminOriginGuard,
@@ -15,8 +16,10 @@ import {
   commissionOriginGuard,
   commissionRateLimitGuard,
   publicGalleryRateLimitGuard,
+  publicReviewRateLimitGuard,
   quoteIdempotencyGuard,
   quoteRateLimitGuard,
+  reviewRateLimitGuard,
 } from "../lib/security/middleware"
 import { QUOTE_FAILURE_BODY_LIMIT, QUOTE_RESULT_BODY_LIMIT } from "@forma/contracts/quote"
 
@@ -333,6 +336,67 @@ export const MEDIA_RESULT_BODY_PARSER_ROUTES = [
 export const QUOTE_STORE_ROUTE_MATCHER = /^\/store\/custom\/quotes(?:\/.*)?$/i
 
 /**
+ * The review family (§9.8 item 6), split by audience rather than by path alone.
+ *
+ * `GET /store/custom/reviews` and `/summary` are public — a product page and the
+ * reviews index load for a visitor — while `POST` on the collection and
+ * `GET /eligible` are the customer's own. One matcher over the whole family
+ * would force authentication onto the public reads, so the family is anchored
+ * once and the guards below are method- or path-scoped. Both patterns consume
+ * the whole path and keep `i`, for the same measured reason as the others:
+ * Express 5 only applies a RegExp layer on a full match and serves routes
+ * case-insensitively.
+ */
+export const REVIEW_STORE_FAMILY = /^\/store\/custom\/reviews(?:\/.*)?$/i
+
+export const REVIEW_STORE_COLLECTION = /^\/store\/custom\/reviews(?:\/+)?$/i
+
+export const REVIEW_STORE_ELIGIBLE = /^\/store\/custom\/reviews\/eligible(?:\/+)?$/i
+
+export const REVIEW_ADMIN_ROUTE_MATCHER = /^\/admin\/custom\/reviews(?:\/.*)?$/i
+
+export const REVIEW_MODERATE_ROUTE = /^\/admin\/custom\/reviews\/[^/]+\/moderate(?:\/+)?$/i
+
+/**
+ * One body ceiling per review mutation, on the same rule as the quote caps: the
+ * registry tests `req.path` against the matcher, so a `$`-anchored pattern with
+ * no trailing-slash tolerance silently falls back to the 100 KB default parser.
+ */
+export const REVIEW_BODY_PARSER_ROUTES = [
+  {
+    matcher: /^\/store\/custom\/reviews(?:\/+)?$/i,
+    methods: ["POST"],
+    bodyParser: { sizeLimit: REVIEW_BODY_LIMITS.submit },
+  },
+  {
+    matcher: /^\/admin\/custom\/reviews\/[^/]+\/moderate(?:\/+)?$/i,
+    methods: ["POST"],
+    bodyParser: { sizeLimit: REVIEW_BODY_LIMITS.moderate },
+  },
+] satisfies Array<{
+  matcher: RegExp
+  methods: ("POST" | "GET" | "PUT" | "PATCH" | "DELETE" | "OPTIONS" | "HEAD" | "ALL" | "USE")[]
+  bodyParser: { sizeLimit: string }
+}>
+
+/**
+ * Who may call what on the review board. Reading the queue is an ops view;
+ * publishing a customer's words is `ops|admin`, never `artist` or `finance`.
+ */
+export const REVIEW_ADMIN_ROLE_ROUTES = [
+  {
+    matcher: REVIEW_ADMIN_ROUTE_MATCHER,
+    methods: ["GET" as const],
+    allowed: STAFF_ROUTE_ROLES.reviewRead,
+  },
+  {
+    matcher: REVIEW_MODERATE_ROUTE,
+    methods: ["POST" as const],
+    allowed: STAFF_ROUTE_ROLES.reviewModerate,
+  },
+]
+
+/**
  * One body ceiling per quote mutation. Same rule as the commission caps: the
  * registry matches with `RegExp.test(req.path)`, so every matcher ends
  * `(?:\/+)?$` with the `i` flag or a trailing-slash/upper-case variant silently
@@ -422,6 +486,45 @@ export default defineMiddlewares({
     ...QUOTE_BODY_PARSER_ROUTES,
     ...QUOTE_FAILURE_BODY_PARSER_ROUTES,
     ...QUOTE_RESULT_BODY_PARSER_ROUTES,
+    ...REVIEW_BODY_PARSER_ROUTES,
+    {
+      // The review family (§9.8 item 6). The write is the customer's, the reads
+      // are public, and the two are guarded separately rather than by a single
+      // matcher that would force authentication onto a visitor-facing page.
+      matcher: REVIEW_STORE_COLLECTION,
+      methods: ["POST"],
+      middlewares: [
+        authenticate("customer", ["session", "bearer"]),
+        commissionOriginGuard,
+        reviewRateLimitGuard,
+      ],
+    },
+    {
+      // "What may I review?" is the customer's own question about their own
+      // orders; ownership comes from the session, never the query.
+      matcher: REVIEW_STORE_ELIGIBLE,
+      middlewares: [authenticate("customer", ["session", "bearer"]), commissionOriginGuard],
+    },
+    {
+      matcher: REVIEW_STORE_FAMILY,
+      methods: ["GET"],
+      middlewares: [publicReviewRateLimitGuard],
+    },
+    {
+      // The review board: identity and the CSRF shape first, then one role gate
+      // per action — the same order as the commission and quote families, for
+      // the same reason (`requireRole` needs the actor `authenticate` set).
+      matcher: REVIEW_ADMIN_ROUTE_MATCHER,
+      middlewares: [
+        authenticate("user", ["session", "bearer", "api-key"]),
+        adminOriginGuard,
+      ],
+    },
+    ...REVIEW_ADMIN_ROLE_ROUTES.map((route) => ({
+      matcher: route.matcher,
+      methods: route.methods,
+      middlewares: [requireRole(route.allowed)],
+    })),
     {
       matcher: COMMISSION_STORE_ROUTE_MATCHER,
       middlewares: [

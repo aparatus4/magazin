@@ -274,6 +274,56 @@ export function clientAddressKey(value: string | null | undefined): string {
 }
 
 /**
+ * The review family (§9.8 item 6).
+ *
+ * One write exists — submitting a review — and it is rare per customer, so the
+ * budget is small and per identity: a customer writing three reviews in an hour
+ * has genuinely bought three things, and a burst of two covers a two-order
+ * delivery arriving at once. Reads are anonymous and get the address budget
+ * below instead.
+ */
+export const REVIEW_RATE_LIMITS = {
+  "reviews:submit": { perCustomer: 5, perIp: 15, burst: 2, windowMs: HOUR_MS },
+} as const satisfies Record<string, TokenBucketRule>
+
+export type ReviewRateBucket = keyof typeof REVIEW_RATE_LIMITS
+
+const REVIEW_ROOT = "/store/custom/reviews"
+
+const REVIEW_BUCKET_PATTERNS: ReadonlyArray<{
+  pattern: RegExp
+  bucket: ReviewRateBucket
+}> = [{ pattern: /^\/store\/custom\/reviews$/, bucket: "reviews:submit" }]
+
+export function reviewRateBucketFor(
+  method: string,
+  path: string,
+): ReviewRateBucket | null {
+  const verb = method.toUpperCase()
+  if (verb === "GET" || verb === "HEAD" || verb === "OPTIONS") return null
+
+  const clean = normalisePath(path)
+  if (clean !== REVIEW_ROOT && !clean.startsWith(`${REVIEW_ROOT}/`)) return null
+
+  for (const { pattern, bucket } of REVIEW_BUCKET_PATTERNS) {
+    if (pattern.test(clean)) return bucket
+  }
+
+  return null
+}
+
+/**
+ * Published reviews are a public read: a product page and the `/reviews` index
+ * load without an account, so the only key available is the address. The budget
+ * is generous for a visit that paginates once and mean for a script.
+ */
+export const PUBLIC_REVIEW_RATE = {
+  windowMs: 60_000,
+  perIp: 90,
+  burst: 30,
+} as const
+
+/**
  * The public gallery is the one anonymous corner of this family: a visitor with
  * no account can list consented works and follow a signed thumbnail. It is a
  * cheap read and a cached page, but it is still a credential-minting endpoint,
@@ -290,14 +340,15 @@ export const PUBLIC_GALLERY_RATE = {
 /** Every anonymous budget key for one public scope, keyed by hashed address. */
 export function anonymousRateLimitRequests(
   scope: string,
-  address: string | null
+  address: string | null,
+  rate: { perIp: number; windowMs: number; burst: number } = PUBLIC_GALLERY_RATE
 ): Array<{ key: string; allowance: number; windowMs: number; capacity: number }> {
   return [
     {
       key: `forma:rl:${scope}:ip:${clientAddressKey(address)}`,
-      allowance: PUBLIC_GALLERY_RATE.perIp,
-      windowMs: PUBLIC_GALLERY_RATE.windowMs,
-      capacity: PUBLIC_GALLERY_RATE.burst,
+      allowance: rate.perIp,
+      windowMs: rate.windowMs,
+      capacity: rate.burst,
     },
   ]
 }
@@ -548,3 +599,18 @@ export const QUOTE_BODY_LIMITS = {
 } as const
 
 export type QuoteBodyLimit = keyof typeof QUOTE_BODY_LIMITS
+
+/**
+ * Per-route JSON body ceilings for reviews (§9.8 item 6).
+ *
+ * A submission is a rating, a title and at most 2,000 characters of prose, so
+ * 8 KB is already generous; moderation is a verb and a short reason. Photos are
+ * not part of this path — a review photo would need its own upload intent and a
+ * public (not private) object policy, which is deliberately not built yet.
+ */
+export const REVIEW_BODY_LIMITS = {
+  submit: "8kb",
+  moderate: "8kb",
+} as const
+
+export type ReviewBodyLimit = keyof typeof REVIEW_BODY_LIMITS

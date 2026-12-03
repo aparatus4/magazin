@@ -40,6 +40,11 @@
       "types": "./dist/cms.d.ts",
       "require": "./dist/cms.js",
       "import": "./dist/cms.js"
+    },
+    "./review": {
+      "types": "./dist/review.d.ts",
+      "require": "./dist/review.js",
+      "import": "./dist/review.js"
     }
   },
   "files": [

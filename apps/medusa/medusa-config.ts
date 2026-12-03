@@ -157,6 +157,14 @@ modules.push({
   resolve: "./src/modules/staff-access",
 })
 
+// FORMA verified reviews (§9.8 item 6). Registered in every environment: the
+// Store read/write routes, the Admin moderation board and the storefront's
+// rating summary all resolve it by name, and its migration is applied with
+// `medusa db:migrate`.
+modules.push({
+  resolve: "./src/modules/reviews",
+})
+
 module.exports = defineConfig({
   // §8.7.3 J: every log line Medusa emits passes through this wrapper, so a
   // presigned URL, a bearer header, a client secret or an email address is
