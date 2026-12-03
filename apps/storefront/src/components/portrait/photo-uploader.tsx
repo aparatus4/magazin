@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { trackEvent } from "@/lib/analytics/client";
 import {
   ACCEPTED_UPLOAD_TYPES,
   MAX_SOURCE_PHOTOS,
@@ -242,7 +243,12 @@ export function PhotoUploader({ commissionId, labels, onUploaded }: PhotoUploade
     }
 
     setRunning(false);
-    if (uploaded > 0) onUploaded?.(uploaded);
+    if (uploaded > 0) {
+      // The funnel's upload step (§9.6 item 2341): a batch that landed, counted
+      // as a count — never a filename, a size or an object key.
+      trackEvent("portrait_photo_upload", { photo_count: uploaded });
+      onUploaded?.(uploaded);
+    }
   };
 
   const pending = entries.filter((entry) => entry.status !== "done").length;

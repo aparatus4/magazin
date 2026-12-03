@@ -195,6 +195,11 @@ services:
       R2_DOWNLOAD_SIGNER_ACCESS_KEY_ID: ${R2_DOWNLOAD_SIGNER_ACCESS_KEY_ID:-}
       R2_DOWNLOAD_SIGNER_SECRET_ACCESS_KEY: ${R2_DOWNLOAD_SIGNER_SECRET_ACCESS_KEY:-}
       R2_PUBLIC_URL: ${R2_PUBLIC_URL:-}
+      # Portrait funnel analytics (§9.6 item 2341): server-side deposit, balance
+      # and approval events. Empty values simply disable the sends.
+      UMAMI_URL: http://umami:3000
+      UMAMI_WEBSITE_ID: ${UMAMI_WEBSITE_ID:-}
+      UMAMI_HOSTNAME: ${UMAMI_HOSTNAME:-}
       PORT: "9000"
     expose:
       - "9000"
@@ -255,6 +260,11 @@ services:
       MEILISEARCH_HOST: http://meilisearch:7700
       MEILISEARCH_API_KEY: ${MEILISEARCH_API_KEY:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
+      # The funnel beacon endpoint forwards here (§9.6 item 2341). Server-only:
+      # the browser posts to the storefront's own origin.
+      UMAMI_URL: http://umami:3000
+      UMAMI_WEBSITE_ID: ${UMAMI_WEBSITE_ID:-}
+      UMAMI_HOSTNAME: ${UMAMI_HOSTNAME:-}
       PORT: "3000"
       HOSTNAME: 0.0.0.0
     expose:

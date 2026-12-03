@@ -2,6 +2,7 @@ import { ArrowUp } from "lucide-react";
 import { getTranslations } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 import { CATEGORY_HANDLES } from "@/lib/catalog/categories";
+import { AnalyticsConsentToggle } from "../analytics/consent-toggle";
 import { BrandMark } from "./brand-mark";
 
 const FOOTER_CATEGORIES = CATEGORY_HANDLES.slice(0, 5);
@@ -58,6 +59,15 @@ export async function SiteFooter() {
 
         <div className="footer__bottom">
           <p>{t("legal")}</p>
+          <AnalyticsConsentToggle
+            labels={{
+              title: t("analyticsTitle"),
+              on: t("analyticsOn"),
+              off: t("analyticsOff"),
+              optIn: t("analyticsOptIn"),
+              optOut: t("analyticsOptOut"),
+            }}
+          />
           <a className="link-arrow" href="#top">
             {t("backToTop")}
             <ArrowUp size={13} strokeWidth={1.7} />

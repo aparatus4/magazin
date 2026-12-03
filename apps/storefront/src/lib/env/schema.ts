@@ -43,6 +43,12 @@ export interface DeploymentEnv {
   newsletter: { apiKey: string | null; audienceId: string | null };
   search: { meilisearchHost: string | null; meilisearchApiKey: string | null };
   publicStripeKey: string | null;
+  /**
+   * The Umami collector (D-42), or null when this deployment has no analytics.
+   * Server-only: the browser posts to this site's own route, never to the
+   * collector, so no public URL or website id is needed on the client.
+   */
+  analytics: { url: string; websiteId: string; hostname: string } | null;
   /** Cloudflare Turnstile site key, or null when the challenge is not configured. */
   turnstileSiteKey: string | null;
 }
@@ -113,6 +119,12 @@ const shape = z.strictObject({
   RESEND_API_KEY: optionalText,
   RESEND_NEWSLETTER_AUDIENCE_ID: optionalText,
   REVALIDATE_SECRET: optionalText,
+  // The Umami collector the analytics route forwards to (§9.6 item 2341).
+  // Server-side only: `ANALYTICS_HOST` is public, but the browser never needs
+  // it, so nothing here is a NEXT_PUBLIC_* value.
+  UMAMI_URL: optionalText,
+  UMAMI_WEBSITE_ID: optionalText,
+  UMAMI_HOSTNAME: optionalText,
 });
 
 type EnvShape = z.infer<typeof shape>;
@@ -465,6 +477,44 @@ export function parseDeploymentEnv(
     }
   }
 
+  // The Umami collector (§9.6 item 2341, D-42). Analytics is an enhancement,
+  // never a launch dependency: a missing URL, website id or hostname leaves the
+  // route answering "nothing sent" and the funnel pages working untouched. When
+  // a value *is* set it must be real — a placeholder or a malformed website id
+  // is a typo that would otherwise collect nothing forever.
+  let analytics: DeploymentEnv["analytics"] = null;
+  const rawAnalyticsUrl = env.UMAMI_URL;
+  const rawWebsiteId = env.UMAMI_WEBSITE_ID;
+  if (rawAnalyticsUrl || rawWebsiteId) {
+    // Deliberately not https-only: the collector is reached over the compose
+    // network (`http://umami:3000`), which never leaves the box. The browser
+    // never sees this URL — it posts to this site.
+    const analyticsUrl = validateOrigin("UMAMI_URL", rawAnalyticsUrl, {
+      required: true,
+      httpsOnly: false,
+    });
+
+    const websiteId = rawWebsiteId?.trim() ?? "";
+    const websiteIdLooksRight =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(websiteId);
+    if (!websiteId) {
+      addIssue("UMAMI_WEBSITE_ID", "is required when UMAMI_URL is set");
+    } else if (PLACEHOLDER_PATTERN.test(websiteId)) {
+      addIssue("UMAMI_WEBSITE_ID", "still holds a placeholder value");
+    } else if (!websiteIdLooksRight) {
+      addIssue("UMAMI_WEBSITE_ID", "must be an Umami website id (UUID)");
+    }
+
+    const hostname = (env.UMAMI_HOSTNAME?.trim() || siteUrlUrl?.hostname || "").toLowerCase();
+    if (!hostname) {
+      addIssue("UMAMI_HOSTNAME", "is required when UMAMI_URL is set (or set NEXT_PUBLIC_SITE_URL)");
+    }
+
+    if (analyticsUrl && websiteId && websiteIdLooksRight && hostname) {
+      analytics = { url: analyticsUrl.origin, websiteId, hostname };
+    }
+  }
+
   if (issues.length > 0) {
     throw new EnvironmentError(issues);
   }
@@ -483,6 +533,7 @@ export function parseDeploymentEnv(
       meilisearchApiKey: meiliApiKey,
     },
     publicStripeKey: stripeKey ?? null,
+    analytics,
     turnstileSiteKey: turnstileSiteKey ?? null,
   };
 }

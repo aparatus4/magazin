@@ -1,11 +1,14 @@
 "use server";
 
 import { revalidatePath, revalidateTag } from "next/cache";
+import { cookies } from "next/headers";
 import { hasLocale } from "next-intl";
 import { z } from "zod";
 import { routing } from "@/i18n/routing";
+import { readAnalyticsState } from "@/lib/analytics/consent";
 import {
   approveProof,
+  clearAnalyticsConsent,
   createCommission,
   deleteCommissionAsset,
   requestProofChanges,
@@ -51,7 +54,19 @@ const readField = (formData: FormData, name: string): string => {
 export type BriefActionState =
   | { status: "idle" }
   | { status: "error"; key: string }
-  | { status: "created"; id: string; locale: string };
+  | {
+      status: "created";
+      id: string;
+      locale: string;
+      /** The brief as accepted, for the funnel's non-sensitive start event. */
+      brief: {
+        subject_type: string;
+        style_key: string;
+        size_key: string;
+        finish_key: string;
+        plinth_key: string | null;
+      };
+    };
 
 const optionField = (group: keyof typeof COMMISSION_OPTIONS) =>
   z.string().refine((value) => isCommissionOption(group, value));
@@ -103,6 +118,16 @@ export async function createBriefAction(
     return { status: "error", key: "errorInvalidInput" };
   }
 
+  // The consenting browser's anonymous id (D-42). It is read here rather than in
+  // the form so a hand-edited POST cannot claim consent the browser rejected,
+  // and it travels with the brief so Medusa's server-side funnel events join the
+  // same visitor. Absent by default: analytics is opt-in.
+  const cookieHeader = (await cookies())
+    .getAll()
+    .map((cookie) => `${cookie.name}=${cookie.value}`)
+    .join("; ");
+  const analytics = readAnalyticsState(cookieHeader);
+
   const result = await createCommission(session.token, {
     subject_type: parsed.data.subject,
     style_key: parsed.data.style,
@@ -119,6 +144,9 @@ export async function createBriefAction(
       accepted: true as const,
       consent_version: PORTRAIT_CONSENT_VERSION,
     },
+    ...(analytics.consent === "granted" && analytics.id
+      ? { analytics_id: analytics.id }
+      : {}),
     // Absent when the widget is not configured; the Medusa route decides whether
     // a challenge was required for this account (§8.7.3 I).
     ...(readField(formData, "turnstileToken")
@@ -132,7 +160,18 @@ export async function createBriefAction(
   }
 
   revalidatePath(`/${locale}/account/commissions`);
-  return { status: "created", id: result.data.commission.id, locale };
+  return {
+    status: "created",
+    id: result.data.commission.id,
+    locale,
+    brief: {
+      subject_type: parsed.data.subject,
+      style_key: parsed.data.style,
+      size_key: parsed.data.size,
+      finish_key: parsed.data.finish,
+      plinth_key: parsed.data.plinth === NO_PLINTH ? null : parsed.data.plinth,
+    },
+  };
 }
 
 /* -------------------------------------------------------------------------- *
@@ -406,4 +445,49 @@ export async function startCommissionCheckoutAction(
   }
 
   return { status: "ready", checkout: result.data };
+}
+
+/* -------------------------------------------------------------------------- *
+ * Withdraw analytics consent (D-42)
+ * -------------------------------------------------------------------------- */
+
+export type AnalyticsConsentActionState = {
+  /** True when Medusa is not holding an id for this customer any more. */
+  ok: boolean;
+  cleared: number;
+};
+
+/**
+ * The server half of turning analytics off.
+ *
+ * The browser-side cookies are cleared by the caller whether or not this
+ * succeeds, so a shopper's choice always takes effect locally. What this adds is
+ * the part the browser cannot reach: detaching the anonymous id from the
+ * commissions that already carry it, so the deposit, approval and balance events
+ * stop too — otherwise "turned off" would only mean "turned off for new visits".
+ *
+ * Anonymous visitors have nothing stored server-side, so no session is not an
+ * error. A failed call is logged by status only; the toggle never shows a
+ * provider error for an analytics preference.
+ */
+export async function withdrawAnalyticsConsentAction(): Promise<AnalyticsConsentActionState> {
+  try {
+    await guardMutation("analytics:consent");
+  } catch (error) {
+    console.warn(
+      `[analytics] Withdrawal refused (${mutationErrorKey(error) ?? "rejected"}).`,
+    );
+    return { ok: false, cleared: 0 };
+  }
+
+  const session = await getCustomerSession();
+  if (!session) return { ok: true, cleared: 0 };
+
+  const result = await clearAnalyticsConsent(session.token);
+  if (!result.ok) {
+    console.warn(`[analytics] Withdrawal not stored (${result.failure.status}).`);
+    return { ok: false, cleared: 0 };
+  }
+
+  return { ok: true, cleared: result.data.cleared };
 }

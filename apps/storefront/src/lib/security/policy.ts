@@ -131,6 +131,12 @@ export const MUTATION_RATE_LIMITS = {
   "commission:proof": { limit: 10, windowMs: 10 * 60_000 },
   "commission:delete": { limit: 10, windowMs: 10 * 60_000 },
   "commission:checkout": { limit: 10, windowMs: 10 * 60_000 },
+  // Turning analytics off is rare and must not be racy; a repeat is idempotent.
+  "analytics:consent": { limit: 10, windowMs: 10 * 60_000 },
+  // One beacon per funnel step, with retries and two tabs in mind. This bounds
+  // abuse of an unauthenticated endpoint that makes one outbound request; it is
+  // not a per-event guarantee.
+  "analytics:event": { limit: 120, windowMs: 60_000 },
 } as const satisfies Record<string, RateRule>;
 
 export type MutationBucket = keyof typeof MUTATION_RATE_LIMITS;

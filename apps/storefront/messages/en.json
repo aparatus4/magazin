@@ -52,7 +52,12 @@
     "about": "About the studio",
     "legal": "© FORMA · All prices include VAT.",
     "market": "Romania · RON",
-    "backToTop": "Back to top"
+    "backToTop": "Back to top",
+    "analyticsTitle": "Analytics",
+    "analyticsOn": "Analytics is on. The bag and checkout work the same without it.",
+    "analyticsOff": "Analytics is off. Nothing is sent until you turn it on.",
+    "analyticsOptIn": "Turn analytics on",
+    "analyticsOptOut": "Turn analytics off"
   },
   "Categories": {
     "personalised": "Personalised",

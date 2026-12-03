@@ -56,6 +56,7 @@ const validateBriefStep = createStep(
       gift_note: input.gift_note,
       requested_deadline: input.requested_deadline,
       source_photo_consent: input.source_photo_consent,
+      analytics_id: input.analytics_id,
     })
     if (!parsed.success) {
       throw new MedusaError(
@@ -92,6 +93,7 @@ const createCommissionStep = createStep(
       gift_note: input.gift_note ?? null,
       requested_deadline: input.requested_deadline ?? null,
       consent_version: input.source_photo_consent.consent_version,
+      analytics_id: input.analytics_id ?? null,
       actor: input.actor,
     })
 

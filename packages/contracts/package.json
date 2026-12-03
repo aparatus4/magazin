@@ -30,6 +30,11 @@
       "types": "./dist/mesh-analysis.d.ts",
       "require": "./dist/mesh-analysis.js",
       "import": "./dist/mesh-analysis.js"
+    },
+    "./analytics": {
+      "types": "./dist/analytics.d.ts",
+      "require": "./dist/analytics.js",
+      "import": "./dist/analytics.js"
     }
   },
   "files": [

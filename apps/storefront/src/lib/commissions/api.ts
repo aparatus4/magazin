@@ -145,6 +145,11 @@ const CheckoutResponseSchema = z.object({
   }),
 });
 
+/** `{ cleared }` from the analytics consent withdrawal (D-42). */
+const AnalyticsWithdrawResponseSchema = z.object({
+  cleared: z.number().int().nonnegative(),
+});
+
 export type CommissionCheckout = z.infer<typeof CheckoutResponseSchema>["checkout"];
 
 async function failureFrom(response: Response): Promise<CommissionApiFailure> {
@@ -525,6 +530,28 @@ export async function startCommissionCheckout(
   if (!result.ok) return result;
 
   return { ok: true, data: result.data.checkout };
+}
+
+/* -------------------------------------------------------------------------- *
+ * Withdraw analytics consent (D-42)
+ * -------------------------------------------------------------------------- */
+
+/**
+ * The customer turned analytics off: detach the anonymous funnel id from their
+ * commissions so no further server-side event can be attributed to them.
+ *
+ * Deliberately separate from `withdrawMarketingConsent`, which is about one
+ * photograph. This one changes no commission state and returns a count only.
+ */
+export async function clearAnalyticsConsent(
+  token: string,
+): Promise<CommissionApiResult<{ cleared: number }>> {
+  return request(
+    AnalyticsWithdrawResponseSchema,
+    "/store/custom/commissions/analytics/withdraw",
+    token,
+    { method: "POST" },
+  );
 }
 
 /* -------------------------------------------------------------------------- *

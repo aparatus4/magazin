@@ -1,5 +1,7 @@
 import { z } from "zod"
 
+import { ANONYMOUS_ANALYTICS_ID_PATTERN } from "./analytics"
+
 /**
  * Shared commission contracts.
  *
@@ -180,6 +182,17 @@ export const CreateCommissionInputSchema = z
         consent_version: z.string().trim().min(1).max(32),
       })
       .strict(),
+    /**
+     * The browser's anonymous analytics id (D-42), present only when that
+     * visitor consented to analytics. It rides the brief so the server-side
+     * funnel events (deposit captured, proof approved, balance paid) join the
+     * same visitor's browser events instead of splitting into a second funnel.
+     *
+     * It is an anonymous token, never an identity: it is not linked to the
+     * customer, it is cleared when consent is withdrawn, and the commission page
+     * and every DTO omit it.
+     */
+    analytics_id: z.string().regex(ANONYMOUS_ANALYTICS_ID_PATTERN).optional(),
   })
   .strict()
 

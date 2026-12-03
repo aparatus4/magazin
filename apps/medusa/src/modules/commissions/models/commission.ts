@@ -27,6 +27,16 @@ export const Commission = model.define("commission", {
   gift_note: model.text().nullable(),
   requested_deadline: model.dateTime().nullable(),
   assigned_user_id: model.text().nullable(),
+  /**
+   * The browser's anonymous analytics id (D-42), copied from the brief when the
+   * visitor consented to analytics; null otherwise.
+   *
+   * It is written once and never exposed: no DTO projects it, the Admin board
+   * does not render it and no route accepts it as a query. Its only reader is
+   * the analytics subscriber, which uses it to attribute the server-side payment
+   * events to the same visitor whose browser events started the funnel.
+   */
+  analytics_id: model.text().nullable(),
   aggregate_version: model.number().default(1),
   proof_revision: model.number().default(0),
   pricing_version: model.text().nullable(),

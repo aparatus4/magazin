@@ -2,12 +2,15 @@ import {
   StepResponse,
   createStep,
   createWorkflow,
+  transform,
   WorkflowResponse,
 } from "@medusajs/framework/workflows-sdk"
 import { MedusaError } from "@medusajs/framework/utils"
+import { emitEventStep } from "@medusajs/medusa/core-flows"
 import { z } from "zod"
 
 import type { CommissionChargeStatus } from "@forma/contracts/commission"
+import { COMMISSION_PAYMENT_CAPTURED_EVENT } from "../../lib/analytics/policy"
 import type {
   CommissionChargeRow,
   CommissionActor,
@@ -236,6 +239,21 @@ export const recordPaymentCapturedWorkflow = createWorkflow(
       payment_collection_id: resolved.payment_collection_id,
     })
     const advanced = advanceProductionStep({ charge: claimed.charge })
+
+    // §9.6 item 2341 (D-42): the deposit and balance transitions of the portrait
+    // funnel are reported from the capture — the one claim the CAS lets a caller
+    // win, so a replay cannot double-count a payment. `emitEventStep` releases
+    // the event only after this workflow commits.
+    const capturedEvent = transform({ claimed }, ({ claimed }) => ({
+      commission_id: claimed.charge.commission_id,
+      charge_id: claimed.charge.id,
+      purpose: claimed.charge.purpose,
+      first_claim: !claimed.already_claimed,
+    }))
+    emitEventStep({
+      eventName: COMMISSION_PAYMENT_CAPTURED_EVENT,
+      data: capturedEvent,
+    })
 
     return new WorkflowResponse({
       charge_id: claimed.charge.id,

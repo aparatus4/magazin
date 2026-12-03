@@ -1,12 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useActionState } from "react";
 import { useRouter } from "next/navigation";
 import {
   createBriefAction,
   type BriefActionState,
 } from "@/app/[locale]/(store)/actions/commissions";
+import { trackEvent } from "@/lib/analytics/client";
 import { COMMISSION_OPTIONS, MIN_SOURCE_PHOTOS } from "@/lib/commissions/policy";
 import { PhotoUploader, type PhotoUploaderLabels } from "./photo-uploader";
 import { TurnstileField } from "./turnstile-field";
@@ -67,6 +68,20 @@ export function CommissionForm({
   const router = useRouter();
   const [state, submit, pending] = useActionState(createBriefAction, IDLE);
   const [uploaded, setUploaded] = useState(0);
+
+  // The first step of the portrait funnel (§9.6 item 2341): the brief was
+  // accepted. It fires from the browser, so it only happens when the visitor
+  // consented; the option keys are the public vocabulary, never the gift note.
+  useEffect(() => {
+    if (state.status !== "created") return;
+    trackEvent("portrait_start", {
+      subject_type: state.brief.subject_type,
+      style_key: state.brief.style_key,
+      size_key: state.brief.size_key,
+      finish_key: state.brief.finish_key,
+      ...(state.brief.plinth_key ? { plinth_key: state.brief.plinth_key } : {}),
+    });
+  }, [state]);
 
   // Derived, not mirrored into state: the created brief's id *is* the action's
   // result, and an effect that copied it would render the form once more before

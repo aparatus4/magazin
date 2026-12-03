@@ -201,6 +201,26 @@ export function getNewsletterConfig(): { apiKey: string; audienceId: string } | 
 }
 
 /**
+ * The Umami collector's coordinates, or null when analytics is not configured.
+ *
+ * Fails closed to "off" like search and the newsletter: the funnel must keep
+ * working when the box has no analytics yet, and `verify:env` is where a
+ * half-configured deployment is reported. The caller (`/api/analytics/events`)
+ * answers "nothing sent" instead of a 500.
+ */
+export function getAnalyticsConfig(): { url: string; websiteId: string; hostname: string } | null {
+  let analytics: DeploymentEnv["analytics"];
+  try {
+    analytics = parseCurrentEnv().analytics;
+  } catch (error) {
+    if (error instanceof EnvironmentError) return null;
+    throw error;
+  }
+
+  return analytics;
+}
+
+/**
  * Strict deployment check: every production requirement is enforced, including
  * the Medusa credentials and the age of the indicative EUR rate.
  *

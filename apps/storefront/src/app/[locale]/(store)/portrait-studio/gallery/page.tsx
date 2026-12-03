@@ -25,6 +25,21 @@ import { listPublishedGallery } from "@/lib/commissions/reads";
  */
 const STUDIES = ["classical", "floating"] as const;
 
+/**
+ * The gallery is a blocking route on purpose.
+ *
+ * `listPublishedGallery` is cached, but the read underneath it carries an
+ * `AbortSignal.timeout` (a request-scoped render must not hang on a slow API),
+ * and Next treats a signal-carrying fetch as runtime data even inside `use cache`
+ * — so the page cannot prerender as an instant route and the clean build stops
+ * on it. The documented answer is `instant = false` (the same one D-21 recorded
+ * for the checkout return route): the page renders when its data arrives, which
+ * is what a page whose only dynamic part is an optional strip of published work
+ * should do. When the API is unreachable the read fails soft to `[]`, so a build
+ * without a backend still produces the studies-only page.
+ */
+export const instant = false;
+
 export async function generateMetadata({
   params,
 }: {

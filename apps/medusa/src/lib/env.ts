@@ -130,6 +130,16 @@ export const RuntimeEnvSchema = z
 
     RESEND_API_KEY: optionalString,
     RESEND_FROM: optionalString,
+
+    /**
+     * Portrait funnel analytics (§9.6 item 2341, D-42). Optional: with any value
+     * missing nothing is sent, so a box without analytics behaves exactly like
+     * one before this existed. `UMAMI_URL` is the collector on the private
+     * network; the website id is created in Umami's own UI.
+     */
+    UMAMI_URL: optionalString,
+    UMAMI_WEBSITE_ID: optionalString,
+    UMAMI_HOSTNAME: optionalString,
   })
   .passthrough()
 

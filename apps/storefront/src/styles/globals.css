@@ -2534,6 +2534,47 @@ ol {
   font-size: 0.74rem;
 }
 
+/* Analytics consent — one quiet control, no interstitial. */
+
+.footer__analytics {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.footer__analytics-title {
+  color: var(--ink-soft);
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  font-size: 0.7rem;
+}
+
+.footer__analytics-state {
+  max-width: 34ch;
+}
+
+.footer__analytics-button {
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid currentColor;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.footer__analytics-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.footer__analytics-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
 /* Skeletons -------------------------------------------------------------- */
 
 .skeleton {

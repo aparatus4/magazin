@@ -93,6 +93,8 @@ export type CommissionRow = {
   pricing_snapshot: CommissionPriceSnapshot | null
   snapshot_sha256: string | null
   retention_deadline: Date | null
+  /** Anonymous analytics id from the consenting browser (D-42); never projected. */
+  analytics_id: string | null
 }
 
 export type CommissionAssetRow = {
@@ -706,6 +708,8 @@ class CommissionsModuleService extends MedusaService({
       gift_note?: string | null
       requested_deadline?: string | null
       consent_version: string
+      /** Anonymous analytics id from the consenting browser (D-42); null when off. */
+      analytics_id?: string | null
       actor: CommissionActor
     },
     @MedusaContext() context: Context<EntityManager> = {}
@@ -725,6 +729,8 @@ class CommissionsModuleService extends MedusaService({
       gift_note?: string | null
       requested_deadline?: string | null
       consent_version: string
+      /** Anonymous analytics id from the consenting browser (D-42); null when off. */
+      analytics_id?: string | null
       actor: CommissionActor
     },
     @MedusaContext() context: Context<EntityManager> = {}
@@ -741,6 +747,7 @@ class CommissionsModuleService extends MedusaService({
           plinth_key: input.plinth_key ?? null,
           gift_note: input.gift_note ?? null,
           requested_deadline: input.requested_deadline ?? null,
+          analytics_id: input.analytics_id ?? null,
           aggregate_version: 1,
           proof_revision: 0,
         },
@@ -1348,6 +1355,56 @@ class CommissionsModuleService extends MedusaService({
 
     const commission = await this.retrieveCommissionOrThrow(current.id, context)
     return { commission, proof_revision: nextRevision }
+  }
+
+  /* --------------------------------------------------------------------- *
+   * Analytics consent (D-42)
+   * --------------------------------------------------------------------- */
+
+  /**
+   * The customer withdrew analytics consent: detach the anonymous id from every
+   * commission they own.
+   *
+   * Sending nothing further about a visitor who withdrew is the point of the
+   * gate, and the id is the only thing that could attribute an event — so the
+   * withdrawal has to reach the row the server-side events read. Called by
+   * `POST /store/custom/commissions/analytics/withdraw`, which the same
+   * middleware family protects as every other commission route (owner from the
+   * auth context, never the body).
+   *
+   * The 500-row ceiling is a safety bound, not a paging contract: a customer
+   * with more commissions than that is already outside the studio's capacity,
+   * and a second withdrawal call clears the rest.
+   */
+  @InjectManager()
+  async clearAnalyticsIdsForOwner(
+    ownerCustomerId: string,
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<number> {
+    return await this.clearAnalyticsIdsForOwner_(ownerCustomerId, context)
+  }
+
+  @InjectTransactionManager()
+  protected async clearAnalyticsIdsForOwner_(
+    ownerCustomerId: string,
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<number> {
+    const rows = await this.commissionRepository_.find(
+      { where: { owner_customer_id: ownerCustomerId }, take: 500 },
+      context
+    )
+
+    const stale = rows.filter((row) => row.analytics_id !== null)
+    if (stale.length === 0) return 0
+
+    // `repository.update` runs `assign` + `persist` on loaded entities, which is
+    // only flushed inside the `@InjectTransactionManager` wrapper above.
+    await this.commissionRepository_.update(
+      stale.map((entity) => ({ entity, update: { analytics_id: null } })),
+      context
+    )
+
+    return stale.length
   }
 
   /* --------------------------------------------------------------------- *

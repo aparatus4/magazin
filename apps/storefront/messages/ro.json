@@ -52,7 +52,12 @@
     "about": "Despre atelier",
     "legal": "© FORMA · Toate prețurile includ TVA.",
     "market": "România · RON",
-    "backToTop": "Înapoi sus"
+    "backToTop": "Înapoi sus",
+    "analyticsTitle": "Analiză",
+    "analyticsOn": "Analiza este pornită. Coșul și plata funcționează la fel fără ea.",
+    "analyticsOff": "Analiza este oprită. Nu trimitem nimic până nu o pornești.",
+    "analyticsOptIn": "Pornește analiza",
+    "analyticsOptOut": "Oprește analiza"
   },
   "Categories": {
     "personalised": "Personalizate",
