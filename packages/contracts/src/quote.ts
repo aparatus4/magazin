@@ -17,6 +17,19 @@ export const QUOTE_STATUSES = [
 
 export type QuoteStatus = (typeof QUOTE_STATUSES)[number]
 
+/**
+ * Instant-quote intake envelope (PLAN.md §11 D-40).
+ *
+ * Measured on trimesh 5.2.2: a parse costs ~0.7 KB of RAM per triangle, so the
+ * old 100 MiB / 2M-triangle envelope needed a 2 GiB sandbox to produce an
+ * estimate nobody had asked for. 25 MiB / 750k triangles costs ~0.37 GB before
+ * topology work and keeps the media sandbox on a 4 GB host. Anything larger is
+ * refused in preflight and quoted by hand after the customer contacts the
+ * studio; it is never uploaded, scanned or parsed.
+ */
+export const QUOTE_INTAKE_MAX_BYTES = 25 * 1024 * 1024
+export const QUOTE_MAX_TRIANGLES = 750_000
+
 export const CreateQuoteInputSchema = z
   .object({
     process_key: z.string().trim().min(1).max(48),
@@ -32,7 +45,7 @@ export const CreateQuoteInputSchema = z
 export const CreateUploadIntentSchema = z
   .object({
     extension: z.enum(["stl", "obj", "3mf"]),
-    byte_size: z.number().int().positive().max(104857600),
+    byte_size: z.number().int().positive().max(QUOTE_INTAKE_MAX_BYTES),
     declared_content_type: z.string().trim().max(128).optional(),
     client_sha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   })
@@ -56,7 +69,7 @@ export const UploadIntentSchema = z
       .refine((value) => value.startsWith("https://")),
     upload_token: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
     required_headers: UploadHeadersSchema,
-    max_bytes: z.number().int().positive().max(104857600),
+    max_bytes: z.number().int().positive().max(QUOTE_INTAKE_MAX_BYTES),
     expires_at: z.string().datetime(),
   })
   .strict()
