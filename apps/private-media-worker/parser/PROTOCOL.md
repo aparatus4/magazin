@@ -165,7 +165,12 @@ the element budget, not the triangle cap, is what binds a 3MF.
    computed from unmerged, per-triangle indices is a false negative.
 3. `volume_mm3` is `abs(mesh.volume)` for a watertight mesh and `0.0` otherwise:
    a volume for an open shell is invented, and the contract has no field for
-   "unknown".
+   "unknown". For a watertight mesh with a positive volume, the volume-to-box
+   ratio is checked (§8.7.4 E8): below 1e-6 adds `volume_ratio_low` (a shell that
+   encloses almost nothing for the box it spans), above 3× the box adds
+   `volume_ratio_high` (a signed volume one solid cannot have). Both are review
+   reasons, never rejections — the parser measured something real and is saying
+   it does not trust the arithmetic.
 4. `manifold` means no edge is used by more than two faces.
 5. `component_count` comes from a connected-components pass over the welded
    mesh, capped at the reported maximum.

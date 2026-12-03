@@ -42,6 +42,17 @@ MAX_REPORTABLE_VOLUME_MM3 = 1e12
 #: refinement after we had already accepted the mesh.
 MIN_EXTENT_MM = 1e-6
 
+#: Volume-to-bounds sanity ratios (§8.7.4 E8), applied to a watertight mesh
+#: only — an open shell's volume is 0.0 by rule and is already `open_shell`.
+#:
+#: Below the first is a shell that encloses almost nothing for the box it spans
+#: (a collapsed or inverted surface); above the second is a surface whose signed
+#: volume cannot belong to one solid (overlapping or self-intersecting shells).
+#: Both route to human review, never to an automatic rejection: the parser has
+#: measured something real and is saying it does not trust the arithmetic.
+VOLUME_RATIO_MIN = 1e-6
+VOLUME_RATIO_MAX = 3.0
+
 # --- 3MF archive ---------------------------------------------------------
 
 #: ZIP entries in a 3MF package.

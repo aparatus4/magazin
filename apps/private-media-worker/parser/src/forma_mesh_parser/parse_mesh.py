@@ -121,6 +121,18 @@ def _describe(mesh: trimesh.Trimesh, source: MeshSource, deadline: Deadline) -> 
     if component_count > 1:
         reasons.append("multi_shell")
 
+    # §8.7.4 E8's sanity ratios, on a watertight mesh only: an open shell's
+    # volume is 0.0 by rule, so a ratio against it would say "almost nothing"
+    # about a model that already says `open_shell`. The ratio is scale-free, so
+    # it is computed on the millimetre values the result will carry.
+    if watertight and volume > 0:
+        bx, by, bz = (float(extents[0]), float(extents[1]), float(extents[2]))
+        bounds_volume = max(bx * by * bz, 1e-9)
+        if volume / bounds_volume < limits.VOLUME_RATIO_MIN:
+            reasons.append("volume_ratio_low")
+        if volume > bounds_volume * limits.VOLUME_RATIO_MAX:
+            reasons.append("volume_ratio_high")
+
     return Geometry(
         unit=source.unit,
         bounds_mm=(float(extents[0]), float(extents[1]), float(extents[2])),
