@@ -1,4 +1,5 @@
 import { revalidateTag } from "next/cache";
+import { collectCmsTags } from "@forma/contracts/cms";
 import { getRevalidateSecret } from "@/lib/env";
 import { collectTags } from "@/lib/medusa/cache-tags";
 import { revalidateRequestSchema } from "@/lib/revalidate/schema";
@@ -73,7 +74,7 @@ export async function POST(request: Request) {
 
   let tags: string[];
   try {
-    tags = collectTags(parsed.data);
+    tags = [...new Set([...collectTags(parsed.data), ...collectCmsTags(parsed.data.content)])];
   } catch {
     return json(400, { error: "invalid handle" });
   }

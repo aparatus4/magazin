@@ -27,6 +27,9 @@ importers:
 
   apps/cms:
     dependencies:
+      '@forma/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
       '@payloadcms/db-postgres':
         specifier: 3.94.2
         version: 3.94.2(@opentelemetry/api@1.10.0)(knex@3.2.10(pg@8.20.0)(supports-color@8.1.1))(payload@3.94.2(graphql@16.11.0)(supports-color@8.1.1)(typescript@5.9.3))(supports-color@8.1.1)

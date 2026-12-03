@@ -4,8 +4,14 @@ import path from "path"
 import { buildConfig } from "payload"
 import { fileURLToPath } from "url"
 
+import { Journal } from "./collections/Journal"
+import { Materials } from "./collections/Materials"
 import { Media } from "./collections/Media"
+import { Projects } from "./collections/Projects"
+import { Testimonials } from "./collections/Testimonials"
 import { Users } from "./collections/Users"
+import { About } from "./globals/About"
+import { HomePage } from "./globals/HomePage"
 import { cmsEnv } from "./lib/env"
 
 const filename = fileURLToPath(import.meta.url)
@@ -19,7 +25,8 @@ export default buildConfig({
       baseDir: path.resolve(dirname),
     },
   },
-  collections: [Users, Media],
+  collections: [Users, Media, Projects, Journal, Materials, Testimonials],
+  globals: [HomePage, About],
   cors: [env.CMS_PUBLIC_URL],
   csrf: [env.CMS_PUBLIC_URL],
   editor: lexicalEditor(),

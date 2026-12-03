@@ -2,6 +2,10 @@ export type CmsEnv = {
   DATABASE_URL: string
   PAYLOAD_SECRET: string
   CMS_PUBLIC_URL: string
+  /** Storefront origin that accepts the signed content-revalidation webhook. */
+  STOREFRONT_REVALIDATE_URL?: string
+  /** Shared HMAC secret for `POST /api/revalidate`; at least 32 characters. */
+  REVALIDATE_SECRET?: string
 }
 
 type EnvIssue = {
@@ -152,6 +156,25 @@ export const parseCmsEnv = (raw: NodeJS.ProcessEnv): CmsEnv => {
     }
   }
 
+  let revalidateOrigin: string | undefined
+  const revalidateUrl = raw.STOREFRONT_REVALIDATE_URL
+  if (revalidateUrl) {
+    const result = parsePublicUrl(revalidateUrl, isProduction, allowInsecure)
+    if (result.error) {
+      issues.push({ variable: "STOREFRONT_REVALIDATE_URL", reason: result.error })
+    } else {
+      revalidateOrigin = result.value
+    }
+  }
+
+  const revalidateSecret = raw.REVALIDATE_SECRET
+  if (revalidateSecret && revalidateSecret.length < 32) {
+    issues.push({
+      variable: "REVALIDATE_SECRET",
+      reason: "must be at least 32 characters",
+    })
+  }
+
   if (issues.length > 0) {
     throw new CmsEnvValidationError(issues)
   }
@@ -164,6 +187,8 @@ export const parseCmsEnv = (raw: NodeJS.ProcessEnv): CmsEnv => {
     DATABASE_URL: databaseUrl as string,
     PAYLOAD_SECRET: payloadSecret as string,
     CMS_PUBLIC_URL: parsePublicUrl(publicUrl as string, isProduction, allowInsecure).value as string,
+    STOREFRONT_REVALIDATE_URL: revalidateOrigin,
+    REVALIDATE_SECRET: revalidateSecret,
   }
 }
 

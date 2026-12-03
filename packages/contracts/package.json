@@ -35,6 +35,11 @@
       "types": "./dist/analytics.d.ts",
       "require": "./dist/analytics.js",
       "import": "./dist/analytics.js"
+    },
+    "./cms": {
+      "types": "./dist/cms.d.ts",
+      "require": "./dist/cms.js",
+      "import": "./dist/cms.js"
     }
   },
   "files": [
