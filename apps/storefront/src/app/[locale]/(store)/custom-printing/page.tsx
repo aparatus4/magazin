@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Image from "next/image";
 import { getTranslations } from "next-intl/server";
 import { PageHero } from "@/components/ui/page-hero";
+import { Link } from "@/i18n/navigation";
 
 const CAPABILITIES = ["cap1", "cap2", "cap3"] as const;
 
@@ -66,6 +67,9 @@ export default async function CustomPrintingPage() {
           <div className="proof-band" style={{ marginTop: 32, minHeight: 0 }}>
             <p className="section-label">{t("quoteLabel")}</p>
             <p className="section-copy">{t("quoteCopy")}</p>
+            <Link className="quote-next__back" href="/custom-printing/quote">
+              {t("quoteCta")}
+            </Link>
           </div>
         </div>
       </section>

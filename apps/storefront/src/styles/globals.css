@@ -4497,3 +4497,190 @@ ol {
     padding: 22px;
   }
 }
+
+
+/* ------------------------------------------------------------------------ *
+ * Custom quote — local model preview (PLAN.md §9.7 item 2572)
+ * ------------------------------------------------------------------------ */
+
+.quote-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.6fr);
+  gap: 48px;
+  align-items: start;
+}
+
+@media (max-width: 960px) {
+  .quote-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 32px;
+  }
+}
+
+.quote-start {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 32px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--card);
+}
+
+@media (max-width: 560px) {
+  .quote-start {
+    padding: 22px;
+  }
+}
+
+.quote-start__actions {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.quote-start__hint {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.quote-start__file {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.quote-start__label {
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.quote-start__name {
+  font-family: var(--font-serif);
+  font-size: 20px;
+  word-break: break-all;
+}
+
+.quote-start__remove {
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 13px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.quote-start__empty {
+  color: var(--muted);
+  font-size: 15px;
+}
+
+.model-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0;
+}
+
+.model-preview__title {
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.model-preview__stage {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(160deg, var(--paper-deep), var(--stone));
+}
+
+.model-preview__stage canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.model-preview__status {
+  position: absolute;
+  inset: 16px 16px auto 16px;
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  background: var(--glass-strong);
+  color: var(--ink-soft);
+  font-size: 14px;
+}
+
+.model-preview__stage .btn {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.model-preview__facts {
+  display: flex;
+  gap: 32px;
+  margin: 0;
+}
+
+.model-preview__facts dt {
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.model-preview__facts dd {
+  margin: 2px 0 0;
+  font-family: var(--font-serif);
+  font-size: 20px;
+}
+
+.model-preview__note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.quote-next {
+  position: sticky;
+  top: calc(var(--nav-height) + 24px);
+  padding: 28px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--paper-deep);
+}
+
+@media (max-width: 960px) {
+  .quote-next {
+    position: static;
+  }
+}
+
+.quote-next__list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 14px 0 20px;
+  padding-left: 18px;
+  color: var(--ink-soft);
+  font-size: 15px;
+}
+
+.quote-next__back {
+  font-size: 14px;
+  text-decoration: underline;
+}
