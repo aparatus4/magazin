@@ -88,6 +88,7 @@ const persistStep = createStep(
               component_count: result.component_count,
               watertight: result.watertight,
               manifold: result.manifold,
+              review_reasons: result.reasons,
             },
       // An accepted geometry is not a price. `review_required` is the honest
       // landing state until the estimate step can price it (2573).

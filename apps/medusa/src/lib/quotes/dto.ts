@@ -11,6 +11,10 @@ import {
   type QuoteStatus,
   type QuoteSummaryDto,
 } from "@forma/contracts/quote"
+import {
+  MESH_REVIEW_REASONS,
+  type MeshReviewReason,
+} from "@forma/contracts/mesh-analysis"
 
 import type {
   QuoteAnalysisRow,
@@ -47,6 +51,20 @@ function canonicalContentType(value: string): QuoteModelContentType {
   return match
 }
 
+/**
+ * The persisted review reasons, narrowed to the contract's vocabulary.
+ *
+ * Unknown codes are dropped rather than passed through: the DTO schema is
+ * strict, so one hand-edited value would otherwise null the whole analysis —
+ * hiding a real 20 mm model behind a typo. The canonical order comes from the
+ * contract tuple, so the stored order cannot leak to a client.
+ */
+function readReviewReasons(value: unknown): MeshReviewReason[] {
+  if (!Array.isArray(value)) return []
+  const present = new Set(value.filter((item): item is string => typeof item === "string"))
+  return MESH_REVIEW_REASONS.filter((reason) => present.has(reason))
+}
+
 export function toQuoteAssetDto(row: QuoteAssetRow): QuoteAssetDto {
   return {
     id: row.id,
@@ -71,10 +89,10 @@ export function toQuoteAssetDto(row: QuoteAssetRow): QuoteAssetDto {
  * fabricated price §9.7 forbids. A result row that is missing a geometry fact
  * the contract requires projects as null rather than as a zero-filled shape.
  *
- * `reasons` is empty on purpose: the review reasons are not persisted yet (the
- * parser that computes them is item 2570, and its column arrives with item
- * 2571). Emitting an empty array says "no reason recorded" instead of
- * re-deriving a diagnosis from flags after the fact.
+ * `reasons` is the parser's own review vocabulary, persisted by item 2574 and
+ * filtered through the contract's allowlist here. A row with no reasons (a
+ * clean file, or one written before the column existed) projects `[]` — "no
+ * reason recorded" — never a reason re-derived from flags after the fact.
  */
 export function toQuoteAnalysisDto(row: QuoteAnalysisRow | null): QuoteAnalysisDto | null {
   if (row === null) return null
@@ -117,7 +135,7 @@ export function toQuoteAnalysisDto(row: QuoteAnalysisRow | null): QuoteAnalysisD
     component_count: row.component_count,
     watertight: row.watertight,
     manifold: row.manifold,
-    reasons: [],
+    reasons: readReviewReasons(row.review_reasons),
   })
   return parsed.success ? parsed.data : null
 }

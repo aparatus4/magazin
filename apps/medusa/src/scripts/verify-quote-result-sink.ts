@@ -140,16 +140,19 @@ export default async function verifyQuoteResultSink({ container }: ExecArgs) {
       spec_revision: 2,
       input_sha256: DIGEST,
       parser_version: parserVersion,
-      result: "valid",
+      result: "review_required",
       unit: "mm",
       bounds_mm: { x: 20, y: 20, z: 20 },
       volume_mm3: 8000,
       vertex_count: 8,
       triangle_count: 12,
-      component_count: 1,
-      watertight: true,
+      component_count: 2,
+      watertight: false,
       manifold: true,
-      reasons: [],
+      // Deliberately out of contract order: the sink stores the canonical order
+      // and the board renders it, so a reordered document must not survive a
+      // round trip (item 2574).
+      reasons: ["multi_shell", "open_shell"],
       ...overrides,
     })
 
@@ -261,7 +264,7 @@ export default async function verifyQuoteResultSink({ container }: ExecArgs) {
   // --- the write -----------------------------------------------------------
   const cleanBody = JSON.stringify(document())
 
-  await check("a signed valid result settles the asset and moves the quote", async () => {
+  await check("a signed review-required result settles the asset and moves the quote", async () => {
     const out = await signedPost(cleanBody)
     expect(out.status === 200, `${out.status} ${out.code} ${JSON.stringify(out.json)}`)
     expect(out.json.replayed === false, "replayed")
@@ -279,17 +282,21 @@ export default async function verifyQuoteResultSink({ container }: ExecArgs) {
     const analyses = await knex("quote_analysis").select("*").where({ quote_id: quoteId })
     expect(analyses.length === 1, `${analyses.length} analysis row(s)`)
     const row = analyses[0]
-    expect(row.analysis_state === "valid", row.analysis_state)
+    expect(row.analysis_state === "review_required", row.analysis_state)
     expect(row.triangle_count === 12, `triangles ${row.triangle_count}`)
     expect(row.bounds_x_mm === 20, `bounds ${row.bounds_x_mm}`)
     expect(row.parser_version === parserVersion, `parser ${row.parser_version}`)
     expect(row.input_sha256 === DIGEST, "digest not stored")
+    expect(
+      JSON.stringify(row.review_reasons) === JSON.stringify(["open_shell", "multi_shell"]),
+      `reasons ${JSON.stringify(row.review_reasons)}`,
+    )
   })
 
   await check("the audit trail records the worker, once", async () => {
     const events = await knex("quote_event")
       .select("event_type", "actor_type", "actor_id")
-      .where({ quote_id: quoteId, event_type: "analysis:valid" })
+      .where({ quote_id: quoteId, event_type: "analysis:review_required" })
     expect(events.length === 1, `${events.length} event(s)`)
     expect(events[0].actor_type === "worker" && events[0].actor_id === "private-media-worker", "actor")
   })
@@ -301,7 +308,7 @@ export default async function verifyQuoteResultSink({ container }: ExecArgs) {
     expect(analyses.length === 1, `${analyses.length} analysis row(s) after the replay`)
     const events = await knex("quote_event")
       .select("id")
-      .where({ quote_id: quoteId, event_type: "analysis:valid" })
+      .where({ quote_id: quoteId, event_type: "analysis:review_required" })
     expect(events.length === 1, `${events.length} event(s) after the replay`)
   })
 

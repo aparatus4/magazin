@@ -128,6 +128,7 @@ const analysisRow = (overrides: Partial<QuoteAnalysisRow> = {}): QuoteAnalysisRo
   component_count: 1,
   watertight: true,
   manifold: true,
+  review_reasons: null,
   rejection_reason: null,
   completed_at: AT,
   created_at: AT,
@@ -153,9 +154,26 @@ describe("toQuoteAssetDto", () => {
 })
 
 describe("toQuoteAnalysisDto", () => {
-  it("projects a valid result with no invented review reasons", () => {
+  it("projects no reasons for a clean result", () => {
     const dto = toQuoteAnalysisDto(analysisRow())
     expect(dto).toMatchObject({ result: "review_required", reasons: [], unit: "mm" })
+  })
+
+  it("projects the persisted review reasons in contract order", () => {
+    const dto = toQuoteAnalysisDto(
+      analysisRow({ review_reasons: ["multi_shell", "unknown_unit"] }),
+    )
+    expect(dto).toMatchObject({
+      result: "review_required",
+      reasons: ["unknown_unit", "multi_shell"],
+    })
+  })
+
+  it("drops a reason the contract does not name, keeping the analysis", () => {
+    const dto = toQuoteAnalysisDto(
+      analysisRow({ review_reasons: ["open_shell", "made_up_reason" as never] }),
+    )
+    expect(dto).toMatchObject({ result: "review_required", reasons: ["open_shell"] })
   })
 
   it("projects a rejection as its code alone", () => {

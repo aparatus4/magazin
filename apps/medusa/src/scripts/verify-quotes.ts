@@ -452,19 +452,20 @@ export default async function verifyQuotes({ container }: ExecArgs) {
     spec_revision: 1,
     input_sha256: sha256,
     parser_version: "1.0.0",
-    result: "valid",
+    result: "review_required",
     unit: "mm",
     bounds_mm: { x: 40, y: 30, z: 20 },
     volume_mm3: 12_500,
     vertex_count: 1200,
     triangle_count: 2400,
-    component_count: 1,
-    watertight: true,
+    component_count: 2,
+    watertight: false,
     manifold: true,
-    reasons: [],
+    // Out of canonical order on purpose; the sink stores the contract's order.
+    reasons: ["multi_shell", "open_shell"],
   }
 
-  await check("a valid result lands in review with no invented price", async () => {
+  await check("a review-required result lands in review with no invented price", async () => {
     const accepted = await run(acceptAnalysisResultWorkflow as any, { result: analysis })
     if (accepted.persisted.replayed) throw new Error("fresh result treated as replay")
     const fresh = await service.retrieveQuoteOrThrow(quoteId)
@@ -473,6 +474,10 @@ export default async function verifyQuotes({ container }: ExecArgs) {
     const latest = await service.retrieveLatestAnalysis(quoteId)
     if (!latest || latest.parser_version !== "1.0.0") throw new Error("analysis not stored")
     if (latest.triangle_count !== 2400) throw new Error("geometry not stored")
+    const reasons = JSON.stringify(latest.review_reasons)
+    if (reasons !== JSON.stringify(["open_shell", "multi_shell"])) {
+      throw new Error(`reasons not stored canonically: ${reasons}`)
+    }
   })
 
   await check("the same job replays on the same row", async () => {

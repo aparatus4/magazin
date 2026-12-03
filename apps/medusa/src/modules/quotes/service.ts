@@ -10,6 +10,10 @@ import type { EntityManager } from "@medusajs/framework/mikro-orm/knex"
 
 import type { StaffRole } from "@forma/contracts/commission"
 import {
+  MESH_REVIEW_REASONS,
+  type MeshReviewReason,
+} from "@forma/contracts/mesh-analysis"
+import {
   QUOTE_INTAKE_MAX_BYTES,
   QUOTE_MAX_PARSE_ATTEMPTS,
   QUOTE_TRANSITIONS,
@@ -110,6 +114,7 @@ export type QuoteAnalysisRow = {
   component_count: number | null
   watertight: boolean | null
   manifold: boolean | null
+  review_reasons: MeshReviewReason[] | null
   rejection_reason: string | null
   completed_at: Date
   created_at: Date
@@ -203,6 +208,25 @@ function invalid(code: string): never {
 
 function notAllowed(code: string): never {
   throw new MedusaError(MedusaError.Types.NOT_ALLOWED, code)
+}
+
+/**
+ * Review reasons are a set of allowlisted codes, stored in the same order the
+ * contract declares (§9.7 item 2574).
+ *
+ * The worker's document is already validated against that enum, so this is not
+ * a second gate — it is what makes the stored column canonical: no duplicates,
+ * no parser-chosen order, and an empty list becomes `null` rather than `[]`,
+ * so "no reason recorded" and "a reason was recorded as nothing" cannot look
+ * different in the database.
+ */
+function normalizeReviewReasons(
+  reasons: string[] | null | undefined,
+): MeshReviewReason[] | null {
+  if (!reasons || reasons.length === 0) return null
+  const present = new Set(reasons)
+  const ordered = MESH_REVIEW_REASONS.filter((reason) => present.has(reason))
+  return ordered.length > 0 ? [...ordered] : null
 }
 
 const TERMINAL_QUOTE_STATUSES: QuoteStatus[] = [
@@ -1386,6 +1410,7 @@ class QuotesModuleService extends MedusaService({
         component_count?: number | null
         watertight?: boolean | null
         manifold?: boolean | null
+        review_reasons?: string[] | null
       }
       to_status: "estimated" | "review_required" | "rejected"
     },
@@ -1414,6 +1439,7 @@ class QuotesModuleService extends MedusaService({
         component_count?: number | null
         watertight?: boolean | null
         manifold?: boolean | null
+        review_reasons?: string[] | null
       }
       to_status: "estimated" | "review_required" | "rejected"
     },
@@ -1471,6 +1497,9 @@ class QuotesModuleService extends MedusaService({
           component_count: result.component_count ?? null,
           watertight: result.watertight ?? null,
           manifold: result.manifold ?? null,
+          // Canonical order and no duplicates: the array is a set of codes, and
+          // two clients must render the same list for the same file.
+          review_reasons: normalizeReviewReasons(result.review_reasons),
           rejection_reason: result.rejection_reason ?? null,
           completed_at: new Date(),
         },

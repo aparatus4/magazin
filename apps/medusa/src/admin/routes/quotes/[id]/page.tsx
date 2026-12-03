@@ -477,6 +477,20 @@ const QuoteDetailPage = () => {
                 <Fact label="Components" value={mesh.component_count} />
                 <Fact label="Watertight" value={mesh.watertight ? "Yes" : "No"} />
                 <Fact label="Manifold" value={mesh.manifold ? "Yes" : "No"} />
+                {mesh.reasons.length > 0 ? (
+                  <Fact
+                    label="Review reasons"
+                    value={
+                      <span className="flex flex-wrap gap-1">
+                        {mesh.reasons.map((reason) => (
+                          <Badge key={reason} size="2xsmall" color="orange">
+                            {humanize(reason)}
+                          </Badge>
+                        ))}
+                      </span>
+                    }
+                  />
+                ) : null}
               </>
             ) : analysis && analysis.result === "rejected" ? (
               <Fact label="Reason" value={analysis.reason} />

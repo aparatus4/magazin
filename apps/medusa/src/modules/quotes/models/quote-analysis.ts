@@ -36,6 +36,15 @@ export const QuoteAnalysis = model.define("quote_analysis", {
   component_count: model.number().nullable(),
   watertight: model.boolean().nullable(),
   manifold: model.boolean().nullable(),
+  /**
+   * The parser's review reasons, canonical order (§9.7 item 2574).
+   *
+   * Only a `valid`/`review_required` result carries any; a rejected one has its
+   * single code in `rejection_reason`. Stored as JSON because the read side
+   * needs the list, not a count — the DTO projects it to the same allowlist
+   * the parser used, so a hand-edited value cannot reach a client.
+   */
+  review_reasons: model.json().nullable(),
   rejection_reason: model.text().nullable(),
   completed_at: model.dateTime(),
   quote: model.belongsTo(() => Quote, { mappedBy: "analyses" }),

@@ -1274,6 +1274,22 @@
           "enumItems": [],
           "mappedType": "boolean"
         },
+        "review_reasons": {
+          "name": "review_reasons",
+          "type": "jsonb",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": true,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "json"
+        },
         "rejection_reason": {
           "name": "rejection_reason",
           "type": "text",
@@ -1585,6 +1601,22 @@
           "enumItems": [],
           "mappedType": "text"
         },
+        "private_note": {
+          "name": "private_note",
+          "type": "text",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": true,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "text"
+        },
         "aggregate_version": {
           "name": "aggregate_version",
           "type": "integer",
@@ -1696,22 +1728,6 @@
           "comment": null,
           "enumItems": [],
           "mappedType": "datetime"
-        },
-        "private_note": {
-          "name": "private_note",
-          "type": "text",
-          "unsigned": false,
-          "autoincrement": false,
-          "primary": false,
-          "nullable": true,
-          "unique": false,
-          "length": null,
-          "precision": null,
-          "scale": null,
-          "default": null,
-          "comment": null,
-          "enumItems": [],
-          "mappedType": "text"
         }
       },
       "name": "quote_event",
