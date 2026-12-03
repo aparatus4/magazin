@@ -1,0 +1,56 @@
+# FORMA storefront image.
+#
+# Build context is the repository root:
+#   docker build -f deploy/Dockerfile.storefront -t forma/storefront .
+#
+# NEXT_PUBLIC_* values are inlined by `next build`, so they arrive as build
+# args. Changing one is a rebuild, not a restart — `forma deploy` handles that,
+# and deploy/.env.example says which ones they are.
+
+FROM node:24.22-alpine AS builder
+WORKDIR /repo
+RUN corepack enable
+
+COPY pnpm-workspace.yaml pnpm-lock.yaml package.json tsconfig.base.json ./
+COPY packages/contracts/package.json ./packages/contracts/package.json
+COPY apps/storefront/package.json ./apps/storefront/package.json
+RUN pnpm install --frozen-lockfile --filter @forma/storefront... --filter @forma/contracts...
+
+COPY packages ./packages
+COPY apps/storefront ./apps/storefront
+
+# Public runtime config is baked here.
+ARG NEXT_PUBLIC_MEDUSA_URL
+ARG NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY
+ARG NEXT_PUBLIC_SITE_URL
+ARG NEXT_PUBLIC_ASSET_BASE_URL
+ARG NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY
+ARG NEXT_PUBLIC_TURNSTILE_SITE_KEY
+ENV NEXT_PUBLIC_MEDUSA_URL=$NEXT_PUBLIC_MEDUSA_URL \
+    NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY=$NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY \
+    NEXT_PUBLIC_SITE_URL=$NEXT_PUBLIC_SITE_URL \
+    NEXT_PUBLIC_ASSET_BASE_URL=$NEXT_PUBLIC_ASSET_BASE_URL \
+    NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=$NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY \
+    NEXT_PUBLIC_TURNSTILE_SITE_KEY=$NEXT_PUBLIC_TURNSTILE_SITE_KEY \
+    NEXT_TELEMETRY_DISABLED=1
+
+RUN pnpm --filter @forma/contracts build \
+ && pnpm --filter @forma/storefront build
+
+FROM node:24.22-alpine AS runtime
+WORKDIR /repo
+RUN corepack enable \
+ && addgroup -g 10001 -S storefront \
+ && adduser -u 10001 -S storefront -G storefront
+
+COPY --from=builder --chown=10001:10001 /repo /repo
+
+ENV NODE_ENV=production \
+    PORT=3000 \
+    HOSTNAME=0.0.0.0 \
+    NEXT_TELEMETRY_DISABLED=1
+
+USER 10001:10001
+EXPOSE 3000
+
+CMD ["pnpm", "--filter", "@forma/storefront", "start"]

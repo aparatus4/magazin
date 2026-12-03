@@ -42,3 +42,7 @@ pnpm-debug.log*
 # Operating system files
 .DS_Store
 Thumbs.db
+
+# deployment state: secrets, dumps, cron log
+deploy/.env
+deploy/backups/

@@ -1,0 +1,304 @@
+# FORMA — app box (CloudV 2: 4 vCPU / 8 GB)
+#
+# Runs everything that faces a customer or holds a secret: Caddy, the storefront,
+# Medusa, Postgres, Valkey, Meilisearch, Umami, and the queue Redis the media
+# worker consumes from.
+#
+# The hostile-input box is separate: deploy/docker-compose.sandbox.yml.
+#
+# Memory ceilings are per-container so the kernel kills the offender, not the
+# neighbour. They are caps, not reservations: steady state is ~3.2 GiB, and the
+# caps total 3.76 GiB today — 4.2 GiB once Payload joins — which is 47–52% of
+# this box. That ratio is the point. cgroups do not arbitrate between containers,
+# so a set of caps that sums to the size of the machine just moves the kill back
+# to the host, which is the failure mode the caps exist to prevent. Keep the sum
+# under roughly 60% of RAM and leave the rest to the OS, page cache and builds.
+#
+#   forma up | forma deploy | forma status | forma logs
+#
+# Nothing but Caddy publishes a port.
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-restart: &default-restart unless-stopped
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: *default-restart
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      SITE_HOST: ${SITE_HOST:?set SITE_HOST in deploy/.env}
+      API_HOST: ${API_HOST:?set API_HOST in deploy/.env}
+      ANALYTICS_HOST: ${ANALYTICS_HOST:?set ANALYTICS_HOST in deploy/.env}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in deploy/.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      storefront:
+        condition: service_healthy
+      medusa:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    mem_limit: 80m
+    logging: *default-logging
+
+  postgres:
+    image: postgres:17-alpine
+    restart: *default-restart
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in deploy/.env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in deploy/.env}
+      UMAMI_DB: ${UMAMI_DB:-umami}
+      # UTC keeps timestamps comparable with the app's ISO strings.
+      TZ: UTC
+      PGTZ: UTC
+    command:
+      - postgres
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - work_mem=8MB
+      - -c
+      - maintenance_work_mem=64MB
+      - -c
+      - max_connections=100
+      - -c
+      - log_min_duration_statement=2000
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    mem_limit: 1200m
+    logging: *default-logging
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    restart: *default-restart
+    command: ["valkey-server", "--save", "60", "1", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - valkeydata:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+    mem_limit: 160m
+    logging: *default-logging
+
+  # BullMQ queue for the media worker. Separate instance with its own password,
+  # so a worker bug cannot touch workflow state. Published on the private IP only.
+  valkey-queue:
+    image: valkey/valkey:8-alpine
+    restart: *default-restart
+    command:
+      - valkey-server
+      - --requirepass
+      - ${QUEUE_REDIS_PASSWORD:?set QUEUE_REDIS_PASSWORD in deploy/.env}
+      - --appendonly
+      - "yes"
+      - --maxmemory
+      - 128mb
+      - --maxmemory-policy
+      - noeviction
+    ports:
+      - "${APP_PRIVATE_IP:?set APP_PRIVATE_IP in deploy/.env}:6379:6379"
+    volumes:
+      - valkeyqueuedata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli -a \"$${QUEUE_REDIS_PASSWORD}\" ping | grep -q PONG"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+    environment:
+      QUEUE_REDIS_PASSWORD: ${QUEUE_REDIS_PASSWORD}
+    mem_limit: 160m
+    logging: *default-logging
+
+  meilisearch:
+    image: getmeili/meilisearch:v1.10
+    restart: *default-restart
+    environment:
+      MEILI_ENV: production
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:?set MEILI_MASTER_KEY in deploy/.env}
+      MEILI_NO_ANALYTICS: "true"
+    volumes:
+      - meilidata:/meili_data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:7700/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    mem_limit: 400m
+    logging: *default-logging
+
+  medusa:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.medusa
+    image: forma/medusa:${RELEASE:-local}
+    restart: *default-restart
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      meilisearch:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      # Leave V8 room to GC above the working set but below the 900m cgroup
+      # ceiling, so a leak is collected instead of being SIGKILLed abruptly.
+      NODE_OPTIONS: "--enable-source-maps --max-old-space-size=640"
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      REDIS_URL: redis://valkey:6379
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in deploy/.env}
+      COOKIE_SECRET: ${COOKIE_SECRET:?set COOKIE_SECRET in deploy/.env}
+      STORE_CORS: ${STORE_CORS}
+      ADMIN_CORS: ${ADMIN_CORS}
+      AUTH_CORS: ${AUTH_CORS}
+      STRIPE_API_KEY: ${STRIPE_API_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      UPLOAD_INTENT_SECRET: ${UPLOAD_INTENT_SECRET:-}
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      RESEND_FROM: ${RESEND_FROM:-}
+      MEDIA_RESULT_KEYS: ${MEDIA_RESULT_KEYS:-}
+      R2_PRIVATE_ENDPOINT: ${R2_PRIVATE_ENDPOINT:-}
+      R2_PRIVATE_REGION: ${R2_PRIVATE_REGION:-auto}
+      R2_UPLOAD_STAGING_BUCKET: ${R2_UPLOAD_STAGING_BUCKET:-}
+      R2_UPLOAD_STAGING_ACCESS_KEY_ID: ${R2_UPLOAD_STAGING_ACCESS_KEY_ID:-}
+      R2_UPLOAD_STAGING_SECRET_ACCESS_KEY: ${R2_UPLOAD_STAGING_SECRET_ACCESS_KEY:-}
+      R2_UPLOAD_QUARANTINE_BUCKET: ${R2_UPLOAD_QUARANTINE_BUCKET:-}
+      R2_UPLOAD_QUARANTINE_ACCESS_KEY_ID: ${R2_UPLOAD_QUARANTINE_ACCESS_KEY_ID:-}
+      R2_UPLOAD_QUARANTINE_SECRET_ACCESS_KEY: ${R2_UPLOAD_QUARANTINE_SECRET_ACCESS_KEY:-}
+      R2_DOWNLOAD_SIGNER_ACCESS_KEY_ID: ${R2_DOWNLOAD_SIGNER_ACCESS_KEY_ID:-}
+      R2_DOWNLOAD_SIGNER_SECRET_ACCESS_KEY: ${R2_DOWNLOAD_SIGNER_SECRET_ACCESS_KEY:-}
+      R2_PUBLIC_URL: ${R2_PUBLIC_URL:-}
+      PORT: "9000"
+    expose:
+      - "9000"
+    healthcheck:
+      # 9000/health is Medusa's own liveness route.
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9000/health || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    mem_limit: 900m
+    logging: *default-logging
+
+  storefront:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.storefront
+      args:
+        # NEXT_PUBLIC_* is inlined by `next build`; changing one needs a rebuild.
+        NEXT_PUBLIC_MEDUSA_URL: ${NEXT_PUBLIC_MEDUSA_URL}
+        NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY: ${NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY:-}
+        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL}
+        NEXT_PUBLIC_ASSET_BASE_URL: ${NEXT_PUBLIC_ASSET_BASE_URL:-}
+        NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY:-}
+        NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${NEXT_PUBLIC_TURNSTILE_SITE_KEY:-}
+    image: forma/storefront:${RELEASE:-local}
+    restart: *default-restart
+    depends_on:
+      medusa:
+        condition: service_started
+    environment:
+      NODE_ENV: production
+      # Same reasoning as Medusa: cap the heap under the 700m ceiling so the
+      # garbage collector acts before the kernel does.
+      NODE_OPTIONS: "--max-old-space-size=512"
+      MEDUSA_BACKEND_URL: http://medusa:9000
+      MEDUSA_PUBLISHABLE_KEY: ${MEDUSA_PUBLISHABLE_KEY:-}
+      MEDUSA_SALES_CHANNEL_ID: ${MEDUSA_SALES_CHANNEL_ID:-}
+      NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL}
+      REVALIDATE_SECRET: ${REVALIDATE_SECRET:-}
+      EUR_TO_RON_DISPLAY_RATE: ${EUR_TO_RON_DISPLAY_RATE:-}
+      EUR_TO_RON_DISPLAY_RATE_DATE: ${EUR_TO_RON_DISPLAY_RATE_DATE:-}
+      MEILISEARCH_HOST: http://meilisearch:7700
+      MEILISEARCH_API_KEY: ${MEILISEARCH_API_KEY:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      PORT: "3000"
+      HOSTNAME: 0.0.0.0
+    expose:
+      - "3000"
+    healthcheck:
+      # /ro is the default locale's entry point; a 200 means the server renders.
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/ro >/dev/null || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    mem_limit: 700m
+    logging: *default-logging
+
+  umami:
+    image: docker.umami.is/umami-software/umami:latest
+    restart: *default-restart
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${UMAMI_DB:-umami}
+      APP_SECRET: ${UMAMI_APP_SECRET:?set UMAMI_APP_SECRET in deploy/.env}
+      DATABASE_TYPE: postgresql
+    expose:
+      - "3000"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/heartbeat >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 45s
+    mem_limit: 250m
+    logging: *default-logging
+
+  # One-shot schema migration. `forma deploy` runs this before restarting the API.
+  medusa-migrate:
+    profiles: ["tools"]
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.medusa
+    image: forma/medusa:${RELEASE:-local}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      REDIS_URL: redis://valkey:6379
+      JWT_SECRET: ${JWT_SECRET}
+      COOKIE_SECRET: ${COOKIE_SECRET}
+    command: ["pnpm", "--filter", "@forma/medusa", "exec", "medusa", "db:migrate"]
+    restart: "no"
+    logging: *default-logging
+
+volumes:
+  pgdata:
+  valkeydata:
+  valkeyqueuedata:
+  meilidata:
+  caddy_data:
+  caddy_config:

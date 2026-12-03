@@ -1,0 +1,43 @@
+# FORMA Medusa image.
+#
+# Build context is the repository root:
+#   docker build -f deploy/Dockerfile.medusa -t forma/medusa .
+#
+# Deliberately not a slim deploy: the runtime keeps the workspace as built, so
+# Medusa's module resolution, the Admin SPA in .medusa/admin and the custom
+# module migrations all behave exactly as they do locally. The image is ~2 GB;
+# that is the price of "no surprises", and disk is cheap next to a broken deploy.
+
+FROM node:24.22-alpine AS builder
+WORKDIR /repo
+RUN corepack enable
+
+# Dependency layer first: this is the slow step and it only changes on a lockfile edit.
+COPY pnpm-workspace.yaml pnpm-lock.yaml package.json tsconfig.base.json ./
+COPY packages/contracts/package.json ./packages/contracts/package.json
+COPY apps/medusa/package.json ./apps/medusa/package.json
+RUN pnpm install --frozen-lockfile --filter @forma/medusa... --filter @forma/contracts...
+
+COPY packages ./packages
+COPY apps/medusa ./apps/medusa
+RUN pnpm --filter @forma/contracts build \
+ && pnpm --filter @forma/medusa build
+
+FROM node:24.22-alpine AS runtime
+WORKDIR /repo
+RUN corepack enable \
+ && addgroup -g 10001 -S medusa \
+ && adduser -u 10001 -S medusa -G medusa
+
+COPY --from=builder --chown=10001:10001 /repo /repo
+
+ENV NODE_ENV=production \
+    NODE_OPTIONS=--enable-source-maps \
+    PORT=9000
+
+USER 10001:10001
+EXPOSE 9000
+
+# `medusa start` runs the build emitted into .medusa/server. Migrations are a
+# separate one-shot (compose service `medusa-migrate`), run by `forma deploy`.
+CMD ["pnpm", "--filter", "@forma/medusa", "exec", "medusa", "start"]

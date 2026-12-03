@@ -1,0 +1,47 @@
+# FORMA — edge. Three hostnames, three upstreams, automatic TLS.
+#
+# Cloudflare sits in front (proxied DNS). Keep SSL/TLS mode on "Full (strict)"
+# with an Origin CA certificate, or leave it on "Full" and let Caddy's
+# Let's Encrypt certificate validate — either works; "Flexible" does not,
+# because it would make the origin speak plain HTTP to Cloudflare and the
+# storefront's origin checks would see http.
+{
+	email {$ACME_EMAIL}
+	admin 127.0.0.1:2019
+	servers {
+		protocols h1 h2
+	}
+}
+
+{$SITE_HOST} {
+	encode zstd gzip
+	# A store that renders prices must not serve a cached document to the wrong
+	# visitor: let Cloudflare cache only /_next/static and images, and tell it
+	# not to cache HTML at all.
+	header {
+		Cache-Control "no-store, must-revalidate"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
+	reverse_proxy storefront:3000
+}
+
+{$API_HOST} {
+	encode zstd gzip
+	# Webhooks are Stripe's POSTs; never buffer or retry them here.
+	reverse_proxy medusa:9000 {
+		flush_interval -1
+		transport http {
+			read_timeout 120s
+		}
+	}
+}
+
+{$ANALYTICS_HOST} {
+	encode zstd gzip
+	# The tracker posts from the browser; keep it anonymous and cookie-free.
+	header {
+		Referrer-Policy "no-referrer"
+	}
+	reverse_proxy umami:3000
+}
