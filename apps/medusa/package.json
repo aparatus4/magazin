@@ -23,6 +23,7 @@
     "verify:staff-access": "medusa exec ./src/scripts/verify-staff-access.ts",
     "verify:quotes": "medusa exec ./src/scripts/verify-quotes.ts",
     "verify:quote-routes": "medusa exec ./src/scripts/verify-quote-routes.ts",
+    "verify:quote-result-sink": "medusa exec ./src/scripts/verify-quote-result-sink.ts",
     "staff-role:grant": "medusa exec ./src/scripts/grant-staff-role.ts",
     "start": "medusa start",
     "dev": "medusa develop",

@@ -18,7 +18,7 @@ import {
   quoteIdempotencyGuard,
   quoteRateLimitGuard,
 } from "../lib/security/middleware"
-import { QUOTE_FAILURE_BODY_LIMIT } from "@forma/contracts/quote"
+import { QUOTE_FAILURE_BODY_LIMIT, QUOTE_RESULT_BODY_LIMIT } from "@forma/contracts/quote"
 
 /**
  * Every customer commission endpoint — the collection POST and every nested
@@ -309,6 +309,25 @@ export const QUOTE_FAILURE_BODY_PARSER_ROUTES = [
   bodyParser: { sizeLimit: string; preserveRawBody?: boolean }
 }>
 
+/**
+ * The parser's analysis result.
+ *
+ * Same credential shape as the failure report and a different keyring; the cap
+ * is the V1 document plus envelope room. `preserveRawBody` is what lets the
+ * route verify the exact bytes the supervisor signed.
+ */
+export const QUOTE_RESULT_BODY_PARSER_ROUTES = [
+  {
+    matcher: /^\/internal\/custom\/quotes\/analysis-results(?:\/+)?$/i,
+    methods: ["POST"],
+    bodyParser: { sizeLimit: QUOTE_RESULT_BODY_LIMIT, preserveRawBody: true },
+  },
+] satisfies Array<{
+  matcher: RegExp
+  methods: ("POST" | "GET" | "PUT" | "PATCH" | "DELETE" | "OPTIONS" | "HEAD" | "ALL" | "USE")[]
+  bodyParser: { sizeLimit: string; preserveRawBody?: boolean }
+}>
+
 export default defineMiddlewares({
   routes: [
     ...COMMISSION_BODY_PARSER_ROUTES,
@@ -316,6 +335,7 @@ export default defineMiddlewares({
     ...MEDIA_RESULT_BODY_PARSER_ROUTES,
     ...QUOTE_BODY_PARSER_ROUTES,
     ...QUOTE_FAILURE_BODY_PARSER_ROUTES,
+    ...QUOTE_RESULT_BODY_PARSER_ROUTES,
     {
       matcher: COMMISSION_STORE_ROUTE_MATCHER,
       middlewares: [
