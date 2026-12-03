@@ -1,6 +1,7 @@
 import type { HttpTypes } from "@medusajs/types";
 import { connection } from "next/server";
 import { getTranslations } from "next-intl/server";
+import { reportPageView } from "@/lib/analytics/page-view";
 import { ProductCard } from "@/components/product/product-card";
 import {
   mapStoreProducts,
@@ -63,6 +64,13 @@ export async function CategoryResults({
         <p>{t("empty")}</p>
       </div>
     );
+  }
+
+  if (products.length > 0) {
+    await reportPageView({
+      name: "view_item_list",
+      data: { list_type: "category", list_handle: handle, item_count: products.length },
+    });
   }
 
   return (

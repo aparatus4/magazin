@@ -20,9 +20,9 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 
-let ANALYTICS_EVENTS;
+let ANALYTICS_FUNNELS;
 try {
-  ({ ANALYTICS_EVENTS } = require("@forma/contracts/analytics"));
+  ({ ANALYTICS_FUNNELS } = require("@forma/contracts/analytics"));
 } catch {
   console.error(
     "[umami] @forma/contracts is not built; run `pnpm --filter @forma/contracts build` first.",
@@ -35,8 +35,7 @@ const USERNAME = (process.env.UMAMI_ADMIN_USERNAME ?? "admin").trim();
 const PASSWORD = process.env.UMAMI_ADMIN_PASSWORD ?? "umami";
 const HOSTNAME = (process.env.UMAMI_HOSTNAME ?? "").trim().toLowerCase();
 const WEBSITE_NAME = (process.env.UMAMI_WEBSITE_NAME ?? "FORMA").trim();
-const REPORT_NAME = "Portrait Studio";
-const REPORT_DESCRIPTION = "Brief -> photos -> proof -> deposit -> approval -> balance";
+
 /** Minutes a visitor has to complete the next step; the six steps span weeks in reality, so this is generous on purpose. */
 const REPORT_WINDOW_MINUTES = 60 * 24 * 30;
 /** The range the report opens with; relative so a saved report never goes stale. */
@@ -113,8 +112,13 @@ const ensureWebsite = async () => {
   return { website: created, created: true };
 };
 
-const ensureFunnel = async (websiteId) => {
-  const steps = ANALYTICS_EVENTS.map((value) => ({ type: "event", value }));
+/**
+ * One funnel from the contract's own definition, in place when it already exists.
+ * A saved report needs `dateRange` in its parameters or the UI opens on "1 Issue"
+ * with an empty chart, so it is written here rather than clicked.
+ */
+const ensureFunnel = async (websiteId, funnel, existingReports) => {
+  const steps = funnel.steps.map((value) => ({ type: "event", value }));
   const parameters = {
     websiteId,
     steps,
@@ -122,30 +126,28 @@ const ensureFunnel = async (websiteId) => {
     dateRange: REPORT_DATE_RANGE,
   };
 
-  const list = await call("GET", `/api/reports?websiteId=${websiteId}&pageSize=100`);
-  const existing = (list?.data ?? []).find((report) => report.name === REPORT_NAME);
+  const existing = existingReports.find((report) => report.name === funnel.name);
 
   if (!existing) {
     const created = await call("POST", "/api/reports", {
       websiteId,
-      name: REPORT_NAME,
+      name: funnel.name,
       type: "funnel",
-      description: REPORT_DESCRIPTION,
+      description: funnel.description,
       parameters,
     });
     if (!created?.id) {
-      console.error("[umami] funnel creation answered no id.");
+      console.error(`[umami] funnel ${funnel.name} answered no id.`);
       process.exit(1);
     }
     return { id: created.id, created: true, steps: steps.length };
   }
 
-  // Update in place so the report follows the contract instead of drifting.
   await call("POST", `/api/reports/${existing.id}`, {
     websiteId,
-    name: REPORT_NAME,
+    name: funnel.name,
     type: "funnel",
-    description: REPORT_DESCRIPTION,
+    description: funnel.description,
     parameters,
   });
   return { id: existing.id, created: false, steps: steps.length };
@@ -154,15 +156,21 @@ const ensureFunnel = async (websiteId) => {
 const main = async () => {
   await login();
   const { website, created } = await ensureWebsite();
-  const funnel = await ensureFunnel(website.id);
+
+  const reports = await call("GET", `/api/reports?websiteId=${website.id}&pageSize=100`);
+  const existingReports = reports?.data ?? [];
 
   console.log(
     `[umami] website ${created ? "created" : "found"}: ${WEBSITE_NAME} (${HOSTNAME})`,
   );
-  console.log(
-    `[umami] funnel ${funnel.created ? "created" : "updated"}: ${REPORT_NAME}, ${funnel.steps} steps`,
-  );
-  console.log(`[umami] open it at ${BASE}/reports/${funnel.id}`);
+
+  for (const definition of ANALYTICS_FUNNELS) {
+    const funnel = await ensureFunnel(website.id, definition, existingReports);
+    console.log(
+      `[umami] funnel ${funnel.created ? "created" : "updated"}: ${definition.name}, ${funnel.steps} steps -> ${BASE}/reports/${funnel.id}`,
+    );
+  }
+
   console.log("");
   console.log(`UMAMI_WEBSITE_ID=${website.id}`);
 };

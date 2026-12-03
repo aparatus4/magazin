@@ -1,32 +1,95 @@
-# Portrait funnel analytics
+# Funnel analytics
 
-§9.6 item 2341, decision D-42: **Umami, self-hosted**, cookieless, on the app box.
-This note is the operator's half: what the six events are, who emits each, and
-what has to be created in Umami's own UI before a funnel can be read.
+§9.5 and §9.6 item 2341, decisions D-42 (Umami, self-hosted), D-44 (withdrawal
+detaches the id) and D-45 (page-level events are reported by the server). This
+note is the operator's half: which events exist, who emits each, and what has to
+exist in Umami before either funnel can be read.
 
-## The six events
+## The events
 
 Only these names exist. The allowlist lives in
 `packages/contracts/src/analytics.ts` and is enforced in three places: the
 browser tracker, the storefront's beacon route and Medusa's sender.
 
+### Portrait Studio
+
 | event | emitted by | properties |
 | --- | --- | --- |
 | `portrait_start` | browser, after the brief is accepted | `subject_type`, `style_key`, `size_key`, `finish_key`, `plinth_key` |
 | `portrait_photo_upload` | browser, after a batch finalizes | `photo_count` |
-| `portrait_proof_view` | browser, when the commission page shows a proof | `proof_revision` |
+| `portrait_proof_view` | storefront server, when the commission page shows a proof | `proof_revision` |
 | `portrait_proof_approved` | Medusa, on `proof_sent > approved` | `proof_revision` |
-| `portrait_deposit` | Medusa, on the first deposit capture | `charge_id` |
-| `portrait_balance_paid` | Medusa, on the first balance capture | `charge_id` |
+| `portrait_deposit` | Medusa, on the first deposit capture | — |
+| `portrait_balance_paid` | Medusa, on the first balance capture | — |
+
+### Shop
+
+| event | emitted by | properties |
+| --- | --- | --- |
+| `view_item_list` | storefront server, when a list renders with items | `list_type` (`shop`/`category`/`collection`/`subcategory`), `list_handle`, `item_count` |
+| `view_item` | storefront server, on a product page | `product_handle` |
+| `add_to_cart` | storefront server action, after the line lands | `product_handle`, `quantity` |
+| `begin_checkout` | storefront server, when checkout renders with a bag | `item_count` |
+| `purchase` | Medusa, on `order.placed` | `order_id` |
+| `search` | storefront server, when a query returns hits | `result_count` |
+| `search_no_results` | storefront server, when a query returns none | `result_count` (`0`) |
 
 Nothing else may ride an event: no gift note, filename, page URL, signed URL,
-amount, commission id or customer id. A property outside the allowlist is a
-`400` from the route, not a dropped field.
+amount, charge id, commission id, customer id or search term. A property outside
+the allowlist is a `400` from the route, never a silently dropped field.
 
-Why the split: the browser reports what only the browser saw; the three payment
-and approval steps are recorded server-side because the customer may have closed
-the tab. The deposit and balance are reported from the capture (the one claim the
-CAS lets a caller win), so a webhook redelivery cannot double-count a payment.
+The payment events carry no identifier at all. A Stripe charge id is a payment
+identifier and does not belong in an analytics tool; the once-only guarantee
+comes from the CAS claim that decides whether the capture is the first, not from
+a value in the payload.
+
+## Who reports what, and why
+
+The split is by knowledge, not by fashion:
+
+- **The browser** reports only what only it saw — a brief accepted, a batch of
+  photos finished.
+- **The storefront server** reports the pages it served: a list, a product, the
+  bag-to-checkout step, a search. These were first written as a client component
+  and moved (D-45): the shop, category, collection and product bodies are
+  streamed inside `<Suspense>`, and client components inside those segments do
+  not mount their effects in this app — measured, not assumed. A failed
+  hydration must not delete a whole funnel.
+- **Medusa** reports anything that must survive a closed tab: the approval, the
+  two payments, and the purchase.
+
+Server-reported page views are gated on the same consent cookie, skip RSC
+prefetch renders, and POST inside `after()` so a slow collector never delays a
+page. A page that reports a visit is per-visit: `reportPageView` calls
+`connection()` first, so such a route can never be prerendered.
+
+One navigation is one look even though the server renders the route twice in
+`next dev` (two renders, byte-identical headers, ~250 ms apart). A one-minute,
+bounded in-process memo collapses that pair; a real reload a minute later is a
+new look and counts again.
+
+## Attribution and the purchase
+
+The anonymous id rides the brief (`analytics_id`) so Medusa's commission events
+join the same visitor's portrait funnel.
+
+For the shop it rides the **cart**: the storefront writes `analytics_id` into
+`cart.metadata` at the address step, and Medusa copies cart metadata onto the
+order at completion. `order.placed` is then read from `order.metadata` — a cart
+that completes once cannot be reported twice by a refresh, and a client cannot
+invent a purchase.
+
+Two orders are deliberately not counted as shop purchases:
+
+- the **commission-charge carts** (portrait deposit and balance), which carry
+  `commission_id` in their metadata and whose own events already report them;
+- any order whose visitor never consented — no id, nothing to attribute.
+
+Redelivery is the remaining risk: Medusa's bus is at-least-once, so the
+subscriber claims `forma:analytics:purchase:<order_id>` in Redis with `SET NX EX
+30d` before sending. A replay finds the key and stays silent; if Redis cannot
+answer, the event is sent anyway — a visible duplicate is correctable, a missing
+sale is not.
 
 ## Consent
 
@@ -46,16 +109,16 @@ because a visitor's "off" must never depend on the network. Server-side events
 for a commission created after the detach simply have no id and are dropped.
 
 The anonymous id is 32 hex characters minted from `crypto.getRandomValues` at the
-moment of consent. It rides the brief (`analytics_id`) so Medusa's server-side
-events join the same visitor's funnel. It is never projected by a DTO, never
-rendered in Admin, and never accepted as a query parameter.
+moment of consent. It is never projected by a DTO, never rendered in Admin, and
+never accepted as a query parameter.
 
 ## Transport
 
 ```
 browser ──POST /api/analytics/events──▶ storefront (validate, allowlist)
                                           └─POST UMAMI_URL/api/send──▶ umami
-Medusa  ──POST UMAMI_URL/api/send (server-side capture/approval events)
+storefront server (page views, cart) ─────POST UMAMI_URL/api/send──▶ umami
+Medusa (payment, approval, purchase) ─────POST UMAMI_URL/api/send──▶ umami
 ```
 
 The browser never reaches the collector: no third-party origin, no CORS surface,
@@ -71,7 +134,7 @@ body.
    `UMAMI_WEBSITE_ID`. The Caddy vhost is `ANALYTICS_HOST`; the compose file
    already passes `http://umami:3000` to both the storefront and Medusa as
    `UMAMI_URL`.
-2. Bring the stack up, then create the website and the funnel with one command —
+2. Bring the stack up, then create the website and the funnels with one command —
    it logs in, creates what is missing, and prints the id to paste into
    `deploy/.env`:
 
@@ -83,11 +146,11 @@ body.
    # ... UMAMI_WEBSITE_ID=<uuid>
    ```
 
-   Re-run it whenever the contract gains an event: it updates the "Portrait
-   Studio" report in place, so the funnel follows `ANALYTICS_EVENTS` instead of
-   drifting from it. The report is saved with a 7-day default range and a 30-day
-   step window (the six steps really do span weeks); the window is minutes in
-   Umami's API.
+   Re-run it whenever the contract gains an event: it updates each report in
+   place from `ANALYTICS_FUNNELS`, so the funnels follow the contract instead of
+   drifting from it. Every report is saved with a 7-day default range and a
+   30-day step window (the portrait steps really do span weeks); the window is
+   minutes in Umami's API.
 3. Restart the storefront and Medusa (`forma up`) so they pick the id up.
 
 Until the id is set the routes stay silent by design: `verify:env` reports a
@@ -112,17 +175,19 @@ The first boot seeds `admin` / `umami`; change it immediately on anything that
 is not a throwaway. `pnpm dev` is enough — a production build is not needed to
 create a website or read a funnel.
 
-**One pitfall this found:** `/api/send` answers `200 {"beep":"boop"}` to a
+**Two pitfalls this found.** `/api/send` answers `200 {"beep":"boop"}` to a
 request whose `User-Agent` its bot list matches, and drops the event silently —
-`isbot` flags "FORMA storefront beacon" and "FORMA medusa". Both senders are
-fixed: the storefront forwards the visitor's own agent (honest, and it keeps the
-device class right), and Medusa sends a browser-shaped agent that names itself.
+`isbot` flags `HeadlessChrome`, so a headless test browser sends nothing unless
+its agent is overridden (CDP `Network.setUserAgentOverride`). And a saved report
+without a `parameters.dateRange` opens on "1 Issue" with an empty chart; the
+bootstrap writes the range so nobody has to click it.
+
 A funnel that silently stays empty is the failure this costs you an afternoon to
-find.
+find: check `website_event` before believing a green HTTP status.
 
 ## What is proven, and what is not
 
-Proven here (2026-12-03): the contract's allowlist and dedupe rules; the consent
+Proven here (2026-12-03): the contract's allowlists and dedupe rules; the consent
 gate's cookie arithmetic and the "no grant ⇒ no id" rule; the control in a real
 browser (grant mints a 32-hex id, withdraw clears both cookies); the beacon route
 end to end against a stub collector — the forwarded body is exactly
@@ -133,17 +198,27 @@ refused with their own marker; Medusa's mapping and sender against a stubbed
 unauthenticated, `cleared: 2` for one owner, another owner's row untouched,
 repeat `0`); and the module migration on the live database.
 
-**Against a real Umami v2.20.2** (local stand-in, one website, one funnel): the
-six events written through the two real transports — the browser path via
-`/api/analytics/events` for start/upload/proof-view, and `sendFunnelEvent` from
-Medusa for deposit/approval/balance — landed as six `website_event` rows with
-`hostname=localhost:3000`, `url_path=/`, and the same session; the saved
-"Portrait Studio" funnel then reported **1 visitor at every one of the six steps
-(100%)** in the UI, and `pnpm --filter @forma/storefront umami:bootstrap`
-created the website and report idempotently (a second run updated the report in
-place and printed the same id).
+**Against a real Umami v2.20.2** (local stand-in, one website, two funnels), all
+thirteen events have been written through the real paths and read back from
+`website_event`:
 
-Not yet: a browser run of the three client events from a real commission (it
-needs a signed-in customer past the 24-hour Turnstile window; the beacon path
-itself is proven above), and the box itself — Umami on the PidginHost VM with
-the real hostname and its own database, which the same bootstrap command sets up.
+- portrait: start, upload, proof view, deposit, approval and balance, from the
+  browser path and from `sendFunnelEvent`;
+- shop: `view_item_list` for a category and for the shop, `view_item` for a
+  product, `add_to_cart` from the cart Server Action (handle and quantity),
+  `begin_checkout` from the checkout page, and `search` — each with the expected
+  properties and none besides;
+- `purchase`: a real order placed through the Store API with `analytics_id` in
+  the cart metadata. The subscriber read the id off the order, claimed the
+  ledger and sent `{order_id}`; re-emitting `order.placed` for the same order
+  produced **no second row**.
+
+`pnpm --filter @forma/storefront umami:bootstrap` created both reports
+idempotently (a second run updated them in place and printed the same ids), and
+the "Portrait Studio" funnel reported 1 visitor at all six steps.
+
+Not yet: the box itself — Umami on the PidginHost VM with the real hostname and
+its own database, which the same bootstrap command sets up; a purchase through
+the Stripe checkout UI (the API path above is the same order lifecycle, but the
+card flow itself was not driven); and the `purchase` replay guard under real bus
+pressure, as opposed to a manual re-emit.

@@ -1,6 +1,7 @@
 import { notFound, unstable_rethrow } from "next/navigation";
 import { connection } from "next/server";
 import { getTranslations } from "next-intl/server";
+import { reportPageView } from "@/lib/analytics/page-view";
 import { ProductCard } from "@/components/product/product-card";
 import { mapStoreProducts, type CatalogProduct } from "@/lib/medusa/mappers/product";
 import {
@@ -59,6 +60,13 @@ export async function CollectionResults({
         <p>{t("emptyProducts")}</p>
       </div>
     );
+  }
+
+  if (products.length > 0) {
+    await reportPageView({
+      name: "view_item_list",
+      data: { list_type: "collection", list_handle: handle, item_count: products.length },
+    });
   }
 
   return (

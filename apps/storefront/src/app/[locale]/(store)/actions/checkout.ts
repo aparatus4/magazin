@@ -1,9 +1,11 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { hasLocale } from "next-intl";
 import { routing } from "@/i18n/routing";
+import { readAnalyticsState } from "@/lib/analytics/consent";
 import { CartError } from "@/lib/cart/policy";
 import {
   CHECKOUT_QUERY_KEY,
@@ -73,7 +75,18 @@ export async function saveCheckoutAddressAction(formData: FormData): Promise<voi
   }
 
   try {
-    await saveCheckoutAddress(parsed.data);
+    // The anonymous funnel id rides the cart into the order, so the purchase
+    // event can still be attributed to this visitor (§9.5). Absent without
+    // consent, which is the default.
+    const cookieHeader = (await cookies())
+      .getAll()
+      .map((cookie) => `${cookie.name}=${cookie.value}`)
+      .join("; ");
+    const analytics = readAnalyticsState(cookieHeader);
+
+    await saveCheckoutAddress(parsed.data, {
+      analyticsId: analytics.consent === "granted" ? analytics.id : null,
+    });
   } catch (error) {
     if (!(error instanceof CheckoutError) && !(error instanceof CartError)) {
       console.error(

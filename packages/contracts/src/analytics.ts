@@ -22,12 +22,23 @@ import { z } from "zod"
  */
 
 export const ANALYTICS_EVENTS = [
+  // Portrait Studio (§9.6 item 2341).
   "portrait_start",
   "portrait_photo_upload",
   "portrait_proof_view",
   "portrait_proof_approved",
   "portrait_deposit",
   "portrait_balance_paid",
+  // The shop funnel (§9.5 "consent-gated analytics", §6.7).
+  "view_item_list",
+  "view_item",
+  "add_to_cart",
+  "begin_checkout",
+  "purchase",
+  // Search: a term is free text and never leaves the site, so these carry a
+  // count and nothing else.
+  "search",
+  "search_no_results",
 ] as const
 
 export type AnalyticsEvent = (typeof ANALYTICS_EVENTS)[number]
@@ -51,18 +62,58 @@ export const ANONYMOUS_ANALYTICS_ID_MAX_LENGTH = 50
  * What each event may say about itself.
  *
  * `portrait_start` may size the funnel by the brief's own option keys (they are
- * public catalogue vocabulary, not customer text). The payment events carry the
- * charge id as a dedupe value and nothing about the amount: revenue is Medusa's
- * record, not the analytics tool's.
+ * public catalogue vocabulary, not customer text). The payment events carry no
+ * identifier at all: §9.5 forbids payment identifiers in analytics, and the
+ * once-only guarantee lives where the claim does (`already_claimed`), so nothing
+ * is lost by omitting it. `purchase` carries the order id because §9.5 names it
+ * as the dedupe key.
  */
 export const ANALYTICS_EVENT_PROPERTIES: Record<AnalyticsEvent, readonly string[]> = {
   portrait_start: ["subject_type", "style_key", "size_key", "finish_key", "plinth_key"],
   portrait_photo_upload: ["photo_count"],
   portrait_proof_view: ["proof_revision"],
   portrait_proof_approved: ["proof_revision"],
-  portrait_deposit: ["charge_id"],
-  portrait_balance_paid: ["charge_id"],
+  portrait_deposit: [],
+  portrait_balance_paid: [],
+  // The list's own handle is public catalogue vocabulary; a count sizes it.
+  view_item_list: ["list_type", "list_handle", "item_count"],
+  view_item: ["product_handle"],
+  add_to_cart: ["product_handle", "quantity"],
+  begin_checkout: ["item_count"],
+  purchase: ["order_id"],
+  search: ["result_count"],
+  search_no_results: ["result_count"],
 }
+
+/**
+ * The funnels the bootstrap script creates, in step order.
+ *
+ * Defined here rather than in the script so a new event cannot be added to the
+ * contract and forgotten in the reports: `umami:bootstrap` reads this list.
+ */
+export const ANALYTICS_FUNNELS = [
+  {
+    name: "Portrait Studio",
+    description: "Brief -> photos -> proof -> deposit -> approval -> balance",
+    steps: [
+      "portrait_start",
+      "portrait_photo_upload",
+      "portrait_proof_view",
+      "portrait_deposit",
+      "portrait_proof_approved",
+      "portrait_balance_paid",
+    ],
+  },
+  {
+    name: "Shop",
+    description: "Product -> bag -> checkout -> purchase",
+    steps: ["view_item", "add_to_cart", "begin_checkout", "purchase"],
+  },
+] as const satisfies readonly {
+  name: string
+  description: string
+  steps: readonly AnalyticsEvent[]
+}[]
 
 /** Bounded so one event cannot become a data dump. */
 export const ANALYTICS_MAX_PROPERTIES = 5
@@ -167,18 +218,24 @@ export function validateAnalyticsEvent(input: unknown): AnalyticsEventVerdict {
 /**
  * The session-dedupe key for one event.
  *
- * A funnel counts arrivals, so the same payment must not be reported twice when
- * a page remounts or an event source retries. The subject is the one identity
- * the event is about (`charge_id`, else `proof_revision`, else the event name
- * alone); two events with different subjects are genuinely different steps.
+ * A funnel counts arrivals, so the same step must not be reported twice when a
+ * page remounts or an event source retries. The subject is the identity the step
+ * is about: an order for a purchase, a proof revision for a proof, the product
+ * for a product step, the list for a listing. Two events with different subjects
+ * are genuinely different steps, and an event with no subject is once per
+ * session.
  */
 export function analyticsDedupeKey(event: AnalyticsEventPayload): string {
   const data = event.data ?? {}
   const subject =
-    typeof data.charge_id === "string"
-      ? data.charge_id
+    typeof data.order_id === "string"
+      ? data.order_id
       : typeof data.proof_revision === "number"
         ? String(data.proof_revision)
-        : ""
+        : typeof data.product_handle === "string"
+          ? data.product_handle
+          : typeof data.list_handle === "string"
+            ? data.list_handle
+            : ""
   return `${event.name}:${subject}`
 }

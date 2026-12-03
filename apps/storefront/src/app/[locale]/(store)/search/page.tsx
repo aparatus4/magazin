@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { getTranslations } from "next-intl/server";
+import { reportPageView } from "@/lib/analytics/page-view";
 import { ProductCard } from "@/components/product/product-card";
 import { SearchForm } from "@/components/search/search-form";
 import { SearchPagination } from "@/components/search/search-pagination";
@@ -111,6 +112,24 @@ export default async function SearchPage({
   const showResults = !failed && !searchIsEmpty(query) && products.length > 0;
   const showNoResults = !failed && !searchIsEmpty(query) && products.length === 0;
   const beyondEnd = showNoResults && query.page > 1 && total > 0;
+
+  /**
+   * Search is measured by its outcome, never by its term (§9.5): a query string
+   * is free text, so `result_count` is the only property either event carries.
+   * A paged-past-the-end URL is neither a hit nor a miss, so it reports nothing.
+   */
+  const searchOutcome =
+    searchIsEmpty(query) || failed
+      ? null
+      : products.length > 0
+        ? { name: "search" as const, data: { result_count: Math.min(total, 1_000_000) } }
+        : beyondEnd
+          ? null
+          : { name: "search_no_results" as const, data: { result_count: 0 } };
+
+  if (searchOutcome) {
+    await reportPageView({ name: searchOutcome.name, data: searchOutcome.data });
+  }
 
   return (
     <>

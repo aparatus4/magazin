@@ -3,7 +3,7 @@ import { getTranslations } from "next-intl/server";
 import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
 import { CommissionCheckout } from "@/components/portrait/commission-checkout";
-import { TrackEvent } from "@/components/analytics/track-event";
+import { reportPageView } from "@/lib/analytics/page-view";
 import { CommissionSummary } from "@/components/portrait/commission-summary";
 import { CommissionTimeline } from "@/components/portrait/commission-timeline";
 import { PhotoUploader } from "@/components/portrait/photo-uploader";
@@ -137,6 +137,16 @@ export default async function CommissionDetailPage({
     retry: t("payRetry"),
   };
 
+  // The funnel's proof step (§9.6 item 2341). Reported by the server that
+  // rendered the proof: the revision only, never the image, and only if this
+  // visitor consented.
+  if (proofPreviewPath(commission)) {
+    await reportPageView({
+      name: "portrait_proof_view",
+      data: { proof_revision: commission.proof_revision },
+    });
+  }
+
   return (
     <>
       <PageHero
@@ -204,16 +214,6 @@ export default async function CommissionDetailPage({
             locale={locale}
             previewUrl={proofPreviewPath(commission)}
           />
-
-          {/* The funnel's proof step (§9.6 item 2341). A client boundary because
-              the view happens in the browser; it sends the revision only, and
-              only if this visitor consented. */}
-          {proofPreviewPath(commission) ? (
-            <TrackEvent
-              name="portrait_proof_view"
-              data={{ proof_revision: commission.proof_revision }}
-            />
-          ) : null}
 
           {actions.canUploadPhotos ? (
             <section

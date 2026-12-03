@@ -3,6 +3,11 @@ import {
   funnelEventForCapture,
   funnelEventForStatusChange,
 } from "../policy"
+import {
+  PURCHASE_LEDGER_TTL_SECONDS,
+  decidePurchase,
+  purchaseLedgerKeyFor,
+} from "../purchase-policy"
 import { readAnalyticsConfig, sendFunnelEvent } from "../umami"
 
 /**
@@ -21,20 +26,17 @@ import { readAnalyticsConfig, sendFunnelEvent } from "../umami"
 const ID = "0123456789abcdef0123456789abcdef"
 
 describe("funnelEventForCapture", () => {
-  test("reports the deposit and the balance from the first claim", () => {
-    expect(
-      funnelEventForCapture({ purpose: "deposit", charge_id: "ch_1", first_claim: true }),
-    ).toEqual({ event: "portrait_deposit", data: { charge_id: "ch_1" } })
-
-    expect(
-      funnelEventForCapture({ purpose: "balance", charge_id: "ch_2", first_claim: true }),
-    ).toEqual({ event: "portrait_balance_paid", data: { charge_id: "ch_2" } })
+  test("reports the deposit and the balance from the first claim, with no property", () => {
+    expect(funnelEventForCapture({ purpose: "deposit", first_claim: true })).toEqual({
+      event: "portrait_deposit",
+    })
+    expect(funnelEventForCapture({ purpose: "balance", first_claim: true })).toEqual({
+      event: "portrait_balance_paid",
+    })
   })
 
   test("a replayed claim is not a second payment", () => {
-    expect(
-      funnelEventForCapture({ purpose: "deposit", charge_id: "ch_1", first_claim: false }),
-    ).toBeNull()
+    expect(funnelEventForCapture({ purpose: "deposit", first_claim: false })).toBeNull()
   })
 })
 
@@ -141,7 +143,7 @@ describe("sendFunnelEvent", () => {
 
     const result = await sendFunnelEvent({
       id: ID,
-      funnel: { event: "portrait_deposit", data: { charge_id: "ch_1" } },
+      funnel: { event: "portrait_deposit" },
       config,
     })
 
@@ -156,7 +158,6 @@ describe("sendFunnelEvent", () => {
         url: "/",
         name: "portrait_deposit",
         id: ID,
-        data: { charge_id: "ch_1" },
       },
     })
   })
@@ -204,5 +205,51 @@ describe("sendFunnelEvent", () => {
 
   test("the event name constant is the one the workflow emits", () => {
     expect(COMMISSION_PAYMENT_CAPTURED_EVENT).toBe("commission.payment_captured")
+  })
+})
+
+describe("decidePurchase", () => {
+  const analyticsId = "0123456789abcdef0123456789abcdef"
+
+  test("reports a consented shop order with the order id", () => {
+    expect(decidePurchase({ orderId: "order_01HABC", metadata: { analytics_id: analyticsId } })).toEqual({
+      send: true,
+      orderId: "order_01HABC",
+      analyticsId,
+    })
+  })
+
+  test("never counts a commission-charge cart as a shop purchase", () => {
+    expect(
+      decidePurchase({
+        orderId: "order_01HABC",
+        metadata: { commission_id: "01M8SZEM", analytics_id: analyticsId },
+      }),
+    ).toEqual({ send: false, reason: "internal-charge" })
+  })
+
+  test("sends nothing without a consenting visitor", () => {
+    for (const metadata of [null, undefined, {}, { analytics_id: "not-an-id" }, "x", []]) {
+      expect(decidePurchase({ orderId: "order_01HABC", metadata })).toEqual({
+        send: false,
+        reason: "no-consent",
+      })
+    }
+  })
+
+  test("refuses an id that is not an order id", () => {
+    expect(decidePurchase({ orderId: "", metadata: { analytics_id: analyticsId } })).toEqual({
+      send: false,
+      reason: "not-an-order",
+    })
+    expect(decidePurchase({ orderId: 42, metadata: { analytics_id: analyticsId } })).toEqual({
+      send: false,
+      reason: "not-an-order",
+    })
+  })
+
+  test("the ledger key is namespaced and bounded", () => {
+    expect(purchaseLedgerKeyFor("order_01HABC")).toBe("purchase:order_01HABC")
+    expect(PURCHASE_LEDGER_TTL_SECONDS).toBe(30 * 24 * 60 * 60)
   })
 })

@@ -2,6 +2,7 @@ import { unstable_rethrow } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { getTranslations } from "next-intl/server";
+import { reportPageView } from "@/lib/analytics/page-view";
 import { ProductCard } from "@/components/product/product-card";
 import { ShopFilters } from "@/components/shop/shop-filters";
 import { ShopPagination } from "@/components/shop/shop-pagination";
@@ -117,6 +118,14 @@ export async function ShopResults({
       : hasFilters
         ? t("emptyFiltered")
         : t("empty");
+
+  // The list step (§9.5): the filter is a URL, so only its size is sent.
+  if (products.length > 0) {
+    await reportPageView({
+      name: "view_item_list",
+      data: { list_type: "shop", item_count: products.length },
+    });
+  }
 
   return (
     <>

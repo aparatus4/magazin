@@ -160,18 +160,21 @@ describe("prepareAnalyticsEvent", () => {
     assert.equal(prepareAnalyticsEvent({ name: "portrait_start", id: "abc" }).reason, "bad_id");
   });
 
-  test("a payment event dedupes on the charge, so two payments are two steps", () => {
-    const first = prepareAnalyticsEvent({
+  test("a payment carries no identifier, and each purpose is its own step", () => {
+    const deposit = prepareAnalyticsEvent({ name: "portrait_deposit", id: ID });
+    const balance = prepareAnalyticsEvent({ name: "portrait_balance_paid", id: ID });
+
+    assert.equal(deposit.ok && balance.ok, true);
+    assert.equal(deposit.body.data, undefined);
+    assert.notEqual(deposit.dedupeKey, balance.dedupeKey);
+
+    // §9.5: a payment id is not analytics. It is refused, never silently dropped.
+    const withCharge = prepareAnalyticsEvent({
       name: "portrait_deposit",
       id: ID,
       data: { charge_id: "ch_1" },
     });
-    const second = prepareAnalyticsEvent({
-      name: "portrait_balance_paid",
-      id: ID,
-      data: { charge_id: "ch_2" },
-    });
-    assert.equal(first.ok && second.ok, true);
-    assert.notEqual(first.dedupeKey, second.dedupeKey);
+    assert.equal(withCharge.ok, false);
+    assert.equal(withCharge.reason, "property_not_allowed");
   });
 });

@@ -16,6 +16,7 @@ const { test, describe } = require("node:test")
 const {
   ANALYTICS_EVENTS,
   ANALYTICS_EVENT_PROPERTIES,
+  ANALYTICS_FUNNELS,
   ANALYTICS_MAX_PROPERTIES,
   ANONYMOUS_ANALYTICS_ID_PATTERN,
   analyticsDedupeKey,
@@ -25,7 +26,7 @@ const {
 const ID = "0123456789abcdef0123456789abcdef"
 
 describe("the event set", () => {
-  test("is exactly the six events D-42 names, in funnel order", () => {
+  test("is the portrait funnel, then the shop funnel and search, and nothing else", () => {
     assert.deepEqual([...ANALYTICS_EVENTS], [
       "portrait_start",
       "portrait_photo_upload",
@@ -33,7 +34,24 @@ describe("the event set", () => {
       "portrait_proof_approved",
       "portrait_deposit",
       "portrait_balance_paid",
+      "view_item_list",
+      "view_item",
+      "add_to_cart",
+      "begin_checkout",
+      "purchase",
+      "search",
+      "search_no_results",
     ])
+  })
+
+  test("every funnel step is a real event, and the two funnels are complete", () => {
+    for (const funnel of ANALYTICS_FUNNELS) {
+      assert.ok(funnel.steps.length >= 2, `${funnel.name} needs at least two steps`)
+      for (const step of funnel.steps) {
+        assert.ok(ANALYTICS_EVENTS.includes(step), `${funnel.name} names ${step}, which is not an event`)
+      }
+    }
+    assert.deepEqual(ANALYTICS_FUNNELS.map((f) => f.name), ["Portrait Studio", "Shop"])
   })
 
   test("every event declares a property allowlist and nothing declares an unknown event", () => {
@@ -127,27 +145,97 @@ describe("validateAnalyticsEvent", () => {
     )
   })
 
-  test("keeps the payment events to a dedupe value", () => {
+  test("the payment events carry no identifier at all (§9.5 forbids payment identifiers)", () => {
+    for (const name of ["portrait_deposit", "portrait_balance_paid"]) {
+      assert.equal(validateAnalyticsEvent({ name, id: ID }).ok, true)
+      assert.equal(
+        validateAnalyticsEvent({ name, id: ID, data: { charge_id: "ch_01HABC" } }).reason,
+        "property_not_allowed",
+      )
+    }
+  })
+
+  test("the shop steps carry catalogue vocabulary and counts", () => {
     assert.equal(
-      validateAnalyticsEvent({ name: "portrait_deposit", id: ID, data: { charge_id: "ch_01HABC" } }).ok,
+      validateAnalyticsEvent({
+        name: "view_item",
+        id: ID,
+        data: { product_handle: "forma-bust-marble" },
+      }).ok,
       true,
     )
     assert.equal(
-      validateAnalyticsEvent({ name: "portrait_balance_paid", id: ID, data: { proof_revision: 2 } }).ok,
-      false,
+      validateAnalyticsEvent({
+        name: "add_to_cart",
+        id: ID,
+        data: { product_handle: "forma-bust-marble", quantity: 2 },
+      }).ok,
+      true,
+    )
+    assert.equal(
+      validateAnalyticsEvent({
+        name: "view_item_list",
+        id: ID,
+        data: { list_type: "category", list_handle: "personalised", item_count: 6 },
+      }).ok,
+      true,
+    )
+    assert.equal(
+      validateAnalyticsEvent({ name: "begin_checkout", id: ID, data: { item_count: 2 } }).ok,
+      true,
+    )
+  })
+
+  test("purchase is deduped by order id and cannot carry an amount", () => {
+    assert.equal(
+      validateAnalyticsEvent({ name: "purchase", id: ID, data: { order_id: "order_01HABC" } }).ok,
+      true,
+    )
+    assert.equal(
+      validateAnalyticsEvent({
+        name: "purchase",
+        id: ID,
+        data: { order_id: "order_01HABC", total_minor: 42000 },
+      }).reason,
+      "property_not_allowed",
+    )
+  })
+
+  test("a search term is free text and is refused by name", () => {
+    assert.equal(
+      validateAnalyticsEvent({ name: "search", id: ID, data: { result_count: 12 } }).ok,
+      true,
+    )
+    assert.equal(
+      validateAnalyticsEvent({ name: "search", id: ID, data: { query: "portret bunică" } }).reason,
+      "property_not_allowed",
+    )
+    assert.equal(
+      validateAnalyticsEvent({ name: "search_no_results", id: ID, data: { result_count: 0 } }).ok,
+      true,
     )
   })
 })
 
 describe("analyticsDedupeKey", () => {
   test("separates two payments and two proof revisions", () => {
-    const deposit = { name: "portrait_deposit", id: ID, data: { charge_id: "ch_1" } }
-    const balance = { name: "portrait_balance_paid", id: ID, data: { charge_id: "ch_2" } }
+    const deposit = { name: "portrait_deposit", id: ID }
+    const balance = { name: "portrait_balance_paid", id: ID }
     assert.notEqual(analyticsDedupeKey(deposit), analyticsDedupeKey(balance))
 
     const proofOne = { name: "portrait_proof_view", id: ID, data: { proof_revision: 1 } }
     const proofTwo = { name: "portrait_proof_view", id: ID, data: { proof_revision: 2 } }
     assert.notEqual(analyticsDedupeKey(proofOne), analyticsDedupeKey(proofTwo))
+  })
+
+  test("separates two orders, and two products in one list", () => {
+    const first = { name: "purchase", id: ID, data: { order_id: "order_1" } }
+    const second = { name: "purchase", id: ID, data: { order_id: "order_2" } }
+    assert.notEqual(analyticsDedupeKey(first), analyticsDedupeKey(second))
+
+    const bust = { name: "view_item", id: ID, data: { product_handle: "bust" } }
+    const vase = { name: "view_item", id: ID, data: { product_handle: "vase" } }
+    assert.notEqual(analyticsDedupeKey(bust), analyticsDedupeKey(vase))
   })
 
   test("gives a property-less event one key per session", () => {

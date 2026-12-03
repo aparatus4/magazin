@@ -30,10 +30,13 @@ const INITIAL_STATE: CartActionState = { status: "idle" };
  */
 export function AddToCartForm({
   locale,
+  productHandle,
   variants,
   labels,
 }: {
   locale: string;
+  /** The product page's own slug, for the funnel's `add_to_cart` step. */
+  productHandle: string;
   variants: AddToCartVariant[];
   labels: AddToCartLabels;
 }) {
@@ -70,6 +73,7 @@ export function AddToCartForm({
       )}
 
       <input type="hidden" name="locale" value={locale} />
+      <input type="hidden" name="productHandle" value={productHandle} />
       <input type="hidden" name="quantity" value="1" />
       {requestKey ? (
         <input type="hidden" name={IDEMPOTENCY_FIELD} value={requestKey} />

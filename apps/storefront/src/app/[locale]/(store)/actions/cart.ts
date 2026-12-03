@@ -1,10 +1,14 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 import { hasLocale } from "next-intl";
 import { z } from "zod";
 import { routing } from "@/i18n/routing";
+import { readAnalyticsState } from "@/lib/analytics/consent";
+import { sendAnalyticsEvent } from "@/lib/analytics/server";
 import { addLineItem, removeLineItem, updateLineItem } from "@/lib/cart/mutate-cart";
 import {
   CartError,
@@ -29,6 +33,14 @@ export type CartActionState = { status: "idle" } | { status: "error"; key: strin
 const addSchema = z.object({
   variantId: z.string().refine(isVariantId),
   quantity: z.coerce.number().int().min(1).max(MAX_LINE_QUANTITY),
+  // The slug of the product page the form was on — public catalogue vocabulary,
+  // used only for the funnel's `add_to_cart` step. Optional: the action must not
+  // depend on the browser remembering to send it.
+  productHandle: z
+    .string()
+    .trim()
+    .regex(/^[a-z0-9-]{1,120}$/i)
+    .optional(),
 });
 
 const lineSchema = z.object({
@@ -53,6 +65,7 @@ export async function addToCartAction(
   const parsed = addSchema.safeParse({
     variantId: formData.get("variantId"),
     quantity: formData.get("quantity"),
+    productHandle: formData.get("productHandle") || undefined,
   });
 
   if (!locale || !parsed.success) {
@@ -79,6 +92,28 @@ export async function addToCartAction(
 
     console.error("[cart] Add to cart failed.", error instanceof Error ? error.name : "unknown");
     return { status: "error", key: "errorGeneric" };
+  }
+
+  // The funnel's `add_to_cart` step (§9.5): emitted here because this action
+  // redirects, and the only place that knows the line item really landed is the
+  // server. `after` runs once the response is sent, and the sender never throws,
+  // so a collector outage cannot turn a successful add into an error page.
+  const analytics = readAnalyticsState(
+    (await cookies()).getAll().map((cookie) => `${cookie.name}=${cookie.value}`).join("; "),
+  );
+  if (analytics.consent === "granted" && analytics.id) {
+    const analyticsId = analytics.id;
+    const productHandle = parsed.data.productHandle;
+    after(() =>
+      sendAnalyticsEvent({
+        name: "add_to_cart",
+        id: analyticsId,
+        data: {
+          ...(productHandle ? { product_handle: productHandle } : {}),
+          quantity: parsed.data.quantity,
+        },
+      }),
+    );
   }
 
   revalidatePath(`/${locale}/cart`);

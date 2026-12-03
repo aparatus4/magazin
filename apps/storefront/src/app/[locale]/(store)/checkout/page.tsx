@@ -6,6 +6,7 @@ import { Suspense } from "react";
 import { PageHero } from "@/components/ui/page-hero";
 import { StripePayment } from "@/components/checkout/stripe-payment";
 import { Link } from "@/i18n/navigation";
+import { reportPageView } from "@/lib/analytics/page-view";
 import { getCheckoutView } from "@/lib/checkout/get-checkout";
 import { CHECKOUT_QUERY_KEY, checkoutErrorKey } from "@/lib/checkout/policy";
 import { getStripePublishableKey } from "@/lib/env";
@@ -80,6 +81,11 @@ async function CheckoutRoute({
   const indicativeEur = view
     ? formatIndicativeEur(view.summary.totals.total, locale)
     : null;
+
+  if (view && view.summary.itemCount > 0) {
+    // The bag-to-checkout step (§9.5): a count, never a total.
+    await reportPageView({ name: "begin_checkout", data: { item_count: view.summary.itemCount } });
+  }
 
   return (
     <>

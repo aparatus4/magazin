@@ -35,21 +35,20 @@ export type FunnelEvent = {
  * A captured charge. Only the balance is a funnel step: the deposit is the same
  * customer action as `portrait_start`'s session and is already reported from the
  * capture, so it is named here too rather than inferred from the status change.
+ *
+ * No property is attached: §9.5 forbids payment identifiers in analytics, and the
+ * once-only guarantee comes from the claim (`first_claim`), not from a value in
+ * the payload.
  */
 export function funnelEventForCapture(input: {
   purpose: CommissionChargePurpose
-  charge_id: string
   first_claim: boolean
 }): FunnelEvent | null {
   // A replay of the claim is not a second payment.
   if (!input.first_claim) return null
 
-  if (input.purpose === "deposit") {
-    return { event: "portrait_deposit", data: { charge_id: input.charge_id } }
-  }
-  if (input.purpose === "balance") {
-    return { event: "portrait_balance_paid", data: { charge_id: input.charge_id } }
-  }
+  if (input.purpose === "deposit") return { event: "portrait_deposit" }
+  if (input.purpose === "balance") return { event: "portrait_balance_paid" }
   return null
 }
 

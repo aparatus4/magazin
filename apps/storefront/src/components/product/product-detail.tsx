@@ -3,6 +3,7 @@ import Image from "next/image";
 import { connection } from "next/server";
 import { getTranslations } from "next-intl/server";
 import { AddToCartForm } from "@/components/cart/add-to-cart-form";
+import { reportPageView } from "@/lib/analytics/page-view";
 import { JsonLd } from "@/components/seo/json-ld";
 import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import { Link } from "@/i18n/navigation";
@@ -132,6 +133,10 @@ export async function ProductDetail({
     { name: product.title, href: `/products/${product.handle}` },
   ];
 
+  // The funnel's product step (§9.5): the public slug only — no price, no
+  // variant id, no URL.
+  await reportPageView({ name: "view_item", data: { product_handle: product.handle } });
+
   return (
     <section className="section">
       <JsonLd
@@ -209,6 +214,7 @@ export async function ProductDetail({
           {purchasableVariants.length > 0 ? (
             <AddToCartForm
               locale={locale}
+              productHandle={product.handle}
               variants={purchasableVariants}
               labels={{
                 add: t("addToBag"),

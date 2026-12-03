@@ -12,8 +12,16 @@ import { CheckoutError, toMedusaAddress, type CheckoutAddress } from "./policy";
  *
  * Medusa recalculates item tax and available shipping options as a result, so
  * the response cart is verified before the page renders it.
+ *
+ * `analyticsId` — the visitor's anonymous funnel id, when they consented — is
+ * written to the cart's metadata, which Medusa copies onto the order at
+ * completion. That is how the server-side `purchase` event, emitted long after
+ * this request, can still be attributed to the same visitor (§9.5).
  */
-export async function saveCheckoutAddress(address: CheckoutAddress): Promise<void> {
+export async function saveCheckoutAddress(
+  address: CheckoutAddress,
+  options: { analyticsId?: string | null } = {},
+): Promise<void> {
   const { cart } = await requireCheckoutCart();
   const regionId = cart.region_id;
   if (!regionId) throw new CheckoutError("cart_rejected");
@@ -30,6 +38,11 @@ export async function saveCheckoutAddress(address: CheckoutAddress): Promise<voi
         email: address.email,
         shipping_address: medusaAddress,
         billing_address: medusaAddress,
+        // Merged, never replaced: a promotion or a future integration may
+        // already have written something here.
+        ...(options.analyticsId
+          ? { metadata: { ...(cart.metadata ?? {}), analytics_id: options.analyticsId } }
+          : {}),
       },
       { fields: CART_FIELDS },
     ));

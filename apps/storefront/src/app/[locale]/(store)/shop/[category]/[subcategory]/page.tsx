@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound, unstable_rethrow } from "next/navigation";
 import { Suspense } from "react";
 import { getTranslations } from "next-intl/server";
+import { reportPageView } from "@/lib/analytics/page-view";
 import { ProductCard } from "@/components/product/product-card";
 import { ShopGridFallback } from "@/components/ui/fallbacks";
 import { Breadcrumbs } from "@/components/ui/breadcrumbs";
@@ -129,6 +130,17 @@ async function SubcategoryRoute({
     unstable_rethrow(cause);
     console.error("[storefront] Failed to load the subcategory.", cause);
     failed = true;
+  }
+
+  if (products.length > 0) {
+    await reportPageView({
+      name: "view_item_list",
+      data: {
+        list_type: "subcategory",
+        list_handle: resolved.leaf.handle,
+        item_count: products.length,
+      },
+    });
   }
 
   return (

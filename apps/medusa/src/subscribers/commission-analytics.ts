@@ -90,15 +90,9 @@ export default async function commissionAnalyticsSubscriber({
     let funnel: FunnelEvent | null = null
     if (event.name === COMMISSION_PAYMENT_CAPTURED_EVENT) {
       const purpose = record.purpose
-      const chargeId = record.charge_id
-      if (
-        (purpose === "deposit" || purpose === "balance") &&
-        typeof chargeId === "string" &&
-        chargeId.length > 0
-      ) {
+      if (purpose === "deposit" || purpose === "balance") {
         funnel = funnelEventForCapture({
           purpose: purpose as CommissionChargePurpose,
-          charge_id: chargeId,
           first_claim: record.first_claim === true,
         })
       }

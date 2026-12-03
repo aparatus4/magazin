@@ -1,21 +1,22 @@
 import { validateAnalyticsEvent } from "@forma/contracts/analytics";
-import { getAnalyticsConfig } from "@/lib/env";
+import { sendAnalyticsEvent } from "@/lib/analytics/server";
 import { MutationRejectedError } from "@/lib/security/policy";
 import { guardMutation } from "@/lib/security/request";
 
 /**
- * The storefront's own analytics beacon endpoint (§9.6 item 2341, D-42).
+ * The storefront's own analytics beacon endpoint (§9.5, §9.6 item 2341, D-42).
  *
  * The browser never talks to the collector: it posts one allowlisted event here,
- * and this route validates it a second time and forwards it to Umami over the
- * private network. That keeps three things true at once —
+ * and this route validates it a second time and forwards it through
+ * `sendAnalyticsEvent` over the private network. That keeps three things true at
+ * once —
  *
  * 1. **Nothing is collected without consent.** The tracker attaches an id only
  *    when the visitor granted analytics, and this route refuses an id-less or
  *    malformed body, so a hand-crafted request cannot attribute anything.
  * 2. **The funnel cannot carry customer content.** The allowlist is the shared
- *    contract; the page URL, filename, gift note and amounts are all outside it,
- *    and an unknown property is a `400`, not a silently dropped field.
+ *    contract; the page URL, search term, filename, gift note and amounts are all
+ *    outside it, and an unknown property is a `400`, not a dropped field.
  * 3. **The collector is not a public origin.** It exposes `/api/send` on the
  *    compose network only, so there is no third-party host, no CORS surface and
  *    no tracker for a content blocker to learn.
@@ -25,41 +26,19 @@ import { guardMutation } from "@/lib/security/request";
  */
 
 const MAX_BODY_BYTES = 2_048;
-const COLLECTOR_TIMEOUT_MS = 2_000;
-
-/**
- * A `User-Agent` Umami will not classify as a bot.
- *
- * Umami answers `200 {"beep":"boop"}` to a request whose agent matches its bot
- * list and drops the event without a word — measured against a real v2.20.2 with
- * "FORMA storefront beacon", which `isbot` flags. So the browser's own agent is
- * forwarded when the request carries one (that is the honest value, and it keeps
- * Umami's device class correct), and an agent shaped like a browser is the
- * fallback rather than a description of this server.
- */
-const FALLBACK_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) FORMA/1.0";
-
-function forwardedUserAgent(request: Request): string {
-  const raw = request.headers.get("user-agent") ?? "";
-  // Bound it: an agent longer than this is not a browser's.
-  const cleaned = raw.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 300);
-  return cleaned.length > 0 ? cleaned : FALLBACK_USER_AGENT;
-}
-
 
 const noContent = (status: number, marker: string): Response =>
   new Response(null, { status, headers: { "cache-control": "no-store", "x-analytics": marker } });
 
-interface CollectorPayload {
-  type: "event";
-  payload: {
-    website: string;
-    hostname: string;
-    url: string;
-    name: string;
-    id: string;
-    data?: Record<string, unknown>;
-  };
+/**
+ * The visitor's own agent, bounded — the honest value, and the one that keeps
+ * Umami's device class right. (Umami drops an event whose agent it reads as a
+ * bot; `sendAnalyticsEvent` supplies a browser-shaped fallback when this is
+ * empty.)
+ */
+function forwardedUserAgent(request: Request): string {
+  const raw = request.headers.get("user-agent") ?? "";
+  return raw.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 300);
 }
 
 export async function POST(request: Request): Promise<Response> {
@@ -102,49 +81,15 @@ export async function POST(request: Request): Promise<Response> {
     return noContent(400, verdict.reason);
   }
 
-  const config = getAnalyticsConfig();
-  if (!config) return noContent(202, "off");
+  const result = await sendAnalyticsEvent({
+    name: verdict.event.name,
+    id: verdict.event.id,
+    ...(verdict.event.data ? { data: verdict.event.data } : {}),
+    userAgent: forwardedUserAgent(request),
+  });
 
-  const payload: CollectorPayload = {
-    type: "event",
-    payload: {
-      website: config.websiteId,
-      hostname: config.hostname,
-      // A fixed root path, never `request.url`: a commission id in the path
-      // would travel with every beacon.
-      url: "/",
-      name: verdict.event.name,
-      id: verdict.event.id,
-      ...(verdict.event.data ? { data: verdict.event.data } : {}),
-    },
-  };
-
-  try {
-    const response = await fetch(`${config.url}/api/send`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        // Umami silently drops an event whose agent it reads as a bot
-        // (`200 {beep:"boop"}`); the visitor's own agent is the honest value and
-        // the one that keeps the device class right.
-        "user-agent": forwardedUserAgent(request),
-      },
-      body: JSON.stringify(payload),
-      cache: "no-store",
-      signal: AbortSignal.timeout(COLLECTOR_TIMEOUT_MS),
-    });
-
-    if (!response.ok) {
-      // A collector that is down or misconfigured must not fail the page.
-      console.warn(`[analytics] Collector answered ${response.status}.`);
-      return noContent(202, "collector-error");
-    }
-  } catch (error) {
-    console.warn(
-      `[analytics] Collector unreachable: ${error instanceof Error ? error.name : "unknown"}.`,
-    );
-    return noContent(202, "collector-unreachable");
-  }
-
-  return noContent(204, "sent");
+  if (result === "sent") return noContent(204, "sent");
+  if (result === "refused") return noContent(400, "refused");
+  if (result === "disabled") return noContent(202, "off");
+  return noContent(202, "collector-error");
 }
