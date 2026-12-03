@@ -17,11 +17,24 @@ const {
   QUOTE_INTAKE_MAX_BYTES,
   QUOTE_MAX_TRIANGLES,
   QUOTE_STATUSES,
+  QUOTE_MESH_EXTENSIONS,
+  QUOTE_MODEL_CONTENT_TYPES,
+  QUOTE_MODEL_CONTENT_TYPE_BY_EXTENSION,
+  canonicalModelContentType,
   CreateQuoteInputSchema,
   CreateUploadIntentSchema,
   UploadIntentSchema,
   AcceptQuoteSchema,
   QuotePriceSnapshotSchema,
+  QuoteCapabilitiesSchema,
+  resolveQuoteOptions,
+  QuoteAssetDtoSchema,
+  QuoteAnalysisDtoSchema,
+  QuoteDtoSchema,
+  QuoteSummaryDtoSchema,
+  AdminQuoteAssetDtoSchema,
+  AdminQuoteDtoSchema,
+  AdminQuoteSummaryDtoSchema,
 } = require("../dist/quote.js")
 
 const intent = (byteSize) => ({
@@ -99,7 +112,17 @@ describe("UploadIntentSchema", () => {
     )
   })
 
-  test("still refuses a plain-http upload URL", () => {
+  test("allows loopback http for a dev gateway, and only loopback", () => {
+    // Same rule as the commission contract (`isAllowedUploadUrl`): a local S3
+    // gateway has no certificate, and a deployed workflow refuses non-HTTPS
+    // before a browser ever sees the URL.
+    assert.equal(
+      UploadIntentSchema.safeParse({
+        ...valid,
+        upload_url: "http://127.0.0.1:7070/forma-staging/v1/key?X-Amz-Signature=abc",
+      }).success,
+      true,
+    )
     assert.equal(
       UploadIntentSchema.safeParse({ ...valid, upload_url: "http://s3.example.com/put" }).success,
       false,
@@ -166,6 +189,442 @@ describe("AcceptQuoteSchema and price snapshot", () => {
     assert.equal(QuotePriceSnapshotSchema.safeParse(snapshot).success, true)
     assert.equal(
       QuotePriceSnapshotSchema.safeParse({ ...snapshot, total_minor: 1500.5 }).success,
+      false,
+    )
+  })
+})
+
+/**
+ * A capabilities document is data the studio supplies; these keys are test
+ * fixture, not a claim about what FORMA sells. The *shape* is what item 2555
+ * owns, and item 2573 supplies the first real document.
+ */
+const capabilities = () => ({
+  schema_version: 1,
+  capabilities_version: "2026-12-03.1",
+  processes: [
+    {
+      key: "fdm",
+      label: "FDM",
+      extensions: [...QUOTE_MESH_EXTENSIONS],
+      build_envelope_mm: { x_mm: 350, y_mm: 350, z_mm: 400 },
+      max_triangles: QUOTE_MAX_TRIANGLES,
+      turnaround_business_days: 5,
+      infill_percent: { min: 10, max: 100 },
+      layer_height_mm: { min: 0.1, max: 0.6 },
+      materials: [
+        {
+          key: "pla",
+          label: "PLA",
+          finishes: [
+            { key: "matte", label: "Matte" },
+            { key: "satin", label: "Satin" },
+          ],
+        },
+        {
+          key: "petg",
+          label: "PETG",
+          finishes: [{ key: "matte", label: "Matte" }],
+        },
+      ],
+    },
+    {
+      key: "sla",
+      label: "SLA",
+      extensions: ["stl", "obj"],
+      build_envelope_mm: { x_mm: 145, y_mm: 145, z_mm: 185 },
+      max_triangles: 500_000,
+      turnaround_business_days: 4,
+      infill_percent: null,
+      layer_height_mm: { min: 0.025, max: 0.15 },
+      materials: [
+        {
+          key: "resin",
+          label: "Resin",
+          finishes: [{ key: "gloss", label: "Gloss" }],
+        },
+      ],
+    },
+  ],
+})
+
+const select = (overrides = {}) => ({
+  process_key: "fdm",
+  material_key: "pla",
+  finish_key: "matte",
+  ...overrides,
+})
+
+describe("QuoteCapabilitiesSchema", () => {
+  test("accepts the documented document", () => {
+    assert.equal(QuoteCapabilitiesSchema.safeParse(capabilities()).success, true)
+  })
+
+  test("a process cannot raise the intake cap it inherits from D-40", () => {
+    const doc = capabilities()
+    doc.processes[0].max_triangles = QUOTE_MAX_TRIANGLES + 1
+    assert.equal(QuoteCapabilitiesSchema.safeParse(doc).success, false)
+  })
+
+  test("refuses a duplicate process, material or finish key", () => {
+    const dupProcess = capabilities()
+    dupProcess.processes.push({ ...dupProcess.processes[0] })
+    assert.equal(QuoteCapabilitiesSchema.safeParse(dupProcess).success, false)
+
+    const dupMaterial = capabilities()
+    dupMaterial.processes[0].materials.push({ ...dupMaterial.processes[0].materials[0] })
+    assert.equal(QuoteCapabilitiesSchema.safeParse(dupMaterial).success, false)
+
+    const dupFinish = capabilities()
+    dupFinish.processes[0].materials[0].finishes.push({
+      ...dupFinish.processes[0].materials[0].finishes[0],
+    })
+    assert.equal(QuoteCapabilitiesSchema.safeParse(dupFinish).success, false)
+  })
+
+  test("refuses an inverted or empty range and a non-positive envelope", () => {
+    const inverted = capabilities()
+    inverted.processes[0].infill_percent = { min: 90, max: 10 }
+    assert.equal(QuoteCapabilitiesSchema.safeParse(inverted).success, false)
+
+    const flat = capabilities()
+    flat.processes[0].layer_height_mm = { min: 0.2, max: 0.2 }
+    assert.equal(QuoteCapabilitiesSchema.safeParse(flat).success, false)
+
+    const zeroAxis = capabilities()
+    zeroAxis.processes[0].build_envelope_mm.z_mm = 0
+    assert.equal(QuoteCapabilitiesSchema.safeParse(zeroAxis).success, false)
+  })
+
+  test("refuses a document with no process at all", () => {
+    assert.equal(
+      QuoteCapabilitiesSchema.safeParse({ ...capabilities(), processes: [] }).success,
+      false,
+    )
+  })
+})
+
+describe("resolveQuoteOptions", () => {
+  const caps = QuoteCapabilitiesSchema.parse(capabilities())
+
+  test("resolves a valid triple and hands back the capability entries", () => {
+    const resolved = resolveQuoteOptions(select({ material_key: "petg" }), caps)
+    assert.equal(resolved.ok, true)
+    assert.equal(resolved.process.key, "fdm")
+    assert.equal(resolved.material.key, "petg")
+    assert.equal(resolved.finish.key, "matte")
+  })
+
+  test("refuses each unknown slot with its own code", () => {
+    assert.deepEqual(resolveQuoteOptions(select({ process_key: "sls" }), caps), {
+      ok: false,
+      code: "UNKNOWN_PROCESS",
+    })
+    assert.deepEqual(resolveQuoteOptions(select({ material_key: "resin" }), caps), {
+      ok: false,
+      code: "UNKNOWN_MATERIAL",
+    })
+    assert.deepEqual(resolveQuoteOptions(select({ finish_key: "gloss" }), caps), {
+      ok: false,
+      code: "UNKNOWN_FINISH",
+    })
+  })
+
+  test("a finish is only valid on the material that offers it", () => {
+    // `satin` exists on a sibling material, so this is the cross-product hole.
+    assert.deepEqual(resolveQuoteOptions(select({ material_key: "petg", finish_key: "satin" }), caps), {
+      ok: false,
+      code: "UNKNOWN_FINISH",
+    })
+  })
+
+  test("accepts range boundaries and refuses just outside them", () => {
+    assert.equal(resolveQuoteOptions(select({ infill_percent: 10 }), caps).ok, true)
+    assert.equal(resolveQuoteOptions(select({ infill_percent: 100 }), caps).ok, true)
+    assert.deepEqual(resolveQuoteOptions(select({ infill_percent: 9 }), caps), {
+      ok: false,
+      code: "INFILL_OUT_OF_RANGE",
+    })
+    assert.equal(resolveQuoteOptions(select({ layer_height_mm: 0.1 }), caps).ok, true)
+    assert.equal(resolveQuoteOptions(select({ layer_height_mm: 0.6 }), caps).ok, true)
+    assert.deepEqual(resolveQuoteOptions(select({ layer_height_mm: 0.65 }), caps), {
+      ok: false,
+      code: "LAYER_HEIGHT_OUT_OF_RANGE",
+    })
+  })
+
+  test("a knob the process does not expose is not silently ignored", () => {
+    const sla = select({ process_key: "sla", material_key: "resin", finish_key: "gloss", infill_percent: 20 })
+    assert.deepEqual(resolveQuoteOptions(sla, caps), {
+      ok: false,
+      code: "INFILL_NOT_SUPPORTED",
+    })
+    assert.equal(resolveQuoteOptions({ ...select(), material_key: "resin" }, caps).ok, false)
+  })
+
+  test("absent optional knobs are fine", () => {
+    assert.equal(resolveQuoteOptions(select(), caps).ok, true)
+  })
+})
+
+describe("canonical content type", () => {
+  test("one entry per extension, and the map drives the DTO enum", () => {
+    assert.deepEqual(Object.keys(QUOTE_MODEL_CONTENT_TYPE_BY_EXTENSION), [...QUOTE_MESH_EXTENSIONS])
+    assert.deepEqual(
+      Object.values(QUOTE_MODEL_CONTENT_TYPE_BY_EXTENSION),
+      [...QUOTE_MODEL_CONTENT_TYPES],
+    )
+    for (const extension of QUOTE_MESH_EXTENSIONS) {
+      assert.equal(canonicalModelContentType(extension), QUOTE_MODEL_CONTENT_TYPE_BY_EXTENSION[extension])
+    }
+  })
+})
+
+const snapshot = (overrides = {}) => ({
+  schema_version: 1,
+  pricing_version: "2026-12-03.1",
+  currency_code: "ron",
+  quantity: 1,
+  volume_cm3: 12.5,
+  machine_seconds: 900,
+  material_rate_minor_per_cm3: 40,
+  machine_rate_minor_per_second: 1,
+  unit_minor: 1500,
+  total_minor: 1500,
+  setup_minor: 200,
+  material_minor: 500,
+  machine_minor: 900,
+  postprocess_minor: 0,
+  minimum_minor: 1000,
+  margin_bps: 2500,
+  rounding: "ceil_each_component_then_total",
+  ...overrides,
+})
+
+const asset = () => ({
+  id: "quoteasset_01",
+  public_asset_id: "0f7f1d34-8c5b-4c3b-9a4e-0d1f2a3b4c5d",
+  display_filename: "forma-bust.stl",
+  extension: "stl",
+  content_type: "model/stl",
+  state: "available",
+  virus_scan_state: "clean",
+  byte_size: 8_388_608,
+  spec_revision: 2,
+  finalized_at: "2026-12-03T10:00:00.000Z",
+  created_at: "2026-12-03T09:55:00.000Z",
+})
+
+const event = () => ({
+  id: "quoteevent_01",
+  event_type: "quote_estimated",
+  from_status: "processing",
+  to_status: "estimated",
+  actor_type: "system",
+  public_message: null,
+  aggregate_version: 3,
+  spec_revision: 2,
+  created_at: "2026-12-03T10:05:00.000Z",
+})
+
+const analysis = () => ({
+  result: "valid",
+  parser_version: "1.0.0",
+  spec_revision: 2,
+  unit: "mm",
+  bounds_mm: { x: 120.5, y: 80, z: 240 },
+  volume_mm3: 1_250_000,
+  vertex_count: 64_000,
+  triangle_count: 128_000,
+  component_count: 1,
+  watertight: true,
+  manifold: true,
+  reasons: [],
+})
+
+const quote = (overrides = {}) => ({
+  id: "quote_01",
+  status: "estimated",
+  process_key: "fdm",
+  material_key: "pla",
+  finish_key: "matte",
+  quantity: 2,
+  infill_percent: 20,
+  layer_height_mm: 0.2,
+  customer_notes: "A small bust of my grandfather.",
+  aggregate_version: 3,
+  spec_revision: 2,
+  pricing: snapshot({ quantity: 2, unit_minor: 1500, total_minor: 3000 }),
+  pricing_snapshot_sha256: "c".repeat(64),
+  analysis: analysis(),
+  assets: [asset()],
+  events: [event()],
+  expires_at: "2026-12-17T10:00:00.000Z",
+  accepted_at: null,
+  created_at: "2026-12-03T09:55:00.000Z",
+  updated_at: "2026-12-03T10:05:00.000Z",
+  ...overrides,
+})
+
+describe("QuoteDtoSchema", () => {
+  test("parses the documented projection, with and without a price", () => {
+    assert.equal(QuoteDtoSchema.safeParse(quote()).success, true)
+    assert.equal(
+      QuoteDtoSchema.safeParse(quote({ pricing: null, pricing_snapshot_sha256: null })).success,
+      true,
+    )
+  })
+
+  test("a price the customer cannot prove is refused", () => {
+    assert.equal(QuoteDtoSchema.safeParse(quote({ pricing_snapshot_sha256: null })).success, false)
+    assert.equal(QuoteDtoSchema.safeParse(quote({ pricing: null })).success, false)
+  })
+
+  test("never carries a private storage fact or the owner id", () => {
+    for (const extra of [
+      { object_key: "v1/quotes/cus_1/…/abc.stl" },
+      { staging_key: "v1/quotes/cus_1/…/abc.stl" },
+      { quarantine_key: "v1/quotes/cus_1/…/abc.stl" },
+      { preview_key: "v1/quotes/cus_1/…/abc.webp" },
+      { owner_customer_id: "cus_1" },
+      { input_sha256: "d".repeat(64) },
+      { parse_attempt_count: 1 },
+    ]) {
+      assert.equal(QuoteDtoSchema.safeParse(quote(extra)).success, false, Object.keys(extra)[0])
+    }
+  })
+
+  test("the DTO's own values satisfy AcceptQuoteSchema", () => {
+    // The wiring that matters: the storefront builds the accept call from the
+    // DTO it rendered, so a renamed digest field would break acceptance.
+    const dto = QuoteDtoSchema.parse(quote())
+    const accepted = AcceptQuoteSchema.safeParse({
+      expected_aggregate_version: dto.aggregate_version,
+      accepted_spec_revision: dto.spec_revision,
+      snapshot_sha256: dto.pricing_snapshot_sha256,
+    })
+    assert.equal(accepted.success, true)
+  })
+
+  test("the analysis projection refuses geometry that a rejection cannot have", () => {
+    assert.equal(QuoteAnalysisDtoSchema.safeParse(analysis()).success, true)
+    assert.equal(
+      QuoteAnalysisDtoSchema.safeParse({ ...analysis(), result: "review_required" }).success,
+      true,
+    )
+    const rejected = {
+      result: "rejected",
+      parser_version: "1.0.0",
+      spec_revision: 2,
+      reason: "E_GEOMETRY",
+    }
+    assert.equal(QuoteAnalysisDtoSchema.safeParse(rejected).success, true)
+    assert.equal(
+      QuoteAnalysisDtoSchema.safeParse({ ...rejected, bounds_mm: { x: 1, y: 1, z: 1 } }).success,
+      false,
+    )
+    assert.equal(
+      QuoteAnalysisDtoSchema.safeParse({ ...rejected, reason: "non_manifold" }).success,
+      false,
+    )
+  })
+
+  test("the asset projection refuses counts the customer must not see", () => {
+    assert.equal(QuoteAssetDtoSchema.safeParse(asset()).success, true)
+    assert.equal(
+      QuoteAssetDtoSchema.safeParse({ ...asset(), analysis_job_id: null }).success,
+      false,
+    )
+    assert.equal(
+      QuoteAssetDtoSchema.safeParse({ ...asset(), content_type: "application/octet-stream" }).success,
+      false,
+    )
+  })
+})
+
+describe("QuoteSummaryDtoSchema", () => {
+  test("is the list row: no children travel with it", () => {
+    const row = {
+      id: "quote_01",
+      status: "estimated",
+      process_key: "fdm",
+      material_key: "pla",
+      finish_key: "matte",
+      quantity: 2,
+      aggregate_version: 3,
+      spec_revision: 2,
+      pricing: snapshot({ quantity: 2, unit_minor: 1500, total_minor: 3000 }),
+      expires_at: "2026-12-17T10:00:00.000Z",
+      created_at: "2026-12-03T09:55:00.000Z",
+      updated_at: "2026-12-03T10:05:00.000Z",
+    }
+    assert.equal(QuoteSummaryDtoSchema.safeParse(row).success, true)
+    assert.equal(QuoteSummaryDtoSchema.safeParse({ ...row, assets: [asset()] }).success, false)
+    assert.equal(
+      QuoteSummaryDtoSchema.safeParse({ ...row, analysis: analysis() }).success,
+      false,
+    )
+  })
+})
+
+describe("Admin projections", () => {
+  test("staff see the owner, the assignment and the retry facts", () => {
+    const adminAsset = {
+      ...asset(),
+      analysis_job_id: "6f1c2a9e-2c4b-4f7a-9d2e-3b5c7d9e1f20",
+      finalize_attempt_count: 1,
+      parse_attempt_count: 2,
+    }
+    const adminQuote = {
+      ...quote(),
+      owner_customer_id: "cus_01",
+      assigned_staff_user_id: "user_01",
+      assets: [adminAsset],
+    }
+    assert.equal(AdminQuoteAssetDtoSchema.safeParse(adminAsset).success, true)
+    assert.equal(AdminQuoteDtoSchema.safeParse(adminQuote).success, true)
+  })
+
+  test("even staff never receive an object key", () => {
+    const adminAsset = {
+      ...asset(),
+      analysis_job_id: null,
+      finalize_attempt_count: 0,
+      parse_attempt_count: 0,
+      quarantine_key: "v1/quotes/cus_01/…/abc.stl",
+    }
+    assert.equal(AdminQuoteAssetDtoSchema.safeParse(adminAsset).success, false)
+  })
+
+  test("the customer projection cannot be mistaken for the admin one", () => {
+    assert.equal(QuoteDtoSchema.safeParse(quote({ owner_customer_id: "cus_01" })).success, false)
+
+    const adminRow = {
+      id: "quote_01",
+      status: "estimated",
+      owner_customer_id: "cus_01",
+      assigned_staff_user_id: null,
+      process_key: "fdm",
+      material_key: "pla",
+      finish_key: "matte",
+      quantity: 2,
+      aggregate_version: 3,
+      spec_revision: 2,
+      pricing: snapshot({ quantity: 2, unit_minor: 1500, total_minor: 3000 }),
+      expires_at: "2026-12-17T10:00:00.000Z",
+      created_at: "2026-12-03T09:55:00.000Z",
+      updated_at: "2026-12-03T10:05:00.000Z",
+    }
+    assert.equal(AdminQuoteSummaryDtoSchema.safeParse(adminRow).success, true)
+    assert.equal(
+      AdminQuoteSummaryDtoSchema.safeParse({
+        ...adminRow,
+        assigned_staff_user_id: undefined,
+      }).success,
+      false,
+    )
+    assert.equal(
+      AdminQuoteSummaryDtoSchema.safeParse({ ...adminRow, customer_notes: "hi" }).success,
       false,
     )
   })

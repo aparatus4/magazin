@@ -1,5 +1,13 @@
 import { z } from "zod"
 
+import { isAllowedUploadUrl } from "./commission"
+import {
+  MESH_REJECTION_REASONS,
+  MESH_REVIEW_REASONS,
+  MESH_UNITS,
+  MESH_VALID_RESULTS,
+} from "./mesh-analysis"
+
 export const QUOTE_STATUSES = [
   "draft",
   "upload_pending",
@@ -30,6 +38,36 @@ export type QuoteStatus = (typeof QUOTE_STATUSES)[number]
 export const QUOTE_INTAKE_MAX_BYTES = 25 * 1024 * 1024
 export const QUOTE_MAX_TRIANGLES = 750_000
 
+/** The only formats the parser accepts; the allowlist lives here once. */
+export const QUOTE_MESH_EXTENSIONS = ["stl", "obj", "3mf"] as const
+export type QuoteMeshExtension = (typeof QUOTE_MESH_EXTENSIONS)[number]
+
+/**
+ * The canonical `Content-Type` per extension, server-owned (§9.7 item 2563).
+ *
+ * A browser states its own type and a client that uploads with the wrong one
+ * must be refused rather than trusted, so the presigned PUT signs the value
+ * from this table and finalize compares the object's own header against it.
+ */
+export const QUOTE_MODEL_CONTENT_TYPES = [
+  "model/stl",
+  "model/obj",
+  "model/3mf",
+] as const
+export type QuoteModelContentType = (typeof QUOTE_MODEL_CONTENT_TYPES)[number]
+
+export const QUOTE_MODEL_CONTENT_TYPE_BY_EXTENSION = {
+  stl: "model/stl",
+  obj: "model/obj",
+  "3mf": "model/3mf",
+} as const satisfies Record<QuoteMeshExtension, QuoteModelContentType>
+
+export function canonicalModelContentType(
+  extension: QuoteMeshExtension,
+): QuoteModelContentType {
+  return QUOTE_MODEL_CONTENT_TYPE_BY_EXTENSION[extension]
+}
+
 export const CreateQuoteInputSchema = z
   .object({
     process_key: z.string().trim().min(1).max(48),
@@ -44,7 +82,7 @@ export const CreateQuoteInputSchema = z
 
 export const CreateUploadIntentSchema = z
   .object({
-    extension: z.enum(["stl", "obj", "3mf"]),
+    extension: z.enum(QUOTE_MESH_EXTENSIONS),
     byte_size: z.number().int().positive().max(QUOTE_INTAKE_MAX_BYTES),
     declared_content_type: z.string().trim().max(128).optional(),
     client_sha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
@@ -63,10 +101,7 @@ export const UploadHeadersSchema = z
 export const UploadIntentSchema = z
   .object({
     asset_id: z.string().min(1).max(128),
-    upload_url: z
-      .string()
-      .url()
-      .refine((value) => value.startsWith("https://")),
+    upload_url: z.string().url().refine(isAllowedUploadUrl),
     upload_token: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
     required_headers: UploadHeadersSchema,
     max_bytes: z.number().int().positive().max(QUOTE_INTAKE_MAX_BYTES),
@@ -103,6 +138,446 @@ export const QuotePriceSnapshotSchema = z
     rounding: z.literal("ceil_each_component_then_total"),
   })
   .strict()
+
+/* ------------------------------------------------------------------------- *
+ * Server-side capabilities (§9.7 item 2555)
+ *
+ * Option keys are data, not code: the studio's approved processes, materials
+ * and finishes live in a versioned document the server owns, and a quote is
+ * validated against that document before a row exists. Nothing here seeds a
+ * key — the document is supplied (item 2573 owns its first real instance) and
+ * this file owns only its shape and the one function that honours it.
+ * ------------------------------------------------------------------------- */
+
+export const QUOTE_OPTION_KEY_PATTERN = /^[a-z0-9][a-z0-9_-]{0,47}$/
+
+export const QuoteOptionKeySchema = z
+  .string()
+  .regex(QUOTE_OPTION_KEY_PATTERN, "a lowercase option key")
+
+/** The machine envelope in millimetres: what a process can actually build. */
+export const QuoteBuildEnvelopeSchema = z
+  .object({
+    x_mm: z.number().finite().positive().max(200_000),
+    y_mm: z.number().finite().positive().max(200_000),
+    z_mm: z.number().finite().positive().max(200_000),
+  })
+  .strict()
+export type QuoteBuildEnvelope = z.infer<typeof QuoteBuildEnvelopeSchema>
+
+/** An inclusive permitted interval (`min <= value <= max`). */
+export const QuoteOptionRangeSchema = z
+  .object({
+    min: z.number().finite().nonnegative(),
+    max: z.number().finite().positive(),
+  })
+  .strict()
+  .refine((range) => range.min < range.max, "min must be below max")
+export type QuoteOptionRange = z.infer<typeof QuoteOptionRangeSchema>
+
+/** A finish belongs to a material: "matte PLA" is not "matte resin". */
+export const QuoteFinishCapabilitySchema = z
+  .object({
+    key: QuoteOptionKeySchema,
+    label: z.string().trim().min(1).max(120),
+  })
+  .strict()
+export type QuoteFinishCapability = z.infer<typeof QuoteFinishCapabilitySchema>
+
+export const QuoteMaterialCapabilitySchema = z
+  .object({
+    key: QuoteOptionKeySchema,
+    label: z.string().trim().min(1).max(120),
+    finishes: z.array(QuoteFinishCapabilitySchema).min(1).max(12),
+  })
+  .strict()
+export type QuoteMaterialCapability = z.infer<
+  typeof QuoteMaterialCapabilitySchema
+>
+
+export const QuoteProcessCapabilitySchema = z
+  .object({
+    key: QuoteOptionKeySchema,
+    label: z.string().trim().min(1).max(120),
+    extensions: z.array(z.enum(QUOTE_MESH_EXTENSIONS)).min(1).max(3),
+    build_envelope_mm: QuoteBuildEnvelopeSchema,
+    /**
+     * Capped by the intake envelope on purpose: a capabilities document can
+     * narrow D-40 but can never widen it past what the parser sandbox is
+     * sized for.
+     */
+    max_triangles: z.number().int().positive().max(QUOTE_MAX_TRIANGLES),
+    materials: z.array(QuoteMaterialCapabilitySchema).min(1).max(24),
+    /** `null` means the process does not expose the knob at all. */
+    infill_percent: QuoteOptionRangeSchema.nullable(),
+    layer_height_mm: QuoteOptionRangeSchema.nullable(),
+    turnaround_business_days: z.number().int().positive().max(90),
+  })
+  .strict()
+export type QuoteProcessCapability = z.infer<
+  typeof QuoteProcessCapabilitySchema
+>
+
+function hasUniqueKeys(items: readonly { key: string }[]): boolean {
+  return new Set(items.map((item) => item.key)).size === items.length
+}
+
+export const QUOTE_CAPABILITIES_SCHEMA_VERSION = 1
+
+/**
+ * The document itself. Duplicate keys are refused rather than accepted with
+ * "last one wins": a stored configuration that resolves two ways would price
+ * one model as another, and the mistake is cheap to catch at load.
+ */
+export const QuoteCapabilitiesSchema = z
+  .object({
+    schema_version: z.literal(QUOTE_CAPABILITIES_SCHEMA_VERSION),
+    capabilities_version: z.string().min(1).max(64),
+    processes: z.array(QuoteProcessCapabilitySchema).min(1).max(12),
+  })
+  .strict()
+  .refine(
+    (caps) => hasUniqueKeys(caps.processes),
+    "duplicate process key",
+  )
+  .refine(
+    (caps) => caps.processes.every((process) => hasUniqueKeys(process.materials)),
+    "duplicate material key inside a process",
+  )
+  .refine(
+    (caps) =>
+      caps.processes.every((process) =>
+        process.materials.every((material) => hasUniqueKeys(material.finishes)),
+      ),
+    "duplicate finish key inside a material",
+  )
+export type QuoteCapabilities = z.infer<typeof QuoteCapabilitiesSchema>
+
+export const QUOTE_OPTION_REFUSAL_CODES = [
+  "UNKNOWN_PROCESS",
+  "UNKNOWN_MATERIAL",
+  "UNKNOWN_FINISH",
+  "INFILL_NOT_SUPPORTED",
+  "INFILL_OUT_OF_RANGE",
+  "LAYER_HEIGHT_NOT_SUPPORTED",
+  "LAYER_HEIGHT_OUT_OF_RANGE",
+] as const
+export type QuoteOptionRefusalCode =
+  (typeof QUOTE_OPTION_REFUSAL_CODES)[number]
+
+export interface QuoteOptionSelection {
+  process_key: string
+  material_key: string
+  finish_key: string
+  infill_percent?: number | undefined
+  layer_height_mm?: number | undefined
+}
+
+export type QuoteOptionResolution =
+  | {
+      ok: true
+      process: QuoteProcessCapability
+      material: QuoteMaterialCapability
+      finish: QuoteFinishCapability
+    }
+  | { ok: false; code: QuoteOptionRefusalCode }
+
+function withinRange(value: number, range: QuoteOptionRange): boolean {
+  return value >= range.min && value <= range.max
+}
+
+/**
+ * The one place an option triple is honoured.
+ *
+ * A refusal names *what* is wrong and never *what exists*: an unknown process,
+ * a material from another process and a typo all answer the same code for
+ * their slot, so a caller cannot enumerate the capability document by probing
+ * a quote form. The storefront renders its selectors from the same document,
+ * so a legitimate option can never be refused.
+ */
+export function resolveQuoteOptions(
+  selection: QuoteOptionSelection,
+  capabilities: QuoteCapabilities,
+): QuoteOptionResolution {
+  const process = capabilities.processes.find(
+    (candidate) => candidate.key === selection.process_key,
+  )
+  if (!process) return { ok: false, code: "UNKNOWN_PROCESS" }
+
+  const material = process.materials.find(
+    (candidate) => candidate.key === selection.material_key,
+  )
+  if (!material) return { ok: false, code: "UNKNOWN_MATERIAL" }
+
+  const finish = material.finishes.find(
+    (candidate) => candidate.key === selection.finish_key,
+  )
+  if (!finish) return { ok: false, code: "UNKNOWN_FINISH" }
+
+  if (selection.infill_percent !== undefined) {
+    if (!process.infill_percent) return { ok: false, code: "INFILL_NOT_SUPPORTED" }
+    if (!withinRange(selection.infill_percent, process.infill_percent)) {
+      return { ok: false, code: "INFILL_OUT_OF_RANGE" }
+    }
+  }
+
+  if (selection.layer_height_mm !== undefined) {
+    if (!process.layer_height_mm) {
+      return { ok: false, code: "LAYER_HEIGHT_NOT_SUPPORTED" }
+    }
+    if (!withinRange(selection.layer_height_mm, process.layer_height_mm)) {
+      return { ok: false, code: "LAYER_HEIGHT_OUT_OF_RANGE" }
+    }
+  }
+
+  return { ok: true, process, material, finish }
+}
+
+/* ------------------------------------------------------------------------- *
+ * Read projections: customer and staff (§9.7 item 2555)
+ *
+ * The two audiences read one aggregate through different lenses. Neither may
+ * carry a private object key, a staging or quarantine key, a bucket, a raw
+ * parser document or a hash the client did not supply: D-36 settled that a
+ * delivered URL names an opaque `public_asset_id` and nothing another system
+ * can dereference, and the staff preview is a signed route, not a key in a
+ * payload. Both schemas are `.strict()`, so a mapper that tries to add one is
+ * a failing test rather than a leak.
+ * ------------------------------------------------------------------------- */
+
+export const QUOTE_ASSET_STATES = [
+  "intent",
+  "uploaded",
+  "quarantined",
+  "processing",
+  "available",
+  "rejected",
+  "expired",
+  "deleted",
+] as const
+export const QuoteAssetStateSchema = z.enum(QUOTE_ASSET_STATES)
+export type QuoteAssetState = (typeof QUOTE_ASSET_STATES)[number]
+
+export const QUOTE_SCAN_STATES = [
+  "pending",
+  "clean",
+  "infected",
+  "error",
+] as const
+export const QuoteScanStateSchema = z.enum(QUOTE_SCAN_STATES)
+export type QuoteScanState = (typeof QUOTE_SCAN_STATES)[number]
+
+export const QuoteAssetDtoSchema = z
+  .object({
+    id: z.string(),
+    public_asset_id: z.string().uuid(),
+    /** Composed by the server from the stored name; never the stored key. */
+    display_filename: z.string().min(1).max(255),
+    extension: z.enum(QUOTE_MESH_EXTENSIONS),
+    content_type: z.enum(QUOTE_MODEL_CONTENT_TYPES),
+    state: QuoteAssetStateSchema,
+    virus_scan_state: QuoteScanStateSchema,
+    byte_size: z.number().int().nonnegative().nullable(),
+    spec_revision: z.number().int().positive(),
+    finalized_at: z.string().datetime().nullable(),
+    created_at: z.string().datetime(),
+  })
+  .strict()
+export type QuoteAssetDto = z.infer<typeof QuoteAssetDtoSchema>
+
+/**
+ * The validated analysis, projected (`GET …/[id]/analysis`).
+ *
+ * A rejected result carries its code and nothing else — no bounds, no volume —
+ * because inventing geometry for a file the parser refused is exactly the
+ * "fabricated instant price" §9.7 forbids.
+ */
+const QuoteAnalysisBase = z.object({
+  parser_version: z.string().regex(/^\d+\.\d+\.\d+$/),
+  spec_revision: z.number().int().positive(),
+})
+
+export const QuoteAnalysisDtoSchema = z.discriminatedUnion("result", [
+  QuoteAnalysisBase.extend({
+    result: z.enum(MESH_VALID_RESULTS),
+    unit: z.enum(MESH_UNITS),
+    bounds_mm: z
+      .object({
+        x: z.number().finite().nonnegative(),
+        y: z.number().finite().nonnegative(),
+        z: z.number().finite().nonnegative(),
+      })
+      .strict()
+      .refine(
+        (bounds) => Math.max(bounds.x, bounds.y, bounds.z) > 0,
+        "degenerate bounds",
+      ),
+    volume_mm3: z.number().finite().nonnegative(),
+    vertex_count: z.number().int().nonnegative(),
+    triangle_count: z.number().int().nonnegative(),
+    component_count: z.number().int().nonnegative(),
+    watertight: z.boolean(),
+    manifold: z.boolean(),
+    reasons: z.array(z.enum(MESH_REVIEW_REASONS)).max(8),
+  }).strict(),
+  QuoteAnalysisBase.extend({
+    result: z.literal("rejected"),
+    reason: z.enum(MESH_REJECTION_REASONS),
+  }).strict(),
+])
+export type QuoteAnalysisDto = z.infer<typeof QuoteAnalysisDtoSchema>
+
+export const QuoteEventDtoSchema = z
+  .object({
+    id: z.string(),
+    event_type: z.string(),
+    from_status: z.enum(QUOTE_STATUSES).nullable(),
+    to_status: z.enum(QUOTE_STATUSES).nullable(),
+    actor_type: z.enum(["customer", "user", "system", "worker"]),
+    public_message: z.string().nullable(),
+    aggregate_version: z.number().int().positive(),
+    spec_revision: z.number().int().positive(),
+    created_at: z.string().datetime(),
+  })
+  .strict()
+export type QuoteEventDto = z.infer<typeof QuoteEventDtoSchema>
+
+/**
+ * `pricing` and `pricing_snapshot_sha256` travel together or not at all: the
+ * customer's accept call echoes the digest, so a price the DTO cannot prove is
+ * a price the customer cannot accept.
+ */
+function pricingPairIsCoherent(value: {
+  pricing: unknown
+  pricing_snapshot_sha256: string | null
+}): boolean {
+  return (value.pricing === null) === (value.pricing_snapshot_sha256 === null)
+}
+
+const PRICE_DRIFT_MESSAGE =
+  "pricing and pricing_snapshot_sha256 must both be present or both null"
+
+export const QuoteDtoSchema = z
+  .object({
+    id: z.string(),
+    status: z.enum(QUOTE_STATUSES),
+    process_key: z.string(),
+    material_key: z.string(),
+    finish_key: z.string(),
+    quantity: z.number().int().min(1).max(100),
+    infill_percent: z.number().nullable(),
+    layer_height_mm: z.number().nullable(),
+    customer_notes: z.string().nullable(),
+    aggregate_version: z.number().int().positive(),
+    spec_revision: z.number().int().positive(),
+    pricing: QuotePriceSnapshotSchema.nullable(),
+    pricing_snapshot_sha256: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .nullable(),
+    analysis: QuoteAnalysisDtoSchema.nullable(),
+    assets: z.array(QuoteAssetDtoSchema),
+    events: z.array(QuoteEventDtoSchema),
+    expires_at: z.string().datetime().nullable(),
+    accepted_at: z.string().datetime().nullable(),
+    created_at: z.string().datetime(),
+    updated_at: z.string().datetime(),
+  })
+  .strict()
+  .refine(pricingPairIsCoherent, PRICE_DRIFT_MESSAGE)
+export type QuoteDto = z.infer<typeof QuoteDtoSchema>
+
+/** The list projection: no assets, events or analysis per row. */
+export const QuoteSummaryDtoSchema = z
+  .object({
+    id: z.string(),
+    status: z.enum(QUOTE_STATUSES),
+    process_key: z.string(),
+    material_key: z.string(),
+    finish_key: z.string(),
+    quantity: z.number().int().min(1).max(100),
+    aggregate_version: z.number().int().positive(),
+    spec_revision: z.number().int().positive(),
+    pricing: QuotePriceSnapshotSchema.nullable(),
+    expires_at: z.string().datetime().nullable(),
+    created_at: z.string().datetime(),
+    updated_at: z.string().datetime(),
+  })
+  .strict()
+export type QuoteSummaryDto = z.infer<typeof QuoteSummaryDtoSchema>
+
+/** Staff see the retry and job facts the customer never needs. No keys. */
+export const AdminQuoteAssetDtoSchema = z
+  .object({
+    id: z.string(),
+    public_asset_id: z.string().uuid(),
+    display_filename: z.string().min(1).max(255),
+    extension: z.enum(QUOTE_MESH_EXTENSIONS),
+    content_type: z.enum(QUOTE_MODEL_CONTENT_TYPES),
+    state: QuoteAssetStateSchema,
+    virus_scan_state: QuoteScanStateSchema,
+    byte_size: z.number().int().nonnegative().nullable(),
+    spec_revision: z.number().int().positive(),
+    analysis_job_id: z.string().uuid().nullable(),
+    finalize_attempt_count: z.number().int().nonnegative(),
+    parse_attempt_count: z.number().int().nonnegative(),
+    finalized_at: z.string().datetime().nullable(),
+    created_at: z.string().datetime(),
+  })
+  .strict()
+export type AdminQuoteAssetDto = z.infer<typeof AdminQuoteAssetDtoSchema>
+
+export const AdminQuoteDtoSchema = z
+  .object({
+    id: z.string(),
+    status: z.enum(QUOTE_STATUSES),
+    owner_customer_id: z.string(),
+    assigned_staff_user_id: z.string().nullable(),
+    process_key: z.string(),
+    material_key: z.string(),
+    finish_key: z.string(),
+    quantity: z.number().int().min(1).max(100),
+    infill_percent: z.number().nullable(),
+    layer_height_mm: z.number().nullable(),
+    customer_notes: z.string().nullable(),
+    aggregate_version: z.number().int().positive(),
+    spec_revision: z.number().int().positive(),
+    pricing: QuotePriceSnapshotSchema.nullable(),
+    pricing_snapshot_sha256: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .nullable(),
+    analysis: QuoteAnalysisDtoSchema.nullable(),
+    assets: z.array(AdminQuoteAssetDtoSchema),
+    events: z.array(QuoteEventDtoSchema),
+    expires_at: z.string().datetime().nullable(),
+    accepted_at: z.string().datetime().nullable(),
+    created_at: z.string().datetime(),
+    updated_at: z.string().datetime(),
+  })
+  .strict()
+  .refine(pricingPairIsCoherent, PRICE_DRIFT_MESSAGE)
+export type AdminQuoteDto = z.infer<typeof AdminQuoteDtoSchema>
+
+export const AdminQuoteSummaryDtoSchema = z
+  .object({
+    id: z.string(),
+    status: z.enum(QUOTE_STATUSES),
+    owner_customer_id: z.string(),
+    assigned_staff_user_id: z.string().nullable(),
+    process_key: z.string(),
+    material_key: z.string(),
+    finish_key: z.string(),
+    quantity: z.number().int().min(1).max(100),
+    aggregate_version: z.number().int().positive(),
+    spec_revision: z.number().int().positive(),
+    pricing: QuotePriceSnapshotSchema.nullable(),
+    expires_at: z.string().datetime().nullable(),
+    created_at: z.string().datetime(),
+    updated_at: z.string().datetime(),
+  })
+  .strict()
+export type AdminQuoteSummaryDto = z.infer<typeof AdminQuoteSummaryDtoSchema>
 
 export { MeshAnalysisResultSchema } from "./mesh-analysis"
 export type { MeshAnalysisResult } from "./mesh-analysis"
