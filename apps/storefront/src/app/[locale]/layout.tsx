@@ -39,13 +39,14 @@ export async function generateMetadata({
         "x-default": "/ro",
       },
     },
+    // Shared card fields only. `title`, `description` and `images` are
+    // deliberately absent: Next fills them per page from that page's own
+    // metadata and its `opengraph-image`, so a product link shows the product.
+    // Declaring them here made every share say the site's tagline.
     openGraph: {
       type: "website",
       siteName: "FORMA",
       locale: safeLocale === "ro" ? "ro_RO" : "en_GB",
-      title: t("title"),
-      description: t("description"),
-      url: `/${safeLocale}`,
     },
   };
 }
