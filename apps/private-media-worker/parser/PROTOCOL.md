@@ -133,10 +133,24 @@ configuration: raising one is a resource/security decision with a §11 entry.
 | 3MF total uncompressed | 128 MiB |
 | Compression ratio | 20:1 |
 | Path depth / length | 8 / 240 bytes |
-| XML part / depth / elements / attributes | 10 MiB / 64 / 2 000 000 / 32 |
+| XML part / depth / elements / attributes | 32 MiB / 64 / 600 000 / 32 |
 | Coordinate magnitude | 100 000 mm |
 | Parse wall clock (internal) | 55 s — below the supervisor's 60 s SIGKILL, so `E_TIMEOUT` is reachable as a result |
 | OBJ line length | 8 KiB |
+
+**The XML element cap is memory-derived.** `lxml` keeps one node per element,
+and what a node costs depends on its attributes, so bytes cannot bound it: a
+part of 4-byte `<v/>` elements could hold 2.6M nodes in 10 MiB. The cap was
+measured on the real loader (`tools/measure_3mf_budget.py`, trimesh 5.2.2 +
+lxml 6.2.1): peak RSS = 72 MiB + 1.46 MiB per 1,000 elements, i.e. a 200k-
+triangle grid (300k elements) peaks at 511 MiB, a 400k-triangle one (600k) at
+958 MiB, and a 750k-triangle one (1.12M) at 1,711 MiB — over the 1.5 GiB
+sandbox. 600 000 elements is ~0.95 GiB, 62% of the sandbox. The same
+measurement set the part cap to 32 MiB (one entry): 10 MiB refused a
+200k-triangle model (13.6 MB part) that the intake policy says is in scope.
+A 3MF therefore tops out near 400k grid triangles (1.5 elements/triangle) or
+150k independent triangles (4 elements/triangle), not the 750k triangle cap —
+the element budget, not the triangle cap, is what binds a 3MF.
 
 ## Geometry rules
 

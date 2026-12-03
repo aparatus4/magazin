@@ -22,6 +22,7 @@ from conftest import (
     three_mf,
 )
 
+import forma_mesh_parser.limits as limits
 import forma_mesh_parser.parse_mesh as parse_mesh
 import forma_mesh_parser.preflight as preflight
 from forma_mesh_parser.preflight import Deadline
@@ -135,6 +136,38 @@ def test_3mf_with_too_many_attributes_is_xml(run_cli):
         f'<model unit="millimeter" {attributes} '
         'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
         "<resources/></model>"
+    )
+    outcome = run_cli(three_mf(model=model), "3mf")
+
+    assert outcome.code == 0
+    assert_rejection_shape(outcome.document, "E_XML")
+
+
+def test_3mf_over_the_element_budget_is_xml(run_cli, monkeypatch):
+    # The budget is a module constant, so lowering it here proves the walk
+    # enforces it without generating a 27 MB fixture. The measured value and
+    # its derivation live in limits.py/PROTOCOL.md (item 2569).
+    monkeypatch.setattr(limits, "XML_MAX_ELEMENTS", 64)
+    model = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<model unit="millimeter" '
+        'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
+        f'<resources><object id="1">{"<v/>" * 80}</object></resources>'
+        '<build><item objectid="1"/></build></model>'
+    )
+    outcome = run_cli(three_mf(model=model), "3mf")
+
+    assert outcome.code == 0
+    assert_rejection_shape(outcome.document, "E_XML")
+
+
+def test_3mf_xml_part_over_the_part_cap_is_xml(run_cli, monkeypatch):
+    monkeypatch.setattr(limits, "XML_PART_MAX_BYTES", 512)
+    model = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<model unit="millimeter" '
+        'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
+        f'<resources><object id="1" name="{"x" * 1024}"/></resources></model>'
     )
     outcome = run_cli(three_mf(model=model), "3mf")
 

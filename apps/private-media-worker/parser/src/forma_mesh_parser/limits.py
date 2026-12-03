@@ -65,14 +65,30 @@ ZIP_ALLOWED_COMPRESSION = (0, 8)
 
 # --- XML (3MF parts) -----------------------------------------------------
 
-#: Largest single XML part (10 MiB).
-XML_PART_MAX_BYTES = 10 * 1024 * 1024
+#: Largest single XML part we will parse (32 MiB, equal to one ZIP entry).
+#:
+#: Measured 2026-12-03 (item 2569, D-59): the old 10 MiB was a planner number
+#: that silently capped 3MF at ~155k grid triangles — a 200k-triangle model is
+#: a 13.6 MB part and was refused `E_XML` although the 25 MiB intake policy
+#: says it is in scope. The entry cap is already 32 MiB, so a part can never be
+#: larger than this; parsing one costs ~0.4 s of streaming.
+XML_PART_MAX_BYTES = 32 * 1024 * 1024
 
 #: Element nesting depth.
 XML_MAX_DEPTH = 64
 
-#: Elements per part.
-XML_MAX_ELEMENTS = 2_000_000
+#: Elements per part, derived from memory, not from bytes (D-59).
+#:
+#: Measured on the real loader (lxml + trimesh, `tools/measure_3mf_budget.py`):
+#: peak RSS = 72 MiB + 1.46 MiB per 1,000 elements, so 600,000 elements is
+#: ~0.95 GiB — 62% of the 1.5 GiB sandbox (item 2568) — and still ~1.2 GiB if a
+#: real file's attribute strings run 30% heavier than the generator's. The
+#: previous 2,000,000 was 2.5x beyond what the sandbox can hold: a legal
+#: 750k-triangle mesh (1.12M elements) already peaks at 1.71 GiB, which is why
+#: the element cap — not the triangle cap — bounds a 3MF. Bytes cannot be the
+#: cap here: 4-byte `<v/>` elements carry no attributes, so a 10 MiB part could
+#: hold 2.6M of them.
+XML_MAX_ELEMENTS = 600_000
 
 #: Attributes per element.
 XML_MAX_ATTRIBUTES = 32
