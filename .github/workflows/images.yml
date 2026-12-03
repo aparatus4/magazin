@@ -1,0 +1,69 @@
+name: images
+
+# The deploy path's only real test until there is a server: build both images
+# the way `forma deploy` will, and validate the compose files and the Caddyfile.
+# Nothing here needs a secret — the build args are placeholders.
+#
+# Why CI and not a laptop: building needs a Docker daemon, and on the dev
+# workstation that means either the docker group (root-equivalent) or a rootless
+# setup whose network driver is not installed. A runner has both and costs
+# nothing for this size of job.
+
+on:
+  push:
+    branches: [migration/medusa]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Medusa image
+        run: docker build -f deploy/Dockerfile.medusa -t forma/medusa:ci .
+
+      - name: Build storefront image
+        run: |
+          docker build -f deploy/Dockerfile.storefront -t forma/storefront:ci \
+            --build-arg NEXT_PUBLIC_MEDUSA_URL=https://api.example.test \
+            --build-arg NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY=pk_test_ci \
+            --build-arg NEXT_PUBLIC_SITE_URL=https://www.example.test \
+            --build-arg NEXT_PUBLIC_ASSET_BASE_URL= \
+            --build-arg NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=pk_test_ci \
+            --build-arg NEXT_PUBLIC_TURNSTILE_SITE_KEY= .
+
+      # A compose file that does not parse is a deploy that fails after the build.
+      - name: Validate compose files
+        run: |
+          sed -E 's|^([A-Z0-9_]+)=$|\1=ci|; s|^(POSTGRES_PASSWORD)=.*|\1=ci|' deploy/.env.example > /tmp/ci.env
+          docker compose --project-name forma-app --env-file /tmp/ci.env \
+            -f deploy/docker-compose.yml config --quiet
+          docker compose --project-name forma-sandbox --env-file /tmp/ci.env \
+            -f deploy/docker-compose.sandbox.yml config --quiet
+
+      - name: Validate the Caddyfile
+        run: |
+          docker run --rm -v "$PWD/deploy:/etc/caddy:ro" \
+            -e SITE_HOST=www.example.test \
+            -e API_HOST=api.example.test \
+            -e ANALYTICS_HOST=analytics.example.test \
+            -e ACME_EMAIL=ci@example.test \
+            caddy:2-alpine validate --config /etc/caddy/Caddyfile --adapter caddyfile
+
+      - name: Lint the Dockerfiles
+        run: |
+          docker run --rm -v "$PWD:/repo" hadolint/hadolint:2 \
+            hadolint deploy/Dockerfile.medusa deploy/Dockerfile.storefront
+
+      # The images are what `forma deploy` ships; keeping them as artefacts makes
+      # a failed build inspectable instead of just red.
+      - name: Report image sizes
+        if: always()
+        run: docker images --format 'table {{.Repository}}\t{{.Tag}}\t{{.Size}}' | grep -E 'forma/|REPOSITORY'
