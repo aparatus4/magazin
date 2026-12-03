@@ -128,8 +128,13 @@ export default async function verifyQuoteRoutes({ container }: ExecArgs) {
     quoteRateBucketFor("POST", "/store/custom/quotes/quo_1/checkout"),
     "quotes:checkout",
   )
+  assertEqual(
+    "the completion route is its own budget",
+    quoteRateBucketFor("POST", "/store/custom/quotes/quo_1/complete"),
+    "quotes:complete",
+  )
   assertEqual("a read is unmetered", quoteRateBucketFor("GET", "/store/custom/quotes/quo_1"), null)
-  assertEqual("one body cap per quote mutation", QUOTE_BODY_PARSER_ROUTES.length, 5)
+  assertEqual("one body cap per quote mutation", QUOTE_BODY_PARSER_ROUTES.length, 6)
   assertEqual("one internal report body cap", QUOTE_FAILURE_BODY_PARSER_ROUTES.length, 1)
 
   const routeFiles = [
@@ -141,6 +146,7 @@ export default async function verifyQuoteRoutes({ container }: ExecArgs) {
     "api/store/custom/quotes/[id]/analysis/route.ts",
     "api/store/custom/quotes/[id]/accept/route.ts",
     "api/store/custom/quotes/[id]/checkout/route.ts",
+    "api/store/custom/quotes/[id]/complete/route.ts",
     "api/internal/custom/quotes/analysis-failures/route.ts",
   ]
   const missingFiles = routeFiles.filter((file) => !existsSync(join(process.cwd(), "src", file)))
@@ -368,6 +374,8 @@ export default async function verifyQuoteRoutes({ container }: ExecArgs) {
     const ipAcceptF = ipFor(13)
     const ipCheckoutA = ipFor(14)
     const ipCheckoutF = ipFor(15)
+    const ipCompleteA = ipFor(16)
+    const ipCompleteF = ipFor(17)
 
     // 1. Authentication comes first on every route in the family.
     const anonymousChecks: Array<{ name: string; method: string; path: string }> = [
@@ -382,6 +390,7 @@ export default async function verifyQuoteRoutes({ container }: ExecArgs) {
       },
       { name: "accept", method: "POST", path: "/store/custom/quotes/quo_missing/accept" },
       { name: "checkout", method: "POST", path: "/store/custom/quotes/quo_missing/checkout" },
+      { name: "completion", method: "POST", path: "/store/custom/quotes/quo_missing/complete" },
       { name: "an upper-case collection", method: "POST", path: "/STORE/CUSTOM/QUOTES" },
     ]
     for (const check of anonymousChecks) {
@@ -842,6 +851,53 @@ export default async function verifyQuoteRoutes({ container }: ExecArgs) {
         "a foreign checkout and a missing one are byte-identical",
         foreignCheckout.text,
         missingCheckout.text,
+      )
+
+      // 11b. Completion: an unconverted quote is refused, a foreign one is 404,
+      // the body is strict, and a foreign completion is indistinguishable from a
+      // missing one — the same uniform 404 the checkout route answers.
+      const completeDraft = await call({
+        method: "POST",
+        path: `/store/custom/quotes/${createdId}/complete`,
+        token: mintToken(customerA),
+        ip: ipCompleteA,
+        body: {},
+      })
+      assertEqual("completing an unconverted quote is 409", completeDraft.status, 409)
+      assertEqual(
+        "completing an unconverted quote answers QUOTE_NOT_CONVERTED",
+        codeOf(completeDraft),
+        "QUOTE_NOT_CONVERTED",
+      )
+
+      const completeWithAmount = await call({
+        method: "POST",
+        path: `/store/custom/quotes/${createdId}/complete`,
+        token: mintToken(customerA),
+        ip: ipCompleteA,
+        body: { amount_minor: 1 },
+      })
+      assertEqual("a completion body naming an amount is 400", completeWithAmount.status, 400)
+
+      const foreignComplete = await call({
+        method: "POST",
+        path: `/store/custom/quotes/${createdId}/complete`,
+        token: mintToken(customerF),
+        ip: ipCompleteF,
+        body: {},
+      })
+      const missingComplete = await call({
+        method: "POST",
+        path: "/store/custom/quotes/quo_00000000000000000000000000/complete",
+        token: mintToken(customerF),
+        ip: ipCompleteF,
+        body: {},
+      })
+      assertEqual("a foreign completion is 404", foreignComplete.status, 404)
+      assertEqual(
+        "a foreign completion and a missing one are byte-identical",
+        foreignComplete.text,
+        missingComplete.text,
       )
     }
 

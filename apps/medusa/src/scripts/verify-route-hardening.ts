@@ -607,6 +607,11 @@ export default async function verifyRouteHardening({ container }: ExecArgs) {
     "quotes:checkout",
   )
   assertEqual(
+    "quote completion is its own budget",
+    quoteRateBucketFor("POST", "/store/custom/quotes/quo_1/complete"),
+    "quotes:complete",
+  )
+  assertEqual(
     "the quote detail read is not metered by the mutation table",
     quoteRateBucketFor("GET", "/store/custom/quotes/quo_1"),
     null,
@@ -654,6 +659,7 @@ export default async function verifyRouteHardening({ container }: ExecArgs) {
     "/store/custom/quotes/quo_1/assets/qasset_1/finalize",
     "/store/custom/quotes/quo_1/accept",
     "/store/custom/quotes/quo_1/checkout",
+    "/store/custom/quotes/quo_1/complete",
   ]
   assertEqual("one body cap per quote mutation", QUOTE_BODY_PARSER_ROUTES.length, QUOTE_BODY_CAP_SAMPLES.length)
   QUOTE_BODY_PARSER_ROUTES.forEach((route, index) => {

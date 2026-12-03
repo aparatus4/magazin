@@ -1,5 +1,5 @@
 import type { MedusaContainer } from "@medusajs/framework/types"
-import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { ContainerRegistrationKeys, MedusaError } from "@medusajs/framework/utils"
 
 import { QUOTES_MODULE } from "../../modules/quotes"
 
@@ -84,4 +84,81 @@ export async function listQuoteCartLinks(
     [QUOTES_MODULE]: { quote_id: quoteId },
     cart: { cart_id: undefined },
   })) as { cart_id: string }[]
+}
+
+/* ------------------------------------------------------------------------- *
+ * Quote ↔ Order (§9.7 item 2576)
+ *
+ * The link is written twice on purpose: synchronously by the completion route,
+ * so the response is truthful, and by the `order.placed` subscriber, so an order
+ * completed through any other path still gets its quote. Both paths are
+ * idempotent and both refuse to overwrite an existing different order: the link
+ * is single-use (D-48), and `create` alone would answer `Cannot create multiple
+ * links` for the second writer.
+ * ------------------------------------------------------------------------- */
+
+/** The quote's one order, if the link exists. */
+export async function listQuoteOrderLinks(
+  container: MedusaContainer,
+  quoteId: string,
+): Promise<{ order_id: string }[]> {
+  return (await linkService(container).list({
+    [QUOTES_MODULE]: { quote_id: quoteId },
+    order: { order_id: undefined },
+  })) as { order_id: string }[]
+}
+
+/**
+ * The quote behind a cart, read from the link table — never from line-item
+ * metadata, which is a claim the cart's writer chose.
+ */
+export async function findQuoteByCart(
+  container: MedusaContainer,
+  cartId: string,
+): Promise<string | null> {
+  const rows = (await linkService(container).list({
+    [QUOTES_MODULE]: { quote_id: undefined },
+    cart: { cart_id: cartId },
+  })) as { quote_id?: string }[]
+  return rows[0]?.quote_id ?? null
+}
+
+type EnsureLinkOutcome = "created" | "existing"
+
+function linkConflict(): never {
+  throw new MedusaError(MedusaError.Types.CONFLICT, "QUOTE_ORDER_CONFLICT")
+}
+
+/**
+ * Idempotently associate the quote with its order.
+ *
+ * A concurrent writer can win between the read and the `create`; the link
+ * service refuses the second insert, so that failure is re-read rather than
+ * treated as an error. A link that already names a *different* order is the
+ * stale-acceptance case the one-to-one link exists to refuse.
+ */
+export async function ensureQuoteOrderLink(
+  container: MedusaContainer,
+  quoteId: string,
+  orderId: string,
+): Promise<EnsureLinkOutcome> {
+  const existing = await listQuoteOrderLinks(container, quoteId)
+  if (existing.length > 0) {
+    if (existing[0]?.order_id !== orderId) linkConflict()
+    return "existing"
+  }
+
+  try {
+    await linkService(container).create({
+      [QUOTES_MODULE]: { quote_id: quoteId },
+      order: { order_id: orderId },
+    })
+    return "created"
+  } catch {
+    // The unique key on the pair, or the one-to-one rule, refused the insert:
+    // re-read and let the winner decide.
+    const after = await listQuoteOrderLinks(container, quoteId)
+    if (after.length > 0 && after[0]?.order_id === orderId) return "existing"
+    linkConflict()
+  }
 }

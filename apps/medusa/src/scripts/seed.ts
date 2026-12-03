@@ -15,6 +15,7 @@ import {
   linkSalesChannelsToApiKeyWorkflow,
   linkSalesChannelsToStockLocationWorkflow,
   updateRegionsWorkflow,
+  updateProductsWorkflow,
   updateStoresWorkflow,
 } from "@medusajs/medusa/core-flows"
 
@@ -723,6 +724,10 @@ export default async function seedFormaData({ container }: ExecArgs) {
               },
             ],
             sales_channels: [{ id: quoteSalesChannel.id }],
+            // A print is a physical good: without this profile the cart item
+            // cannot be covered by any shipping method and completion refuses
+            // with "shipping profiles ... not satisfied" (§9.7 item 2576).
+            shipping_profile_id: shippingProfile.id,
             metadata: {
               data_status: "internal",
               forma: { internal: true, availability: "custom" },
@@ -734,6 +739,42 @@ export default async function seedFormaData({ container }: ExecArgs) {
     logger.info("FORMA seed: created the hidden custom-print product.")
   } else {
     logger.info("FORMA seed: the hidden custom-print product already exists.")
+  }
+
+  // The quote channel must reach the stock location's fulfillment set, or the
+  // cart it owns can list no shipping option at all and completion is
+  // impossible (§9.7 item 2576). Linking a channel is idempotent here, exactly
+  // as the storefront channel's link above is on every re-seed.
+  await linkSalesChannelsToStockLocationWorkflow(container).run({
+    input: {
+      id: stockLocation.id,
+      add: [quoteSalesChannel.id],
+    },
+  })
+
+  // Repair for a product that predates the attachment: an item without a
+  // shipping profile can never be covered by a shipping method.
+  const [printProduct] = await productService.listProducts(
+    { handle: CUSTOM_PRINT_PRODUCT_HANDLE },
+    { select: ["id", "handle"] },
+  )
+  if (printProduct) {
+    const { data: printProfileRows } = await query.graph({
+      entity: "product",
+      fields: ["id", "shipping_profile.id"],
+      filters: { id: printProduct.id },
+    })
+    if (!printProfileRows[0]?.shipping_profile?.id) {
+      await updateProductsWorkflow(container).run({
+        input: {
+          selector: { id: printProduct.id },
+          update: { shipping_profile_id: shippingProfile.id },
+        },
+      })
+      logger.info(
+        "FORMA seed: attached the shipping profile to the hidden custom-print product.",
+      )
+    }
   }
 
   // --- Inventory levels ----------------------------------------------------

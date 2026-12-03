@@ -364,6 +364,11 @@ export const QUOTE_BODY_PARSER_ROUTES = [
     methods: ["POST"],
     bodyParser: { sizeLimit: QUOTE_BODY_LIMITS.checkout },
   },
+  {
+    matcher: /^\/store\/custom\/quotes\/[^/]+\/complete(?:\/+)?$/i,
+    methods: ["POST"],
+    bodyParser: { sizeLimit: QUOTE_BODY_LIMITS.complete },
+  },
 ] satisfies Array<{
   matcher: RegExp
   methods: ("POST" | "GET" | "PUT" | "PATCH" | "DELETE" | "OPTIONS" | "HEAD" | "ALL" | "USE")[]

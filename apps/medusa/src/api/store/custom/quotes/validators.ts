@@ -46,7 +46,44 @@ export const UploadIntentBodySchema = CreateUploadIntentSchema.extend({
 export const FinalizeBodySchema = FinalizeQuoteUploadSchema
 export const AcceptBodySchema = AcceptQuoteSchema
 
-/** Checkout takes no input: an absent body is accepted, any key is a 400. */
+/**
+ * The checkout body (§9.7 item 2576).
+ *
+ * Empty is valid — the price comes from the accepted snapshot, and a customer
+ * who already saved an address pays with one call. When present, every field is
+ * the customer's own data: an email for the receipt, a Romania delivery address,
+ * and a shipping-option id that the server checks against the cart's own option
+ * list. No amount, currency, customer or cart id is accepted here, so the strict
+ * schema refuses them by name.
+ */
+export const QuoteCheckoutBodySchema = z
+  .object({
+    email: z.string().trim().email().max(254).optional(),
+    shipping_option_id: z.string().trim().min(1).max(64).optional(),
+    shipping_address: z
+      .object({
+        first_name: z.string().trim().min(1).max(120),
+        last_name: z.string().trim().min(1).max(120),
+        address_1: z.string().trim().min(1).max(240),
+        address_2: z.string().trim().max(240).nullish(),
+        city: z.string().trim().min(1).max(120),
+        postal_code: z.string().trim().min(1).max(24),
+        province: z.string().trim().max(120).nullish(),
+        country_code: z
+          .string()
+          .trim()
+          .transform((value) => value.toLowerCase())
+          .refine((value) => value === "ro", {
+            message: "country_code must be ro (Romania-only delivery)",
+          }),
+        phone: z.string().trim().min(6).max(32).nullish(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict()
+
+/** Completion takes no input: an absent body is accepted, any key is a 400. */
 export const EmptyBodySchema = z.object({}).strict()
 
 export { parseBody }

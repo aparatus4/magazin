@@ -148,6 +148,7 @@ export const QUOTE_RATE_LIMITS = {
   "quotes:finalize": { perCustomer: 30, perIp: 60, burst: 5, windowMs: HOUR_MS },
   "quotes:accept": { perCustomer: 10, perIp: 30, burst: 3, windowMs: HOUR_MS },
   "quotes:checkout": { perCustomer: 10, perIp: 30, burst: 2, windowMs: HOUR_MS },
+  "quotes:complete": { perCustomer: 10, perIp: 30, burst: 2, windowMs: HOUR_MS },
 } as const satisfies Record<string, TokenBucketRule>
 
 export type QuoteRateBucket = keyof typeof QUOTE_RATE_LIMITS
@@ -169,6 +170,7 @@ const QUOTE_BUCKET_PATTERNS: ReadonlyArray<{
   },
   { pattern: /^\/store\/custom\/quotes\/[^/]+\/accept$/, bucket: "quotes:accept" },
   { pattern: /^\/store\/custom\/quotes\/[^/]+\/checkout$/, bucket: "quotes:checkout" },
+  { pattern: /^\/store\/custom\/quotes\/[^/]+\/complete$/, bucket: "quotes:complete" },
 ]
 
 /**
@@ -542,6 +544,7 @@ export const QUOTE_BODY_LIMITS = {
   finalize: "8kb",
   accept: "8kb",
   checkout: "4kb",
+  complete: "2kb",
 } as const
 
 export type QuoteBodyLimit = keyof typeof QUOTE_BODY_LIMITS

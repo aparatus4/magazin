@@ -25,6 +25,7 @@
     "verify:quote-routes": "medusa exec ./src/scripts/verify-quote-routes.ts",
     "verify:quote-result-sink": "medusa exec ./src/scripts/verify-quote-result-sink.ts",
     "verify:quote-admin": "medusa exec ./src/scripts/verify-quote-admin.ts",
+    "verify:quote-checkout": "medusa exec ./src/scripts/verify-quote-checkout.ts",
     "staff-role:grant": "medusa exec ./src/scripts/grant-staff-role.ts",
     "start": "medusa start",
     "dev": "medusa develop",
