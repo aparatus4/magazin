@@ -16,6 +16,14 @@ import {
 import { REVIEW_STATUSES } from "@forma/contracts/review"
 
 import { ADMIN_REVIEW_STATUSES } from "../admin/lib/review-state"
+import {
+  REVIEW_REQUEST_TEMPLATE,
+  buildReviewRequestUrl,
+  decideReviewRequest,
+  reviewRequestKey,
+  sendReviewRequest,
+} from "../lib/reviews/notifications"
+import { renderEmailTemplate, supportedEmailTemplates } from "../modules/resend-notification/templates"
 import { REVIEWS_MODULE } from "../modules/reviews"
 import type ReviewsModuleService from "../modules/reviews/service"
 import { requireReviewableLineItem, listReviewableLineItems } from "../lib/reviews/order-eligibility"
@@ -172,7 +180,10 @@ export default async function verifyReviews({ container }: ExecArgs) {
    * column does not exist — which is exactly why the fixture goes through the
    * workflows instead.
    */
+  let deliveredFulfillmentId: string | null = null
+
   async function createOrder(email: string, shipped: boolean) {
+    let fulfillmentId: string | null = null
     const { result } = await createOrdersWorkflow(container).run({
       input: {
         region_id: region.id,
@@ -198,9 +209,10 @@ export default async function verifyReviews({ container }: ExecArgs) {
       await createOrderShipmentWorkflow(container).run({
         input: { order_id: result.id, fulfillment_id: fulfillment.id, items },
       })
+      fulfillmentId = fulfillment.id
     }
 
-    return result
+    return { order: result, fulfillment_id: fulfillmentId }
   }
 
   const stranger = (
@@ -209,13 +221,15 @@ export default async function verifyReviews({ container }: ExecArgs) {
     ])
   )[0].id as string
 
-  const deliveredOrder = await createOrder(`${EMAIL_PREFIX}owner@example.invalid`, true)
+  const deliveredFixture = await createOrder(`${EMAIL_PREFIX}owner@example.invalid`, true)
+  const deliveredOrder = deliveredFixture.order
+  deliveredFulfillmentId = deliveredFixture.fulfillment_id
   const owner = deliveredOrder.customer_id as string
 
   // The second order belongs to the same customer on purpose: the assertion is
   // "the same owner cannot review an unshipped order", not "a different owner
   // cannot see it" (that is the 404 case above).
-  const pendingOrder = await createOrder(`${EMAIL_PREFIX}owner@example.invalid`, false)
+  const { order: pendingOrder } = await createOrder(`${EMAIL_PREFIX}owner@example.invalid`, false)
   if (pendingOrder.customer_id !== owner) {
     logger.warn(
       `fixture note: the second order resolved to ${String(pendingOrder.customer_id)}, not ${owner}`,
@@ -422,7 +436,94 @@ export default async function verifyReviews({ container }: ExecArgs) {
   )
 
   /* ----------------------------------------------------------------------- *
-   * 4. HTTP surface (when the API is running)
+   * 4. The review-request email (§9.8 item 11)
+   * ----------------------------------------------------------------------- */
+
+  console.log("\nreview-request email")
+
+  const decisionReason = (decision: ReturnType<typeof decideReviewRequest>): string =>
+    decision.send ? "send" : decision.reason
+
+  check(
+    "the template is registered",
+    supportedEmailTemplates.includes(REVIEW_REQUEST_TEMPLATE),
+  )
+
+  const rendered = renderEmailTemplate(
+    REVIEW_REQUEST_TEMPLATE,
+    {
+      order_ref: String(deliveredOrder.display_id ?? deliveredOrder.id),
+      review_url: buildReviewRequestUrl("https://forma.example", deliveredOrder.id),
+    },
+    { storeName: "FORMA", storeUrl: "https://forma.example" },
+  )
+  check("the subject names the order", rendered.subject.includes(String(deliveredOrder.display_id ?? deliveredOrder.id)))
+  check(
+    "the html carries the account link",
+    rendered.html.includes(`/ro/account/orders/${deliveredOrder.id}`),
+  )
+
+  check(
+    "a fulfilment id is required",
+    decideReviewRequest({ fulfillmentId: "not a fulfilment", noNotification: null, order: null }).send === false,
+  )
+  check(
+    "a staff no-notification shipment is skipped",
+    decisionReason(decideReviewRequest({
+      fulfillmentId: deliveredFulfillmentId,
+      noNotification: true,
+      order: { email: "x@example.invalid", items: [{ product_id: "prod_x" }] },
+    })) === "notified-disabled",
+  )
+  check(
+    "a commission-charge order is skipped",
+    decisionReason(decideReviewRequest({
+      fulfillmentId: deliveredFulfillmentId,
+      noNotification: null,
+      order: { email: "x@example.invalid", metadata: { commission_id: "com_1" }, items: [{ product_id: "prod_x" }] },
+    })) === "internal-charge",
+  )
+  check(
+    "an order with no product line is skipped",
+    decisionReason(decideReviewRequest({
+      fulfillmentId: deliveredFulfillmentId,
+      noNotification: null,
+      order: { email: "x@example.invalid", items: [{ product_id: null }] },
+    })) === "nothing-reviewable",
+  )
+  check(
+    "a shipped shop order is asked",
+    decideReviewRequest({
+      fulfillmentId: deliveredFulfillmentId,
+      noNotification: null,
+      order: { email: "x@example.invalid", items: [{ product_id: "prod_x" }] },
+    }).send === true,
+  )
+
+  const firstRequest = await sendReviewRequest(container, {
+    to: `${EMAIL_PREFIX}owner@example.invalid`,
+    order_id: deliveredOrder.id,
+    order_ref: String(deliveredOrder.display_id ?? deliveredOrder.id),
+    review_url: buildReviewRequestUrl("https://forma.example", deliveredOrder.id),
+    channel: "feed",
+  })
+  check("the request is stored once", firstRequest.deduplicated === false && Boolean(firstRequest.id))
+  check("the stored key is per order", firstRequest.idempotency_key === reviewRequestKey(deliveredOrder.id))
+
+  const repeatRequest = await sendReviewRequest(container, {
+    to: `${EMAIL_PREFIX}owner@example.invalid`,
+    order_id: deliveredOrder.id,
+    order_ref: String(deliveredOrder.display_id ?? deliveredOrder.id),
+    review_url: buildReviewRequestUrl("https://forma.example", deliveredOrder.id),
+    channel: "feed",
+  })
+  check(
+    "a redelivered shipment does not ask twice",
+    repeatRequest.deduplicated === true && repeatRequest.id === firstRequest.id,
+  )
+
+  /* ----------------------------------------------------------------------- *
+   * 5. HTTP surface (when the API is running)
    * ----------------------------------------------------------------------- */
 
   console.log("\nhttp")
@@ -483,6 +584,10 @@ export default async function verifyReviews({ container }: ExecArgs) {
    * ----------------------------------------------------------------------- */
 
   console.log("\nfixtures: purging")
+  if (firstRequest?.id) {
+    const notificationService = container.resolve(Modules.NOTIFICATION) as any
+    await notificationService.deleteNotifications([firstRequest.id]).catch(() => undefined)
+  }
   await purgeFixtures()
   check(
     "no review row survived the purge",

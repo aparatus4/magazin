@@ -8,6 +8,7 @@ import {
 } from "../../../lib/quotes/notifications/policy"
 import { renderCommissionMomentTemplate } from "./commission-moment"
 import { renderOrderCreatedTemplate } from "./order-created"
+import { renderReviewRequestTemplate } from "./review-request"
 import { renderQuoteMomentTemplate } from "./quote-moment"
 import type { EmailTemplate, TemplateBrand, TemplateData } from "./layout"
 
@@ -43,6 +44,7 @@ const quoteTemplates: Record<string, TemplateRenderer> = Object.fromEntries(
 
 const templates: Record<string, TemplateRenderer> = {
   "order-created-template": renderOrderCreatedTemplate,
+  "review-request-template": renderReviewRequestTemplate,
   ...commissionTemplates,
   ...quoteTemplates,
 }
