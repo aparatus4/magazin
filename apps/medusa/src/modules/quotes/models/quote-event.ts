@@ -26,6 +26,13 @@ export const QuoteEvent = model.define("quote_event", {
   from_status: model.text().nullable(),
   to_status: model.text().nullable(),
   public_message: model.text().nullable(),
+  /**
+   * The staff note (§9.7 item 2577). Deliberately a second column rather than a
+   * reuse of `public_message`: an internal remark about an ambiguous model is
+   * not something the customer is shown, and two audiences in one field is how
+   * one of them ends up reading the other's words.
+   */
+  private_note: model.text().nullable(),
   aggregate_version: model.number(),
   spec_revision: model.number(),
   occurred_at: model.dateTime(),

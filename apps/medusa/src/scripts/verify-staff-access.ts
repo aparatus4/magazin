@@ -13,6 +13,7 @@ import {
   COMMISSION_ADMIN_BODY_PARSER_ROUTES,
   COMMISSION_ADMIN_ROLE_ROUTES,
   COMMISSION_ADMIN_ROUTE_MATCHER,
+  QUOTE_ADMIN_ROLE_ROUTES,
 } from "../api/middlewares"
 import { COMMISSIONS_MODULE } from "../modules/commissions"
 import { STAFF_ACCESS_MODULE } from "../modules/staff-access"
@@ -190,23 +191,40 @@ export default async function verifyStaffAccess({ container }: ExecArgs) {
     checkout: ["/admin/custom/commissions/com_1/checkout/balance"],
     mismatch: ["/admin/custom/commissions/com_1/charges/chg_1/mismatch"],
     marketing: ["/admin/custom/commissions/com_1/assets/ast_1/marketing"],
+    quoteRead: ["/admin/custom/quotes", "/admin/custom/quotes/quo_1"],
+    quoteAssign: ["/admin/custom/quotes/quo_1/assign"],
+    quoteReview: [
+      "/admin/custom/quotes/quo_1/reject",
+      "/admin/custom/quotes/quo_1/replacement-upload",
+    ],
+    quotePrice: [
+      "/admin/custom/quotes/quo_1/approve",
+      "/admin/custom/quotes/quo_1/send",
+      "/admin/custom/quotes/quo_1/price",
+    ],
   }
+
+  const ADMIN_ROLE_ROUTES = [
+    ...COMMISSION_ADMIN_ROLE_ROUTES,
+    ...QUOTE_ADMIN_ROLE_ROUTES,
+  ]
 
   for (const [action, samplePaths] of Object.entries(SAMPLE_PATHS) as Array<
     [keyof typeof STAFF_ROUTE_ROLES, string[]]
   >) {
-    const entry = COMMISSION_ADMIN_ROLE_ROUTES.find(
-      (route) => route.allowed === STAFF_ROUTE_ROLES[action]
-    )
-    if (!entry) {
-      fail(`a role entry exists for ${action}`, "no matcher carries these roles")
-      continue
-    }
     for (const sample of samplePaths) {
-      assert(
-        `${action} matcher matches ${sample}`,
-        entry.matcher.test(sample)
+      // One action can own several routes (reject and replacement-upload are the
+      // same authority), so the entry is resolved per sample path rather than
+      // once per action.
+      const entry = ADMIN_ROLE_ROUTES.find(
+        (route) =>
+          route.allowed === STAFF_ROUTE_ROLES[action] && route.matcher.test(sample)
       )
+      if (!entry) {
+        fail(`a role entry exists for ${action}`, `no matcher covers ${sample}`)
+        continue
+      }
+      assert(`${action} matcher matches ${sample}`, entry.matcher.test(sample))
       assert(
         `${action} matcher matches the trailing-slash form`,
         entry.matcher.test(`${sample}/`)

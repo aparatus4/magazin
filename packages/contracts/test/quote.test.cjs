@@ -595,9 +595,25 @@ describe("Admin projections", () => {
       owner_customer_id: "cus_01",
       assigned_staff_user_id: "user_01",
       assets: [adminAsset],
+      events: [{ ...event(), private_note: "scale looked ambiguous" }],
+      order_ids: ["order_01"],
+      cart_ids: ["cart_01"],
     }
     assert.equal(AdminQuoteAssetDtoSchema.safeParse(adminAsset).success, true)
     assert.equal(AdminQuoteDtoSchema.safeParse(adminQuote).success, true)
+    // The staff lens without the private note is not the staff lens.
+    assert.equal(
+      AdminQuoteDtoSchema.safeParse({ ...adminQuote, events: [event()] }).success,
+      false,
+    )
+    // And the customer lens never accepts it.
+    assert.equal(
+      QuoteDtoSchema.safeParse({
+        ...quote(),
+        events: [{ ...event(), private_note: "internal" }],
+      }).success,
+      false,
+    )
   })
 
   test("even staff never receive an object key", () => {

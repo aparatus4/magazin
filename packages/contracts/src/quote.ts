@@ -612,6 +612,19 @@ export const AdminQuoteAssetDtoSchema = z
   .strict()
 export type AdminQuoteAssetDto = z.infer<typeof AdminQuoteAssetDtoSchema>
 
+/**
+ * The staff lens on the audit trail (§9.7 item 2577).
+ *
+ * `private_note` is the one field a customer projection must never carry: an
+ * internal remark about an ambiguous model is not a message to the customer.
+ * The customer-facing `QuoteEventDtoSchema` stays as it is, and the two schemas
+ * are strict, so a handler that emits the wrong lens fails at `.parse`.
+ */
+export const AdminQuoteEventDtoSchema = QuoteEventDtoSchema.extend({
+  private_note: z.string().nullable(),
+}).strict()
+export type AdminQuoteEventDto = z.infer<typeof AdminQuoteEventDtoSchema>
+
 export const AdminQuoteDtoSchema = z
   .object({
     id: z.string(),
@@ -634,7 +647,15 @@ export const AdminQuoteDtoSchema = z
       .nullable(),
     analysis: QuoteAnalysisDtoSchema.nullable(),
     assets: z.array(AdminQuoteAssetDtoSchema),
-    events: z.array(QuoteEventDtoSchema),
+    events: z.array(AdminQuoteEventDtoSchema),
+    /**
+     * The conversions this quote already produced (§9.7 item 2577's "order
+     * links"). One accepted quote converts once, but a cart is a checkout
+     * attempt and an order is the result, so both are listed by id only — the
+     * board links out to Medusa's own order page rather than copying order data.
+     */
+    order_ids: z.array(z.string()),
+    cart_ids: z.array(z.string()),
     expires_at: z.string().datetime().nullable(),
     accepted_at: z.string().datetime().nullable(),
     created_at: z.string().datetime(),

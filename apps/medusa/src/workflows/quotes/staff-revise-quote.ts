@@ -24,6 +24,8 @@ export type StaffReviseQuoteWorkflowInput = {
   expected_aggregate_version: number
   /** Customer-visible note recorded with the price event. */
   message?: string | null
+  /** Staff-only note on the same event; never shown to the customer. */
+  private_note?: string | null
 }
 
 export type StaffReviseQuoteWorkflowOutput = {
@@ -71,6 +73,7 @@ const reviseStep = createStep(
       expires_at: expiresAt,
       expected_aggregate_version: input.expected_aggregate_version,
       message: input.message ?? null,
+      private_note: input.private_note ?? null,
     })
 
     return new StepResponse(result)

@@ -124,6 +124,8 @@ export type QuoteEventRow = {
   from_status: string | null
   to_status: string | null
   public_message: string | null
+  /** Staff-only note; never part of the customer projection (item 2577). */
+  private_note: string | null
   aggregate_version: number
   spec_revision: number
   occurred_at: Date
@@ -370,20 +372,45 @@ class QuotesModuleService extends MedusaService({
     )
   }
 
+  /**
+   * The staff work queue (§9.7 item 2577).
+   *
+   * Paged on the server: the board shows 20 rows and needs the total, so a
+   * `take: 200` scan would render a pagination control that lies. Filters are
+   * the three columns an operator triages on — status, assignee and the owning
+   * customer — and the order is newest first, matching every other queue.
+   */
   @InjectManager()
   async listQuotesForStaff(
-    filter: { status?: QuoteStatus; assigned_staff_user_id?: string } = {},
+    filter: {
+      status?: QuoteStatus
+      assigned_staff_user_id?: string
+      owner_customer_id?: string
+      limit?: number
+      offset?: number
+    } = {},
     @MedusaContext() context: Context<EntityManager> = {},
-  ): Promise<QuoteRow[]> {
+  ): Promise<{ quotes: QuoteRow[]; count: number }> {
     const where: Record<string, unknown> = {}
     if (filter.status) where.status = filter.status
     if (filter.assigned_staff_user_id) {
       where.assigned_staff_user_id = filter.assigned_staff_user_id
     }
-    return await this.quoteRepository_.find(
-      { where, orderBy: { created_at: "DESC" }, take: 200 },
+    if (filter.owner_customer_id) where.owner_customer_id = filter.owner_customer_id
+
+    const limit = Math.min(Math.max(filter.limit ?? 20, 1), 100)
+    const offset = Math.max(filter.offset ?? 0, 0)
+    const [quotes, count] = await this.quoteRepository_.findAndCount(
+      {
+        where,
+        // Medusa's repository takes paging/order in `options`, not at the top
+        // level: a `take`/`skip` pair here is silently ignored and the whole
+        // table comes back.
+        options: { limit, offset, orderBy: { created_at: "DESC" } },
+      },
       context,
     )
+    return { quotes, count }
   }
 
   /* --------------------------------------------------------------------- *
@@ -535,6 +562,8 @@ class QuotesModuleService extends MedusaService({
       actor: QuoteActor
       /** Customer-visible reason; required for a cancellation. */
       reason?: string | null
+      /** Staff-only note on the same event; never shown to the customer. */
+      private_note?: string | null
     },
     @MedusaContext() context: Context<EntityManager> = {},
   ): Promise<{ quote: QuoteRow; event: QuoteEventRow }> {
@@ -550,6 +579,7 @@ class QuotesModuleService extends MedusaService({
       to_status: QuoteStatus
       actor: QuoteActor
       reason?: string | null
+      private_note?: string | null
     },
     @MedusaContext() context: Context<EntityManager> = {},
   ): Promise<{ quote: QuoteRow; event: QuoteEventRow }> {
@@ -592,11 +622,180 @@ class QuotesModuleService extends MedusaService({
         actor: input.actor,
         eventType: `status:${input.to_status}`,
         message: input.reason ?? null,
+        privateNote: input.private_note ?? null,
       },
       context,
     )
 
     return { quote: await this.retrieveQuoteOrThrow(input.id, context), event }
+  }
+
+  /* --------------------------------------------------------------------- *
+   * Staff operations (§9.7 item 2577)
+   * --------------------------------------------------------------------- */
+
+  /**
+   * Assign (or clear) the staff owner of a quote.
+   *
+   * Assignment is not a state transition — the lifecycle is unchanged, so the
+   * edge table is untouched — but it is a mutation an audit trail must record,
+   * so the aggregate version advances and exactly one event lands with it, the
+   * same CAS discipline every other write uses. The assignee is a *claim*: the
+   * board passes an Admin user id, and a later role change narrows what that
+   * person can actually do, because `requireRole` reads live grants per request.
+   */
+  @InjectManager()
+  async assignQuote(
+    input: {
+      quote_id: string
+      assigned_staff_user_id: string | null
+      expected_aggregate_version: number
+      actor: QuoteActor
+      private_note?: string | null
+    },
+    @MedusaContext() context: Context<EntityManager> = {},
+  ): Promise<{ quote: QuoteRow; event: QuoteEventRow | null }> {
+    return await this.assignQuote_(input, context)
+  }
+
+  @InjectTransactionManager()
+  protected async assignQuote_(
+    input: {
+      quote_id: string
+      assigned_staff_user_id: string | null
+      expected_aggregate_version: number
+      actor: QuoteActor
+      private_note?: string | null
+    },
+    @MedusaContext() context: Context<EntityManager> = {},
+  ): Promise<{ quote: QuoteRow; event: QuoteEventRow | null }> {
+    if (input.actor.kind !== "user") notAllowed("FORBIDDEN_ACTOR")
+    if (!input.actor.roles.includes("ops") && !input.actor.roles.includes("admin")) {
+      notAllowed("FORBIDDEN_ROLE")
+    }
+
+    const current = await this.retrieveQuoteOrThrow(input.quote_id, context)
+    if (TERMINAL_QUOTE_STATUSES.includes(current.status)) conflict("TERMINAL_QUOTE")
+    if (current.aggregate_version !== input.expected_aggregate_version) {
+      conflict("STALE_STATE")
+    }
+
+    let target: string | null = null
+    if (input.assigned_staff_user_id !== null) {
+      const candidate = String(input.assigned_staff_user_id).trim()
+      if (candidate.length === 0 || candidate.length > 128) invalid("INVALID_ASSIGNEE")
+      target = candidate
+    }
+
+    // Re-sending the same assignment is not a state change, so it neither
+    // advances the version nor appends a second identical row.
+    if (current.assigned_staff_user_id === target) {
+      return { quote: current, event: null }
+    }
+
+    const nextVersion = current.aggregate_version + 1
+    const manager = context.transactionManager as EntityManager
+    const affected: number = await manager.nativeUpdate(
+      "quote",
+      { id: current.id, aggregate_version: input.expected_aggregate_version },
+      {
+        assigned_staff_user_id: target,
+        aggregate_version: nextVersion,
+        updated_at: new Date(),
+      },
+    )
+    if (affected !== 1) conflict("STALE_STATE")
+
+    const event = await this.appendEvent_(
+      {
+        quote_id: current.id,
+        eventType: target === null ? "assignment:cleared" : "assignment:assigned",
+        fromStatus: current.status,
+        toStatus: current.status,
+        actor: input.actor,
+        aggregateVersion: nextVersion,
+        specRevision: current.spec_revision,
+        privateNote: input.private_note ?? null,
+      },
+      context,
+    )
+
+    return { quote: await this.retrieveQuoteOrThrow(current.id, context), event }
+  }
+
+  /**
+   * Ask the customer for a replacement model (§9.7 items 2574/2577).
+   *
+   * The edge back to `upload_pending` belongs to the *customer* — they are the
+   * one who uploads — so staff cannot take it. What staff can do is record the
+   * request: one version-bumping event whose `public_message` is the customer
+   * instruction and whose `private_note` stays internal. The quote's status is
+   * deliberately unchanged; implying an upload is pending when no file has been
+   * supplied would be a state the pipeline cannot honour.
+   */
+  @InjectManager()
+  async requestQuoteReplacement(
+    input: {
+      quote_id: string
+      expected_aggregate_version: number
+      actor: QuoteActor
+      message?: string | null
+      private_note?: string | null
+    },
+    @MedusaContext() context: Context<EntityManager> = {},
+  ): Promise<{ quote: QuoteRow; event: QuoteEventRow }> {
+    return await this.requestQuoteReplacement_(input, context)
+  }
+
+  @InjectTransactionManager()
+  protected async requestQuoteReplacement_(
+    input: {
+      quote_id: string
+      expected_aggregate_version: number
+      actor: QuoteActor
+      message?: string | null
+      private_note?: string | null
+    },
+    @MedusaContext() context: Context<EntityManager> = {},
+  ): Promise<{ quote: QuoteRow; event: QuoteEventRow }> {
+    if (input.actor.kind !== "user") notAllowed("FORBIDDEN_ACTOR")
+    if (!input.actor.roles.includes("ops") && !input.actor.roles.includes("admin")) {
+      notAllowed("FORBIDDEN_ROLE")
+    }
+
+    const current = await this.retrieveQuoteOrThrow(input.quote_id, context)
+    if (current.status !== "review_required" && current.status !== "estimated") {
+      conflict("QUOTE_NOT_REPLACEABLE")
+    }
+    if (current.aggregate_version !== input.expected_aggregate_version) {
+      conflict("STALE_STATE")
+    }
+
+    const nextVersion = current.aggregate_version + 1
+    const manager = context.transactionManager as EntityManager
+    const affected: number = await manager.nativeUpdate(
+      "quote",
+      { id: current.id, aggregate_version: input.expected_aggregate_version },
+      { aggregate_version: nextVersion, updated_at: new Date() },
+    )
+    if (affected !== 1) conflict("STALE_STATE")
+
+    const event = await this.appendEvent_(
+      {
+        quote_id: current.id,
+        eventType: "staff:replacement_requested",
+        fromStatus: current.status,
+        toStatus: current.status,
+        actor: input.actor,
+        aggregateVersion: nextVersion,
+        specRevision: current.spec_revision,
+        message: input.message ?? null,
+        privateNote: input.private_note ?? null,
+      },
+      context,
+    )
+
+    return { quote: await this.retrieveQuoteOrThrow(current.id, context), event }
   }
 
   /**
@@ -613,6 +812,7 @@ class QuotesModuleService extends MedusaService({
       actor: QuoteActor
       eventType: string
       message?: string | null
+      privateNote?: string | null
       specRevision?: number
     },
     context: Context<EntityManager>,
@@ -644,6 +844,7 @@ class QuotesModuleService extends MedusaService({
         aggregateVersion: nextVersion,
         specRevision: input.specRevision ?? input.quote.spec_revision,
         message: input.message ?? null,
+        privateNote: input.privateNote ?? null,
       },
       context,
     )
@@ -1379,6 +1580,8 @@ class QuotesModuleService extends MedusaService({
       expected_aggregate_version: number
       /** Customer-visible note on the price event. */
       message?: string | null
+      /** Staff-only note on the same event. */
+      private_note?: string | null
     },
     @MedusaContext() context: Context<EntityManager> = {},
   ): Promise<{ quote: QuoteRow; snapshot_sha256: string }> {
@@ -1394,6 +1597,7 @@ class QuotesModuleService extends MedusaService({
       expires_at: Date
       expected_aggregate_version: number
       message?: string | null
+      private_note?: string | null
     },
     @MedusaContext() context: Context<EntityManager> = {},
   ): Promise<{ quote: QuoteRow; snapshot_sha256: string }> {
@@ -1457,6 +1661,7 @@ class QuotesModuleService extends MedusaService({
         aggregateVersion: nextVersion,
         specRevision: nextRevision,
         message: input.message ?? null,
+        privateNote: input.private_note ?? null,
       },
       context,
     )
@@ -1709,6 +1914,8 @@ class QuotesModuleService extends MedusaService({
       aggregateVersion: number
       specRevision: number
       message?: string | null
+      /** Staff-only; the customer projection never selects this column. */
+      privateNote?: string | null
     },
     @MedusaContext() context: Context<EntityManager> = {},
   ): Promise<QuoteEventRow> {
@@ -1722,6 +1929,7 @@ class QuotesModuleService extends MedusaService({
           actor_type: input.actor.kind,
           actor_id: input.actor.id,
           public_message: input.message ?? null,
+          private_note: input.privateNote ?? null,
           aggregate_version: input.aggregateVersion,
           spec_revision: input.specRevision,
           occurred_at: new Date(),

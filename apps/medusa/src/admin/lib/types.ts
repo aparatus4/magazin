@@ -1,4 +1,5 @@
 import type { CommissionStatus, StaffRole } from "@forma/contracts/commission"
+import type { QuoteStatus } from "@forma/contracts/quote"
 
 /**
  * The shapes the board renders, written out rather than imported.
@@ -148,3 +149,130 @@ export type CheckoutResult = {
   created: boolean
   reason?: string
 }
+
+/* ------------------------------------------------------------------------- *
+ * Quotes (§9.7 item 2577)
+ *
+ * The same rule as the commission shapes above: the server validates every
+ * response with `AdminQuoteDtoSchema.parse`, so these are a restatement of that
+ * contract for the browser bundle, not a second source of truth.
+ * ------------------------------------------------------------------------- */
+
+export type QuotePriceSnapshot = {
+  schema_version: 1
+  pricing_version: string
+  currency_code: string
+  quantity: number
+  volume_cm3: number
+  machine_seconds: number
+  material_rate_minor_per_cm3: number
+  machine_rate_minor_per_second: number
+  unit_minor: number
+  total_minor: number
+  setup_minor: number
+  material_minor: number
+  machine_minor: number
+  postprocess_minor: number
+  minimum_minor: number
+  margin_bps: number
+  rounding: "ceil_each_component_then_total"
+}
+
+export type QuoteAssetState =
+  | "intent"
+  | "uploaded"
+  | "quarantined"
+  | "processing"
+  | "retryable_error"
+  | "accepted"
+  | "rejected"
+  | "deleted"
+  | "expired"
+  | "abandoned"
+
+export type QuoteAsset = {
+  id: string
+  public_asset_id: string
+  display_filename: string
+  extension: "stl" | "obj" | "3mf"
+  content_type: string
+  state: QuoteAssetState
+  virus_scan_state: "pending" | "clean" | "infected" | "error"
+  byte_size: number | null
+  spec_revision: number
+  analysis_job_id: string | null
+  finalize_attempt_count: number
+  parse_attempt_count: number
+  finalized_at: string | null
+  created_at: string
+}
+
+export type QuoteMeshFacts = {
+  parser_version: string
+  spec_revision: number
+  unit: "mm" | "inch" | "unknown"
+  bounds_mm: { x: number; y: number; z: number }
+  volume_mm3: number
+  vertex_count: number
+  triangle_count: number
+  component_count: number
+  watertight: boolean
+  manifold: boolean
+  reasons: string[]
+}
+
+export type QuoteAnalysis =
+  | ({ result: "valid" | "review_required" } & QuoteMeshFacts)
+  | { result: "rejected"; parser_version: string; spec_revision: number; reason: string }
+
+export type QuoteEvent = {
+  id: string
+  event_type: string
+  from_status: QuoteStatus | null
+  to_status: QuoteStatus | null
+  actor_type: "customer" | "user" | "system" | "worker"
+  public_message: string | null
+  private_note: string | null
+  aggregate_version: number
+  spec_revision: number
+  created_at: string
+}
+
+export type QuoteSummary = {
+  id: string
+  status: QuoteStatus
+  owner_customer_id: string
+  assigned_staff_user_id: string | null
+  process_key: string
+  material_key: string
+  finish_key: string
+  quantity: number
+  aggregate_version: number
+  spec_revision: number
+  pricing: QuotePriceSnapshot | null
+  expires_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type QuoteDetail = QuoteSummary & {
+  infill_percent: number | null
+  layer_height_mm: number | null
+  customer_notes: string | null
+  pricing_snapshot_sha256: string | null
+  analysis: QuoteAnalysis | null
+  assets: QuoteAsset[]
+  events: QuoteEvent[]
+  order_ids: string[]
+  cart_ids: string[]
+  accepted_at: string | null
+}
+
+export type QuoteListResponse = {
+  quotes: QuoteSummary[]
+  count: number
+  limit: number
+  offset: number
+}
+
+export type QuoteDetailResponse = { quote: QuoteDetail }

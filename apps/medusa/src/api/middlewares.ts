@@ -167,6 +167,86 @@ export const COMMISSION_ADMIN_ROLE_ROUTES = [
 }>
 
 /**
+ * The Admin quote family (§9.7 item 2577).
+ *
+ * Same anchoring and guard order as the commission family: identity first
+ * (`authenticate("user")`), then the exact-Origin check, then one `requireRole`
+ * per action. The matcher is separate from the Store quote matcher on purpose —
+ * `/admin/custom/quotes` is a different audience with a different session, and a
+ * shared expression is how one family's guard ends up on the other's routes.
+ */
+export const QUOTE_ADMIN_ROUTE_MATCHER = /^\/admin\/custom\/quotes(?:\/.*)?$/i
+
+export const QUOTE_ADMIN_BODY_PARSER_ROUTES = [
+  {
+    matcher: /^\/admin\/custom\/quotes\/[^/]+\/assign(?:\/+)?$/i,
+    methods: ["POST"],
+    bodyParser: { sizeLimit: ADMIN_BODY_LIMITS.quoteAssign },
+  },
+  {
+    matcher: /^\/admin\/custom\/quotes\/[^/]+\/(?:approve|reject|send)(?:\/+)?$/i,
+    methods: ["POST"],
+    bodyParser: { sizeLimit: ADMIN_BODY_LIMITS.quoteReview },
+  },
+  {
+    matcher: /^\/admin\/custom\/quotes\/[^/]+\/price(?:\/+)?$/i,
+    methods: ["POST"],
+    bodyParser: { sizeLimit: ADMIN_BODY_LIMITS.quotePrice },
+  },
+  {
+    matcher: /^\/admin\/custom\/quotes\/[^/]+\/replacement-upload(?:\/+)?$/i,
+    methods: ["POST"],
+    bodyParser: { sizeLimit: ADMIN_BODY_LIMITS.quoteReplacement },
+  },
+] satisfies Array<{
+  matcher: RegExp
+  methods: ("POST" | "GET" | "PUT" | "PATCH" | "DELETE" | "OPTIONS" | "HEAD" | "ALL" | "USE")[]
+  bodyParser: { sizeLimit: string }
+}>
+
+export const QUOTE_ADMIN_ROLE_ROUTES = [
+  {
+    matcher: QUOTE_ADMIN_ROUTE_MATCHER,
+    methods: ["GET"],
+    allowed: STAFF_ROUTE_ROLES.quoteRead,
+  },
+  {
+    matcher: /^\/admin\/custom\/quotes\/[^/]+\/assign(?:\/+)?$/i,
+    methods: ["POST"],
+    allowed: STAFF_ROUTE_ROLES.quoteAssign,
+  },
+  {
+    matcher: /^\/admin\/custom\/quotes\/[^/]+\/approve(?:\/+)?$/i,
+    methods: ["POST"],
+    allowed: STAFF_ROUTE_ROLES.quotePrice,
+  },
+  {
+    matcher: /^\/admin\/custom\/quotes\/[^/]+\/reject(?:\/+)?$/i,
+    methods: ["POST"],
+    allowed: STAFF_ROUTE_ROLES.quoteReview,
+  },
+  {
+    matcher: /^\/admin\/custom\/quotes\/[^/]+\/send(?:\/+)?$/i,
+    methods: ["POST"],
+    allowed: STAFF_ROUTE_ROLES.quotePrice,
+  },
+  {
+    matcher: /^\/admin\/custom\/quotes\/[^/]+\/price(?:\/+)?$/i,
+    methods: ["POST"],
+    allowed: STAFF_ROUTE_ROLES.quotePrice,
+  },
+  {
+    matcher: /^\/admin\/custom\/quotes\/[^/]+\/replacement-upload(?:\/+)?$/i,
+    methods: ["POST"],
+    allowed: STAFF_ROUTE_ROLES.quoteReview,
+  },
+] satisfies Array<{
+  matcher: RegExp
+  methods: ("POST" | "GET" | "PUT" | "PATCH" | "DELETE" | "OPTIONS" | "HEAD" | "ALL" | "USE")[]
+  allowed: readonly ("ops" | "artist" | "finance" | "admin")[]
+}>
+
+/**
  * One body ceiling per Store mutation, so an oversized JSON body is refused while streaming.
  *
  * The body-parser registry matches with a plain `RegExp.test(req.path)`, and
@@ -332,6 +412,7 @@ export default defineMiddlewares({
   routes: [
     ...COMMISSION_BODY_PARSER_ROUTES,
     ...COMMISSION_ADMIN_BODY_PARSER_ROUTES,
+    ...QUOTE_ADMIN_BODY_PARSER_ROUTES,
     ...MEDIA_RESULT_BODY_PARSER_ROUTES,
     ...QUOTE_BODY_PARSER_ROUTES,
     ...QUOTE_FAILURE_BODY_PARSER_ROUTES,
@@ -380,6 +461,21 @@ export default defineMiddlewares({
       ],
     },
     ...COMMISSION_ADMIN_ROLE_ROUTES.map((route) => ({
+      matcher: route.matcher,
+      methods: route.methods,
+      middlewares: [requireRole(route.allowed)],
+    })),
+    {
+      // The quote board: identity and the CSRF shape first, then one role gate
+      // per action. Same order as the commission family, for the same reason —
+      // `requireRole` needs the actor `authenticate` established.
+      matcher: QUOTE_ADMIN_ROUTE_MATCHER,
+      middlewares: [
+        authenticate("user", ["session", "bearer", "api-key"]),
+        adminOriginGuard,
+      ],
+    },
+    ...QUOTE_ADMIN_ROLE_ROUTES.map((route) => ({
       matcher: route.matcher,
       methods: route.methods,
       middlewares: [requireRole(route.allowed)],

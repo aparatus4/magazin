@@ -102,6 +102,7 @@ const eventRow = (overrides: Partial<QuoteEventRow> = {}): QuoteEventRow => ({
   from_status: null,
   to_status: "draft",
   public_message: null,
+  private_note: null,
   aggregate_version: 1,
   spec_revision: 1,
   occurred_at: AT,

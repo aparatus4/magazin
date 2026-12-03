@@ -31,6 +31,17 @@ export const STAFF_ROUTE_ROLES = {
    * preview proofs, but showing work publicly is `ops`/`admin`.
    */
   marketing: ["ops", "admin"],
+  /**
+   * Quotes (§9.7 item 2577). The edge table in the quotes module is still the
+   * deciding authority; these entries are the route-level first gate and name
+   * the same roles the guard table names, so the two cannot drift.
+   */
+  quoteRead: ["ops", "artist", "finance", "admin"],
+  quoteAssign: ["ops", "admin"],
+  /** Reject and replacement-upload are review edges: `ops|admin`. */
+  quoteReview: ["ops", "admin"],
+  /** Approve, price and send are money/commitment edges: `finance|admin`. */
+  quotePrice: ["finance", "admin"],
 } as const satisfies Record<string, readonly StaffRole[]>
 
 export type StaffRouteAction = keyof typeof STAFF_ROUTE_ROLES
@@ -81,6 +92,10 @@ export const ADMIN_BODY_LIMITS = {
   checkout: "4kb",
   mismatch: "4kb",
   marketing: "4kb",
+  quoteAssign: "4kb",
+  quoteReview: "4kb",
+  quotePrice: "8kb",
+  quoteReplacement: "4kb",
 } as const
 
 export type AdminBodyLimit = keyof typeof ADMIN_BODY_LIMITS

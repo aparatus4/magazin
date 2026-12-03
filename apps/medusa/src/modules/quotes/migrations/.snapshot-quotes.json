@@ -1696,6 +1696,22 @@
           "comment": null,
           "enumItems": [],
           "mappedType": "datetime"
+        },
+        "private_note": {
+          "name": "private_note",
+          "type": "text",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": true,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "text"
         }
       },
       "name": "quote_event",
