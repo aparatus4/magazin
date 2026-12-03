@@ -1,0 +1,94 @@
+# FORMA — sandbox box (CloudV 1: 2 vCPU / 4 GB)
+#
+# This box is the only one that touches hostile files. It runs ClamAV and the
+# media worker; the Phase 4 mesh parser joins them here.
+#
+#   forma sandbox up | forma sandbox logs | forma sandbox status
+#
+# No public port. ClamAV's INSTREAM protocol has no authentication, so the
+# firewall must let only the app box's private IP reach :3310, and only the app
+# box may reach ClamAV at all. The worker reads quarantine with a read-only key
+# (§8.7.3 A4) and posts results over the private network.
+#
+# Memory: clamd is the fixed cost (1.2 GiB with signatures loaded, ~2.4 GiB
+# during a signature reload — disabled below), the worker is small, and the
+# Phase 4 parser is capped at 1.5 GiB by its own sandbox. Steady state ~1.5 GB
+# of 4 GB; ceiling 2.1 GB.
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  clamd:
+    image: clamav/clamav:stable
+    restart: unless-stopped
+    volumes:
+      - ./clamd/clamd.conf:/etc/clamav/clamd.conf:ro
+      - clamdb:/var/lib/clamav
+    healthcheck:
+      # The image ships clamdcheck.sh for exactly this.
+      test: ["CMD", "clamdcheck.sh"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+    mem_limit: 1700m
+    logging: *default-logging
+
+  media-worker:
+    build:
+      context: ..
+      dockerfile: apps/private-media-worker/Dockerfile
+    image: forma/media-worker:${RELEASE:-local}
+    restart: unless-stopped
+    depends_on:
+      clamd:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      # Decoder scratch; see apps/private-media-worker/Dockerfile.
+      - /tmp:rw,noexec,nosuid,size=768m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      NODE_ENV: production
+      # One job at a time: the box has 2 vCPU and a parse takes both.
+      WORKER_CONCURRENCY: "1"
+      CLAMAV_HOST: clamd
+      CLAMAV_PORT: "3310"
+      QUEUE_NAME: forma-media
+      # App box, private network. Redis carries a password (QUEUE_REDIS_PASSWORD).
+      REDIS_URL: redis://:${QUEUE_REDIS_PASSWORD:?set QUEUE_REDIS_PASSWORD in deploy/.env}@${APP_PRIVATE_IP:?set APP_PRIVATE_IP in deploy/.env}:6379
+      MEDUSA_RESULT_URL: http://${APP_PRIVATE_IP:?set APP_PRIVATE_IP in deploy/.env}:9000/internal/custom/media/results
+      MEDIA_RESULT_KEY_ID: ${MEDIA_RESULT_KEY_ID:?set MEDIA_RESULT_KEY_ID in deploy/.env}
+      MEDIA_RESULT_SECRET: ${MEDIA_RESULT_SECRET:?set MEDIA_RESULT_SECRET in deploy/.env}
+      # Read-only quarantine access only.
+      R2_PRIVATE_ENDPOINT: ${R2_PRIVATE_ENDPOINT:-}
+      R2_PRIVATE_REGION: ${R2_PRIVATE_REGION:-auto}
+      R2_UPLOAD_QUARANTINE_BUCKET: ${R2_UPLOAD_QUARANTINE_BUCKET:-}
+      R2_WORKER_ACCESS_KEY_ID: ${R2_WORKER_ACCESS_KEY_ID:-}
+      R2_WORKER_SECRET_ACCESS_KEY: ${R2_WORKER_SECRET_ACCESS_KEY:-}
+    mem_limit: 400m
+    logging: *default-logging
+
+  # Phase 4: the mesh parser joins this box once item 2559 is built. Its own
+  # sandbox (gVisor/runsc) carries the 1.5 GiB limit and the 2-core allowance,
+  # so it must not be added here until that adapter exists.
+  #
+  # parser:
+  #   build:
+  #     context: ..
+  #     dockerfile: apps/private-media-worker/parser/Dockerfile
+  #   restart: unless-stopped
+  #   depends_on:
+  #     clamd:
+  #       condition: service_healthy
+  #   mem_limit: 2000m
+
+volumes:
+  clamdb:

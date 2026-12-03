@@ -1,0 +1,303 @@
+import { authenticate, defineMiddlewares } from "@medusajs/framework/http"
+
+import { MEDIA_RESULT_BODY_LIMIT } from "@forma/contracts/commission"
+
+import { ADMIN_BODY_LIMITS, STAFF_ROUTE_ROLES } from "../lib/staff-access/policy"
+import { requireRole } from "../lib/staff-access/require-role"
+import { marketingPublishRateLimitGuard } from "../lib/commissions/marketing-rate-limit"
+import {
+  COMMISSION_BODY_LIMITS,
+} from "../lib/security/policy"
+import {
+  adminOriginGuard,
+  commissionIdempotencyGuard,
+  commissionOriginGuard,
+  commissionRateLimitGuard,
+  publicGalleryRateLimitGuard,
+} from "../lib/security/middleware"
+
+/**
+ * Every customer commission endpoint — the collection POST and every nested
+ * route under it — requires an authenticated customer. One matcher covers the
+ * whole family so a new nested route cannot ship unauthenticated by omission.
+ *
+ * The pattern must consume the whole path: Express 5 only applies a RegExp
+ * `use()` layer when the expression matches the full request path, so the
+ * prefix-only form (`^/store/custom/commissions`) would protect the collection
+ * and silently miss `/commissions/:id/...`. `(?:/.*)?` keeps the family
+ * together and still refuses `/store/custom/commissionsXYZ`.
+ *
+ * `session` first is the storefront's cookie session; `bearer` covers the
+ * storefront's server-side calls. The actor is still derived per request from
+ * `req.auth_context` in each handler: authentication proves identity, never
+ * ownership.
+ */
+export const COMMISSION_STORE_ROUTE_MATCHER =
+  /^\/store\/custom\/commissions(?:\/.*)?$/i
+
+/**
+ * The Admin family has the same shape and the same anchoring rule, with
+ * `authenticate("user", ["session", "bearer", "api-key"])` instead of a
+ * customer session. Authentication only proves the caller is a user; every route
+ * below additionally runs `requireRole`, which reads the live grant rows, because
+ * `authenticate("user")` is identity and never authority (§8.7.3 G12).
+ */
+export const COMMISSION_ADMIN_ROUTE_MATCHER =
+  /^\/admin\/custom\/commissions(?:\/.*)?$/i
+
+/**
+ * The staff directory the commission board reads for its artist picker.
+ *
+ * Same anchoring rule, same guard order. It is a second family rather than a
+ * child of the commission one because a directory has nothing to do with a
+ * specific commission, and role resolution has to happen before any handler can
+ * say which actions to show.
+ */
+export const STAFF_DIRECTORY_ROUTE_MATCHER = /^\/admin\/custom\/staff(?:\/.*)?$/i
+
+/**
+ * One body ceiling per Admin mutation, mirroring the Store family.
+ *
+ * Same rule as the Store caps: the body-parser registry matches with a plain
+ * `RegExp.test(req.path)` and Express serves `/price`, `/price/` and
+ * `/PRICE` as one route, so every matcher ends `(?:\/+)?$` with the `i` flag.
+ */
+export const COMMISSION_ADMIN_BODY_PARSER_ROUTES = [
+  {
+    matcher: /^\/admin\/custom\/commissions\/[^/]+\/assign(?:\/+)?$/i,
+    methods: ["POST"],
+    bodyParser: { sizeLimit: ADMIN_BODY_LIMITS.assign },
+  },
+  {
+    matcher: /^\/admin\/custom\/commissions\/[^/]+\/transition(?:\/+)?$/i,
+    methods: ["POST"],
+    bodyParser: { sizeLimit: ADMIN_BODY_LIMITS.transition },
+  },
+  {
+    matcher: /^\/admin\/custom\/commissions\/[^/]+\/price(?:\/+)?$/i,
+    methods: ["POST"],
+    bodyParser: { sizeLimit: ADMIN_BODY_LIMITS.price },
+  },
+  {
+    matcher: /^\/admin\/custom\/commissions\/[^/]+\/proof(?:\/+)?$/i,
+    methods: ["POST"],
+    bodyParser: { sizeLimit: ADMIN_BODY_LIMITS.proof },
+  },
+  {
+    matcher: /^\/admin\/custom\/commissions\/[^/]+\/checkout\/balance(?:\/+)?$/i,
+    methods: ["POST"],
+    bodyParser: { sizeLimit: ADMIN_BODY_LIMITS.checkout },
+  },
+  {
+    matcher:
+      /^\/admin\/custom\/commissions\/[^/]+\/charges\/[^/]+\/mismatch(?:\/+)?$/i,
+    methods: ["POST"],
+    bodyParser: { sizeLimit: ADMIN_BODY_LIMITS.mismatch },
+  },
+  {
+    matcher:
+      /^\/admin\/custom\/commissions\/[^/]+\/assets\/[^/]+\/marketing(?:\/+)?$/i,
+    methods: ["POST"],
+    bodyParser: { sizeLimit: ADMIN_BODY_LIMITS.marketing },
+  },
+] satisfies Array<{
+  matcher: RegExp
+  methods: ("POST" | "GET" | "PUT" | "PATCH" | "DELETE" | "OPTIONS" | "HEAD" | "ALL" | "USE")[]
+  bodyParser: { sizeLimit: string }
+}>
+
+/**
+ * The per-route authority checks. Each entry names the action and the roles it
+ * admits — the same table `lib/staff-access/policy.ts` exposes for tests, so a
+ * role change is one edit and the verifier asserts the matcher/role pairing.
+ */
+export const COMMISSION_ADMIN_ROLE_ROUTES = [
+  {
+    matcher: COMMISSION_ADMIN_ROUTE_MATCHER,
+    methods: ["GET"],
+    allowed: STAFF_ROUTE_ROLES.read,
+  },
+  {
+    matcher: /^\/admin\/custom\/commissions\/[^/]+\/assign(?:\/+)?$/i,
+    methods: ["POST"],
+    allowed: STAFF_ROUTE_ROLES.assign,
+  },
+  {
+    matcher: /^\/admin\/custom\/commissions\/[^/]+\/transition(?:\/+)?$/i,
+    methods: ["POST"],
+    allowed: STAFF_ROUTE_ROLES.transition,
+  },
+  {
+    matcher: /^\/admin\/custom\/commissions\/[^/]+\/price(?:\/+)?$/i,
+    methods: ["POST"],
+    allowed: STAFF_ROUTE_ROLES.price,
+  },
+  {
+    matcher: /^\/admin\/custom\/commissions\/[^/]+\/proof(?:\/+)?$/i,
+    methods: ["POST"],
+    allowed: STAFF_ROUTE_ROLES.proof,
+  },
+  {
+    matcher: /^\/admin\/custom\/commissions\/[^/]+\/checkout\/balance(?:\/+)?$/i,
+    methods: ["POST"],
+    allowed: STAFF_ROUTE_ROLES.checkout,
+  },
+  {
+    matcher:
+      /^\/admin\/custom\/commissions\/[^/]+\/charges\/[^/]+\/mismatch(?:\/+)?$/i,
+    methods: ["POST"],
+    allowed: STAFF_ROUTE_ROLES.mismatch,
+  },
+  {
+    // Publication and its withdrawal are one authority: whoever may put a
+    // photograph in the gallery may take it out.
+    matcher:
+      /^\/admin\/custom\/commissions\/[^/]+\/assets\/[^/]+\/marketing(?:\/+)?$/i,
+    methods: ["POST", "DELETE"],
+    allowed: STAFF_ROUTE_ROLES.marketing,
+  },
+] satisfies Array<{
+  matcher: RegExp
+  methods: ("POST" | "GET" | "PUT" | "PATCH" | "DELETE" | "OPTIONS" | "HEAD" | "ALL" | "USE")[]
+  allowed: readonly ("ops" | "artist" | "finance" | "admin")[]
+}>
+
+/**
+ * One body ceiling per Store mutation, so an oversized JSON body is refused while streaming.
+ *
+ * The body-parser registry matches with a plain `RegExp.test(req.path)`, and
+ * Express serves `/commissions`, `/commissions/` and `/STORE/CUSTOM/COMMISSIONS`
+ * as the same route — so an anchored, case-sensitive matcher silently hands each
+ * variant the framework's default 100 KB parser instead of the route cap
+ * (verified live: a 20 KB body to `/store/custom/commissions/` reached the
+ * handler and was only refused by the zod length rule). Every matcher therefore
+ * ends `\/?$` and carries the `i` flag, and `verify:route-hardening` asserts a
+ * trailing-slash *and* an upper-case variant for each entry.
+ */
+export const COMMISSION_BODY_PARSER_ROUTES = [
+  {
+    matcher: /^\/store\/custom\/commissions(?:\/+)?$/i,
+    methods: ["POST"],
+    bodyParser: { sizeLimit: COMMISSION_BODY_LIMITS.create },
+  },
+  {
+    matcher: /^\/store\/custom\/commissions\/[^/]+\/assets\/upload-intents(?:\/+)?$/i,
+    methods: ["POST"],
+    bodyParser: { sizeLimit: COMMISSION_BODY_LIMITS["upload-intent"] },
+  },
+  {
+    matcher: /^\/store\/custom\/commissions\/[^/]+\/assets\/[^/]+\/finalize(?:\/+)?$/i,
+    methods: ["POST"],
+    bodyParser: { sizeLimit: COMMISSION_BODY_LIMITS.finalize },
+  },
+  {
+    matcher: /^\/store\/custom\/commissions\/[^/]+\/checkout\/(?:deposit|balance)(?:\/+)?$/i,
+    methods: ["POST"],
+    bodyParser: { sizeLimit: COMMISSION_BODY_LIMITS.checkout },
+  },
+  {
+    matcher: /^\/store\/custom\/commissions\/[^/]+\/proof\/(?:approval|changes)(?:\/+)?$/i,
+    methods: ["POST"],
+    bodyParser: { sizeLimit: COMMISSION_BODY_LIMITS.proof },
+  },
+] satisfies Array<{
+  matcher: RegExp
+  methods: ("POST" | "GET" | "PUT" | "PATCH" | "DELETE" | "OPTIONS" | "HEAD" | "ALL" | "USE")[]
+  bodyParser: { sizeLimit: string }
+}>
+
+/**
+ * The private-media worker's result sink.
+ *
+ * No session, no role, no CORS: the request is server-to-server and proves
+ * itself with an HMAC over the raw body (`lib/media/result-auth.ts`), so adding
+ * `authenticate()` here would be the wrong guard. The body cap is the only
+ * middleware-level rule — the handler reads `req.rawBody`, which the framework's
+ * JSON parser keeps for exactly this kind of signature check.
+ */
+/**
+ * The only anonymous route family (D-39). Exported so the verifier can assert
+ * the matcher against real paths: a gallery route that fell through to the
+ * customer matcher would answer 401 to every visitor, and one mis-anchored the
+ * other way would swallow a lookalike prefix.
+ */
+export const PUBLIC_GALLERY_ROUTE_MATCHER = /^\/store\/custom\/gallery(?:\/.*)?(?:\/+)?$/i
+
+export const MEDIA_RESULT_BODY_PARSER_ROUTES = [
+  {
+    matcher: /^\/internal\/custom\/media\/results(?:\/+)?$/i,
+    methods: ["POST"],
+    // `preserveRawBody` is what puts the exact bytes on `req.rawBody`; without
+    // it the signature can only be checked over a re-serialised object, which is
+    // not the thing the worker signed.
+    bodyParser: { sizeLimit: MEDIA_RESULT_BODY_LIMIT, preserveRawBody: true },
+  },
+] satisfies Array<{
+  matcher: RegExp
+  methods: ("POST" | "GET" | "PUT" | "PATCH" | "DELETE" | "OPTIONS" | "HEAD" | "ALL" | "USE")[]
+  bodyParser: { sizeLimit: string; preserveRawBody?: boolean }
+}>
+
+export default defineMiddlewares({
+  routes: [
+    ...COMMISSION_BODY_PARSER_ROUTES,
+    ...COMMISSION_ADMIN_BODY_PARSER_ROUTES,
+    ...MEDIA_RESULT_BODY_PARSER_ROUTES,
+    {
+      matcher: COMMISSION_STORE_ROUTE_MATCHER,
+      middlewares: [
+        authenticate("customer", ["session", "bearer"]),
+        // Origin → rate limit → idempotency. The last two need the actor that
+        // the first middleware established.
+        commissionOriginGuard,
+        commissionRateLimitGuard,
+        commissionIdempotencyGuard,
+      ],
+    },
+    {
+      /*
+       * The one anonymous route family (D-39): a visitor lists consented works
+       * and follows a signed thumbnail. No `authenticate` — that is the point —
+       * but the address budget still applies, because the thumbnail route mints
+       * a credential per request. Anchored like every other matcher so
+       * `/store/custom/galleryXYZ` is not swallowed.
+       */
+      matcher: PUBLIC_GALLERY_ROUTE_MATCHER,
+      middlewares: [publicGalleryRateLimitGuard],
+    },
+    {
+      // Identity, then the CSRF shape. `requireRole` entries below run after
+      // this one, so they always have an authenticated user to look up.
+      matcher: COMMISSION_ADMIN_ROUTE_MATCHER,
+      middlewares: [
+        authenticate("user", ["session", "bearer", "api-key"]),
+        adminOriginGuard,
+      ],
+    },
+    ...COMMISSION_ADMIN_ROLE_ROUTES.map((route) => ({
+      matcher: route.matcher,
+      methods: route.methods,
+      middlewares: [requireRole(route.allowed)],
+    })),
+    {
+      // After `requireRole`, which attaches `staff_user_id`: the budget is per
+      // staff account, not per address. Publication is rare and public-facing.
+      matcher:
+        /^\/admin\/custom\/commissions\/[^/]+\/assets\/[^/]+\/marketing(?:\/+)?$/i,
+      methods: ["POST", "DELETE"],
+      middlewares: [marketingPublishRateLimitGuard()],
+    },
+    {
+      matcher: STAFF_DIRECTORY_ROUTE_MATCHER,
+      middlewares: [
+        authenticate("user", ["session", "bearer", "api-key"]),
+        adminOriginGuard,
+      ],
+    },
+    {
+      matcher: STAFF_DIRECTORY_ROUTE_MATCHER,
+      methods: ["GET"],
+      middlewares: [requireRole(STAFF_ROUTE_ROLES.read)],
+    },
+  ],
+})

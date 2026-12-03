@@ -1,0 +1,40 @@
+{
+  "name": "@forma/storefront",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/",
+    "verify:env": "node --env-file-if-exists=.env scripts/verify-env.mjs"
+  },
+  "dependencies": {
+    "@forma/contracts": "workspace:*",
+    "@medusajs/js-sdk": "2.23.1",
+    "@medusajs/types": "2.23.1",
+    "@stripe/stripe-js": "^10.4.0",
+    "lucide-react": "0.552.0",
+    "next": "16.4.6",
+    "next-intl": "4.14.9",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "server-only": "0.0.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "@types/react": "19.2.7",
+    "@types/react-dom": "19.2.3",
+    "eslint": "9.39.4",
+    "eslint-config-next": "16.4.6",
+    "typescript": "5.9.3"
+  },
+  "engines": {
+    "node": ">=24.22.1"
+  },
+  "packageManager": "pnpm@11.25.0"
+}
