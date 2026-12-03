@@ -6,7 +6,9 @@ import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
 import { PageHero } from "@/components/ui/page-hero";
 import { Link } from "@/i18n/navigation";
+import { ReviewForm } from "@/components/reviews/review-form";
 import { getOrder } from "@/lib/account/orders";
+import { listEligibleReviews } from "@/lib/reviews/api";
 import {
   fulfillmentStatusKey,
   orderStatusKey,
@@ -65,6 +67,15 @@ export default async function AccountOrderPage({
   if (!order) {
     notFound();
   }
+
+  // The review form appears only for a delivered line item this customer may
+  // still review. A failed read renders nothing: the order page is not the place
+  // to report that the review service is unwell.
+  const eligible = await listEligibleReviews(session);
+  const reviewable = eligible.ok
+    ? eligible.data.filter((item) => item.order_id === order.id)
+    : [];
+  const tReviews = await getTranslations({ locale, namespace: "ReviewsPage" });
 
   const t = await getTranslations({ locale, namespace: "Account" });
   const dateFormat = new Intl.DateTimeFormat(locale === "ro" ? "ro-RO" : "en-RO", {
@@ -150,6 +161,30 @@ export default async function AccountOrderPage({
                   );
                 })}
               </ul>
+
+              {reviewable.length > 0 ? (
+                <div className="review-write">
+                  <h2 className="account-section-title">{tReviews("formSectionTitle")}</h2>
+                  {reviewable.map((item) => (
+                    <div className="review-write__item" key={item.line_item_id}>
+                      {item.reviewed ? (
+                        <p className="review-form__done" role="status">
+                          {tReviews("formAlready", {
+                            title: item.product_title ?? "—",
+                          })}
+                        </p>
+                      ) : (
+                        <ReviewForm
+                          locale={locale}
+                          orderId={order.id}
+                          lineItemId={item.line_item_id}
+                          productTitle={item.product_title ?? "—"}
+                        />
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
             </div>
 
             <aside className="cart-totals" aria-labelledby="order-totals-title">

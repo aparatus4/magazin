@@ -13,6 +13,9 @@ import {
   Modules,
 } from "@medusajs/framework/utils"
 
+import { REVIEW_STATUSES } from "@forma/contracts/review"
+
+import { ADMIN_REVIEW_STATUSES } from "../admin/lib/review-state"
 import { REVIEWS_MODULE } from "../modules/reviews"
 import type ReviewsModuleService from "../modules/reviews/service"
 import { requireReviewableLineItem, listReviewableLineItems } from "../lib/reviews/order-eligibility"
@@ -69,6 +72,18 @@ async function refuse(name: string, run: () => Promise<unknown>, code: string): 
 }
 
 export default async function verifyReviews({ container }: ExecArgs) {
+  /* ----------------------------------------------------------------------- *
+   * Static: the admin board restates the status vocabulary at runtime
+   * (CJS interop under `medusa develop`), so the mirror is asserted here.
+   * ----------------------------------------------------------------------- */
+
+  console.log("static: admin board mirror")
+  check(
+    "the board's status mirror equals the contract tuple, in order",
+    JSON.stringify(ADMIN_REVIEW_STATUSES) === JSON.stringify([...REVIEW_STATUSES]),
+    JSON.stringify(ADMIN_REVIEW_STATUSES),
+  )
+
   const reviews = container.resolve(REVIEWS_MODULE) as ReviewsModuleService
   const logger = container.resolve(ContainerRegistrationKeys.LOGGER)
   const query = container.resolve(ContainerRegistrationKeys.QUERY)

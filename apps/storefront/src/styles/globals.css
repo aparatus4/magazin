@@ -4778,3 +4778,76 @@ ol {
   font-size: 13px;
   color: var(--muted);
 }
+
+/* Review submission on a delivered order (§9.8 item 6) */
+.review-write {
+  margin-top: 32px;
+  display: grid;
+  gap: 20px;
+}
+
+.review-write__item {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+
+.review-form {
+  display: grid;
+  gap: 12px;
+  max-width: 560px;
+}
+
+.review-form__stars {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.review-form__stars legend {
+  width: 100%;
+  margin-bottom: 6px;
+}
+
+.review-form__star {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.review-form__field {
+  display: grid;
+  gap: 6px;
+}
+
+.review-form__field input,
+.review-form__field textarea {
+  font: inherit;
+  font-size: 15px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
+  background: var(--card);
+  color: var(--ink);
+}
+
+.review-form__error {
+  color: #a5381c;
+  font-size: 13px;
+}
+
+.review-form__done {
+  margin: 12px 0 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.review-form__note {
+  font-size: 12px;
+  color: var(--muted);
+}

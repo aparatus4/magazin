@@ -1,5 +1,6 @@
 import type { CommissionStatus, StaffRole } from "@forma/contracts/commission"
 import type { QuoteStatus } from "@forma/contracts/quote"
+import type { ReviewStatus } from "@forma/contracts/review"
 
 /**
  * The shapes the board renders, written out rather than imported.
@@ -276,3 +277,31 @@ export type QuoteListResponse = {
 }
 
 export type QuoteDetailResponse = { quote: QuoteDetail }
+
+/** One row of the review moderation queue (§9.8 item 6). */
+export type AdminReview = {
+  id: string
+  order_id: string
+  line_item_id: string
+  product_id: string | null
+  customer_id: string
+  rating: number
+  title: string | null
+  body: string
+  status: ReviewStatus
+  verified: boolean
+  created_at: string | null
+  published_at: string | null
+  moderated_by: string | null
+  moderation_reason: string | null
+  moderated_at: string | null
+}
+
+export type ReviewListResponse = {
+  reviews: AdminReview[]
+  count: number
+  limit: number
+  offset: number
+}
+
+export type ReviewModerationResponse = { review: AdminReview }

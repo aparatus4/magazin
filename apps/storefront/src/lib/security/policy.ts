@@ -131,6 +131,9 @@ export const MUTATION_RATE_LIMITS = {
   "commission:proof": { limit: 10, windowMs: 10 * 60_000 },
   "commission:delete": { limit: 10, windowMs: 10 * 60_000 },
   "commission:checkout": { limit: 10, windowMs: 10 * 60_000 },
+  // A review is written once per delivered line item, so the window is an hour
+  // and the ceiling is the number of orders a person plausibly receives at once.
+  "review:submit": { limit: 5, windowMs: 60 * 60_000 },
   // Turning analytics off is rare and must not be racy; a repeat is idempotent.
   "analytics:consent": { limit: 10, windowMs: 10 * 60_000 },
   // One beacon per funnel step, with retries and two tabs in mind. This bounds
