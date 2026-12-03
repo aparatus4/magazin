@@ -37,7 +37,7 @@ export default async function HomePage({
         <DisciplineIndex />
       </Suspense>
       <CustomFeature />
-      <ProjectsSection />
+      <ProjectsSection locale={locale} />
       <ProofBands />
       <NewsletterBand enabled={newsletterEnabled} />
     </>

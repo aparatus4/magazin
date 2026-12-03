@@ -10,6 +10,7 @@ import {
   listProducts,
   listTopLevelCategories,
 } from "@/lib/medusa/queries/catalog";
+import { listProjects } from "@/lib/cms/client";
 
 const STATIC_PATHS = [
   { path: "", changeFrequency: "weekly", priority: 1 },
@@ -141,6 +142,25 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     }
   } catch (cause) {
     console.error("[storefront] Sitemap products unavailable.", cause);
+  }
+
+  // Published case studies (§9.8 item 2). A project the CMS has not published
+  // is not in the list, so a draft never reaches a crawler. `lastModified` comes
+  // from the CMS document, which is the moment the copy actually changed.
+  try {
+    const projects = await listProjects(routing.defaultLocale);
+
+    for (const project of projects) {
+      entries.push(
+        ...localizedEntries(siteUrl, `/projects/${project.slug}`, {
+          changeFrequency: "monthly",
+          priority: 0.6,
+          lastModified: project.updatedAt ? new Date(project.updatedAt) : undefined,
+        }),
+      );
+    }
+  } catch (cause) {
+    console.error("[storefront] Sitemap projects unavailable.", cause);
   }
 
   return entries;

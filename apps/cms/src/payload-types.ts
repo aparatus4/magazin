@@ -225,6 +225,14 @@ export interface Project {
       }[]
     | null;
   /**
+   * The material note a reader sees, e.g. "Porcelain, satin finish".
+   */
+  materials?: string | null;
+  /**
+   * Elapsed studio time, e.g. "17 studio days".
+   */
+  duration?: string | null;
+  /**
    * Medusa product handles only. The CMS never duplicates product data (price, stock, media).
    */
   productsUsed?:
@@ -650,6 +658,8 @@ export interface ProjectsSelect<T extends boolean = true> {
         name?: T;
         id?: T;
       };
+  materials?: T;
+  duration?: T;
   productsUsed?:
     | T
     | {

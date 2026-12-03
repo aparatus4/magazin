@@ -221,6 +221,25 @@ export function getAnalyticsConfig(): { url: string; websiteId: string; hostname
 }
 
 /**
+ * The Payload CMS origin (§9.8 Phase 5), or null when no CMS is configured.
+ *
+ * Fails closed to "off" like search and analytics: an unset or malformed
+ * `CMS_BASE_URL` must leave the projects pages on their honest empty state
+ * instead of taking a whole route down, and `verify:env` is where a
+ * half-configured deployment gets reported.
+ */
+export function getCmsConfig(): { baseUrl: string } | null {
+  let cms: DeploymentEnv["cms"];
+  try {
+    cms = parseCurrentEnv().cms;
+  } catch (error) {
+    if (error instanceof EnvironmentError) return null;
+    throw error;
+  }
+  return cms;
+}
+
+/**
  * Strict deployment check: every production requirement is enforced, including
  * the Medusa credentials and the age of the indicative EUR rate.
  *

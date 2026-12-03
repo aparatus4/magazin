@@ -49,6 +49,12 @@ export interface DeploymentEnv {
    * collector, so no public URL or website id is needed on the client.
    */
   analytics: { url: string; websiteId: string; hostname: string } | null;
+  /**
+   * The Payload CMS origin (§9.8 Phase 5), or null when no CMS is configured.
+   * Server-only: editorial content is read by Server Components, so the browser
+   * never needs the origin and it is deliberately not a `NEXT_PUBLIC_*` value.
+   */
+  cms: { baseUrl: string } | null;
   /** Cloudflare Turnstile site key, or null when the challenge is not configured. */
   turnstileSiteKey: string | null;
 }
@@ -116,6 +122,10 @@ const shape = z.strictObject({
   MESSENGER_PAGE_USERNAME: optionalText,
   MEILISEARCH_HOST: optionalText,
   MEILISEARCH_API_KEY: optionalText,
+  // The Payload CMS origin (§9.8 Phase 5). Server-side only, like the Medusa
+  // backend URL: the storefront reads published editorial content from Server
+  // Components, so the origin never reaches the browser.
+  CMS_BASE_URL: optionalText,
   RESEND_API_KEY: optionalText,
   RESEND_NEWSLETTER_AUDIENCE_ID: optionalText,
   REVALIDATE_SECRET: optionalText,
@@ -515,6 +525,16 @@ export function parseDeploymentEnv(
     }
   }
 
+  // The Payload CMS origin (§9.8 Phase 5). Optional in every mode: without it
+  // the projects pages render their honest "no case studies yet" state instead
+  // of failing. When it *is* set it must be a clean origin, and production
+  // requires https and a non-loopback host — a CMS on plain http would put
+  // editorial content and the revalidation webhook on an unencrypted leg.
+  const cmsUrl = validateOrigin("CMS_BASE_URL", env.CMS_BASE_URL, {
+    required: false,
+    httpsOnly: production,
+  });
+
   if (issues.length > 0) {
     throw new EnvironmentError(issues);
   }
@@ -534,6 +554,7 @@ export function parseDeploymentEnv(
     },
     publicStripeKey: stripeKey ?? null,
     analytics,
+    cms: cmsUrl ? { baseUrl: cmsUrl.origin } : null,
     turnstileSiteKey: turnstileSiteKey ?? null,
   };
 }

@@ -33,6 +33,26 @@ export const Projects: CollectionConfig = {
       fields: [{ name: "name", type: "text", required: true }],
     },
     {
+      type: "row",
+      fields: [
+        {
+          name: "materials",
+          type: "text",
+          localized: true,
+          admin: {
+            width: "50%",
+            description: 'The material note a reader sees, e.g. "Porcelain, satin finish".',
+          },
+        },
+        {
+          name: "duration",
+          type: "text",
+          localized: true,
+          admin: { width: "50%", description: 'Elapsed studio time, e.g. "17 studio days".' },
+        },
+      ],
+    },
+    {
       name: "productsUsed",
       type: "array",
       admin: {

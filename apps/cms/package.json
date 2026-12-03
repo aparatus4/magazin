@@ -7,14 +7,15 @@
   "license": "UNLICENSED",
   "scripts": {
     "build": "cross-env NODE_OPTIONS=\"--no-deprecation --max-old-space-size=8000\" next build",
-    "dev": "cross-env NODE_OPTIONS=--no-deprecation next dev",
-    "start": "cross-env NODE_OPTIONS=--no-deprecation next start",
+    "dev": "cross-env NODE_OPTIONS=--no-deprecation next dev -p 3001",
+    "start": "cross-env NODE_OPTIONS=--no-deprecation next start -p 3001",
     "generate:importmap": "cross-env NODE_OPTIONS=--no-deprecation payload generate:importmap",
     "generate:types": "cross-env NODE_OPTIONS=--no-deprecation payload generate:types",
     "lint": "cross-env NODE_OPTIONS=--no-deprecation eslint .",
     "typecheck": "tsc --noEmit",
     "payload": "cross-env NODE_OPTIONS=--no-deprecation payload",
-    "bootstrap:first-user": "cross-env NODE_OPTIONS=--no-deprecation payload run src/scripts/bootstrap-first-user.ts"
+    "bootstrap:first-user": "cross-env NODE_OPTIONS=--no-deprecation payload run src/scripts/bootstrap-first-user.ts",
+    "seed:projects": "cross-env NODE_OPTIONS=--no-deprecation payload run src/scripts/seed-projects.ts"
   },
   "dependencies": {
     "@forma/contracts": "workspace:*",

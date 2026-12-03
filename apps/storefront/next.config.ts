@@ -2,12 +2,16 @@ import type { NextConfig } from "next";
 import createNextIntlPlugin from "next-intl/plugin";
 
 const assetBaseUrl = process.env.NEXT_PUBLIC_ASSET_BASE_URL;
+// The Payload CMS serves project/journal media from its own origin
+// (`/api/media/file/...`), so editorial images need a remote pattern too. It is
+// a server-only variable — the browser never talks to the CMS.
+const cmsBaseUrl = process.env.CMS_BASE_URL;
 
-function assetRemotePattern() {
-  if (!assetBaseUrl) return [];
+function originPattern(value: string | undefined) {
+  if (!value) return [];
 
   try {
-    const url = new URL(assetBaseUrl);
+    const url = new URL(value);
     return [
       {
         protocol: url.protocol.replace(":", "") as "http" | "https",
@@ -21,6 +25,27 @@ function assetRemotePattern() {
   }
 }
 
+function assetRemotePatterns() {
+  const patterns = originPattern(assetBaseUrl);
+  const cms = originPattern(cmsBaseUrl);
+
+  // Dedupe on host **and port**: two origins can share a hostname and differ by
+  // port (the dev storefront on :3000 and the CMS on :3001 do exactly that), and
+  // skipping the second pattern silently makes every CMS image a 400 from the
+  // optimizer — "url parameter is not allowed".
+  const cmsPattern = cms[0];
+  const alreadyAllowed = patterns.some(
+    (pattern) =>
+      pattern.hostname === cmsPattern?.hostname && (pattern.port ?? "") === (cmsPattern?.port ?? ""),
+  );
+
+  if (cmsPattern && !alreadyAllowed) {
+    patterns.push(cmsPattern);
+  }
+
+  return patterns;
+}
+
 const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
@@ -28,7 +53,15 @@ const nextConfig: NextConfig = {
     globalNotFound: true,
   },
   images: {
-    remotePatterns: assetRemotePattern(),
+    remotePatterns: assetRemotePatterns(),
+    /**
+     * Development only. Next 16 refuses an upstream image whose hostname resolves
+     * to a private address (an SSRF guard) — and in dev both the storefront and
+     * the CMS run on loopback, so every editorial image would answer 400 through
+     * the optimizer. The flag is scoped to non-production builds; a deployed
+     * storefront reads its CMS on a public origin, where the guard stays armed.
+     */
+    dangerouslyAllowLocalIP: process.env.NODE_ENV !== "production",
   },
 };
 
