@@ -217,8 +217,17 @@ thirteen events have been written through the real paths and read back from
 idempotently (a second run updated them in place and printed the same ids), and
 the "Portrait Studio" funnel reported 1 visitor at all six steps.
 
+**The whole shop funnel has since been driven through the real UI**, not just the
+API: a consenting browser added a product to the bag, saved a Romanian address,
+chose the courier, opened the Stripe Payment Element and paid with the `4242` test
+card. The four events of that order — `view_item`, `add_to_cart`,
+`begin_checkout`, `purchase` — share one `session_id` and one `visit_id` in
+`website_event`, so the "Shop" funnel reads 1 visitor at each step, and the
+`purchase` row carries the order id Medusa created. The card fields live in a
+cross-origin Stripe iframe, so they are filled with real CDP input at coordinates
+rather than by scripting the DOM; there is no page on the site that can read them,
+which is the point.
+
 Not yet: the box itself — Umami on the PidginHost VM with the real hostname and
-its own database, which the same bootstrap command sets up; a purchase through
-the Stripe checkout UI (the API path above is the same order lifecycle, but the
-card flow itself was not driven); and the `purchase` replay guard under real bus
-pressure, as opposed to a manual re-emit.
+its own database, which the same bootstrap command sets up; and the `purchase`
+replay guard under real bus pressure, as opposed to a manual re-emit.
