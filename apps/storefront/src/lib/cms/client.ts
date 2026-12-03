@@ -3,7 +3,13 @@ import { cacheLife, cacheTag } from "next/cache";
 import { cmsDocTag, cmsIndexTag, isCmsSlug } from "@forma/contracts/cms";
 import { routing } from "@/i18n/routing";
 import { getCmsConfig } from "@/lib/env";
-import { mapProjects, type CmsProject } from "./projects";
+import {
+  buildProjectListQuery,
+  CMS_PROJECT_LIMIT,
+  mapProjects,
+  mergeLocalizedProjects,
+  type CmsProject,
+} from "./projects";
 
 /**
  * Editorial reads from Payload (§9.8 Phase 5).
@@ -32,20 +38,8 @@ import { mapProjects, type CmsProject } from "./projects";
 /** The locale the CMS content is authored in until translations land. */
 export const CMS_CONTENT_LOCALE = "en";
 
-/** The CMS is ours: the page reads its whole published set in one request. */
-const PROJECT_LIMIT = 100;
-
 const normaliseLocale = (locale: string): string =>
   (routing.locales as readonly string[]).includes(locale) ? locale : routing.defaultLocale;
-
-const projectQuery = (locale: string): URLSearchParams => {
-  const params = new URLSearchParams();
-  params.set("where[_status][equals]", "published");
-  params.set("depth", "2");
-  params.set("locale", locale);
-  params.set("limit", String(PROJECT_LIMIT));
-  return params;
-};
 
 async function fetchDocs(url: URL): Promise<unknown[] | null> {
   try {
@@ -64,7 +58,7 @@ async function fetchDocs(url: URL): Promise<unknown[] | null> {
 }
 
 const projectListUrl = (baseUrl: string, locale: string): URL => {
-  const params = projectQuery(locale);
+  const params = buildProjectListQuery(locale, { limit: CMS_PROJECT_LIMIT });
   params.set("sort", "-year");
   return new URL(`/api/projects?${params.toString()}`, baseUrl);
 };
@@ -86,13 +80,32 @@ async function readProjectList(locale: string): Promise<CmsProject[]> {
 /** Published projects, newest year first, in the requested locale when possible. */
 export async function listProjects(locale: string): Promise<CmsProject[]> {
   const requested = normaliseLocale(locale);
-  const projects = await readProjectList(requested);
 
-  // `readProjectList` filters out untranslated documents (they arrive without a
-  // title), so an empty list on a non-content locale means "no translation yet".
-  if (projects.length > 0 || requested === CMS_CONTENT_LOCALE) return projects;
+  // The content locale's own list is the whole answer: every document in it
+  // already carries copy this reader can read.
+  if (requested === CMS_CONTENT_LOCALE) return readProjectList(requested);
 
-  return readProjectList(CMS_CONTENT_LOCALE);
+  /**
+   * Any other locale is a merge, not an all-or-nothing switch.
+   *
+   * `readProjectList` drops documents that have no copy in the locale it asked
+   * for (they arrive without a title), so treating an empty list as "this locale
+   * has nothing" breaks the moment translations are partial: the translated
+   * projects would fill the list, the empty-list shortcut would never fire, and
+   * every untranslated project would vanish from this locale's index while its
+   * own detail page still served it through the per-document fallback — a page
+   * reachable by URL and missing from the list that links to it.
+   *
+   * So the locale's own documents come first, and the content locale's documents
+   * are appended for slugs that are still missing, each stamped with the locale
+   * it was actually served from.
+   */
+  const [preferred, fallback] = await Promise.all([
+    readProjectList(requested),
+    readProjectList(CMS_CONTENT_LOCALE),
+  ]);
+
+  return mergeLocalizedProjects(preferred, fallback);
 }
 
 /**
@@ -128,9 +141,7 @@ async function readProjectBySlug(
   const config = getCmsConfig();
   if (!config) return null;
 
-  const params = projectQuery(locale);
-  params.set("limit", "1");
-  params.set("where[slug][equals]", slug);
+  const params = buildProjectListQuery(locale, { slug, limit: 1 });
 
   const docs = await fetchDocs(new URL(`/api/projects?${params.toString()}`, config.baseUrl));
   if (docs === null) return null;

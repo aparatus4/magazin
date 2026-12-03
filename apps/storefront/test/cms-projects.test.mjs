@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { richTextToParagraphs } from "../src/lib/cms/projects.ts";
-import { firstParagraph, mapProject, mapProjects } from "../src/lib/cms/projects.ts";
+import {
+  buildProjectListQuery,
+  firstParagraph,
+  mapProject,
+  mapProjects,
+  mergeLocalizedProjects,
+} from "../src/lib/cms/projects.ts";
 
 const CMS = "http://localhost:3001";
 
@@ -217,4 +223,90 @@ test("a non-array payload maps to an empty list", () => {
 test("firstParagraph answers null instead of undefined", () => {
   assert.equal(firstParagraph([]), null);
   assert.equal(firstParagraph(["only"]), "only");
+});
+
+// --- the read wiring -------------------------------------------------------
+
+test("the list query asks for published documents in one locale, with fallback off", () => {
+  const params = buildProjectListQuery("en");
+
+  assert.equal(params.get("where[_status][equals]"), "published");
+  assert.equal(params.get("locale"), "en");
+  assert.equal(params.get("limit"), "100");
+  assert.equal(params.get("depth"), "2");
+  // Without this, a project authored only in Romanian comes back with Romanian
+  // copy on an English read (measured against Payload 3.94.2) and the mapper
+  // would stamp it `contentLocale: "en"`.
+  assert.equal(params.get("fallbackLocale"), "none");
+  assert.equal(params.get("where[slug][equals]"), null);
+});
+
+test("the single-document query filters by slug and asks for one row", () => {
+  const params = buildProjectListQuery("ro", { slug: "halo-for-noon", limit: 1 });
+
+  assert.equal(params.get("where[slug][equals]"), "halo-for-noon");
+  assert.equal(params.get("limit"), "1");
+  assert.equal(params.get("locale"), "ro");
+  assert.equal(params.get("fallbackLocale"), "none");
+});
+
+// --- the locale merge ------------------------------------------------------
+
+const stub = (slug, contentLocale = "en") => ({
+  slug,
+  title: slug,
+  contentLocale,
+});
+
+test("a locale's own documents keep their order and win over the fallback", () => {
+  const merged = mergeLocalizedProjects(
+    [stub("translated-a", "ro"), stub("translated-b", "ro")],
+    [stub("translated-a"), stub("english-only")],
+  );
+
+  assert.deepEqual(
+    merged.map((project) => [project.slug, project.contentLocale]),
+    [
+      ["translated-a", "ro"],
+      ["translated-b", "ro"],
+      ["english-only", "en"],
+    ],
+  );
+});
+
+test("partial translations append the untranslated documents instead of hiding them", () => {
+  // The failure this replaces: a non-empty preferred list used to short-circuit
+  // the fallback, so `english-only` vanished from this locale's index.
+  const merged = mergeLocalizedProjects([stub("translated-a", "ro")], [
+    stub("translated-a"),
+    stub("english-only"),
+    stub("another-english-one"),
+  ]);
+
+  assert.deepEqual(
+    merged.map((project) => project.slug),
+    ["translated-a", "english-only", "another-english-one"],
+  );
+});
+
+test("an empty locale list is entirely the fallback, and vice versa", () => {
+  assert.deepEqual(
+    mergeLocalizedProjects([], [stub("a"), stub("b")]).map((p) => p.slug),
+    ["a", "b"],
+  );
+  assert.deepEqual(
+    mergeLocalizedProjects([stub("a", "ro")], []).map((p) => p.slug),
+    ["a"],
+  );
+  assert.deepEqual(mergeLocalizedProjects([], []), []);
+});
+
+test("the merge does not mutate its inputs", () => {
+  const preferred = [stub("a", "ro")];
+  const fallback = [stub("a"), stub("b")];
+  const merged = mergeLocalizedProjects(preferred, fallback);
+
+  assert.notEqual(merged, preferred);
+  assert.equal(preferred.length, 1);
+  assert.equal(fallback.length, 2);
 });

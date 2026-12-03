@@ -151,11 +151,21 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     const projects = await listProjects(routing.defaultLocale);
 
     for (const project of projects) {
+      /**
+       * `updatedAt` comes off the wire as free text. An unparseable value must
+       * drop one entry's date, not the whole sitemap: the serializer calls
+       * `toISOString()`, which throws on an Invalid Date and would take every
+       * product and category URL down with it.
+       */
+      const lastModified = project.updatedAt ? new Date(project.updatedAt) : null;
+      const validLastModified =
+        lastModified && !Number.isNaN(lastModified.getTime()) ? lastModified : undefined;
+
       entries.push(
         ...localizedEntries(siteUrl, `/projects/${project.slug}`, {
           changeFrequency: "monthly",
           priority: 0.6,
-          lastModified: project.updatedAt ? new Date(project.updatedAt) : undefined,
+          lastModified: validLastModified,
         }),
       );
     }

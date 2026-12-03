@@ -15,9 +15,11 @@ import { LEGACY_PROJECTS, type LegacyProjectSeed } from "./content/legacy-projec
  *
  * Three properties worth stating, because each one is a failure mode avoided:
  *
- * 1. **Idempotent by slug.** A second run updates the documents it created
- *    instead of duplicating them, so the command is safe to re-run after a
- *    copy change and safe to run on a fresh database.
+ * 1. **Idempotent by slug, and create-only.** A slug that already exists is
+ *    skipped, never updated: from the first seed onward the CMS is the source of
+ *    truth, so a re-run must not resurrect a document an editor deliberately
+ *    unpublished, nor overwrite copy they have since edited. (The legacy copy
+ *    changes only by editing it in Payload.)
  * 2. **Media is uploaded once.** Each cover is uploaded into the Media
  *    collection under its own file name and reused afterwards, so the CMS owns
  *    its copy of the image instead of the storefront serving it from its public
@@ -109,8 +111,11 @@ const main = async () => {
 
   try {
     for (const seed of LEGACY_PROJECTS) {
-      const cover = await ensureMedia(payload, seed)
-
+      /**
+       * Create-only. `draft: true` so a document that exists as a draft counts
+       * as existing — the slug is unique, so creating a second one would fail,
+       * and the honest thing to do is report what is already there.
+       */
       const existing = await payload.find({
         collection: "projects",
         where: { slug: { equals: seed.slug } },
@@ -119,26 +124,21 @@ const main = async () => {
         overrideAccess: true,
       })
 
-      const data = { ...coverFields(seed), cover }
+      if (existing.docs.length > 0) {
+        const { id, _status } = existing.docs[0]
+        console.log(`skipped ${seed.slug} (already exists, id ${id}, status ${_status ?? "unknown"})`)
+        continue
+      }
 
-      const doc =
-        existing.docs.length > 0
-          ? await payload.update({
-              collection: "projects",
-              id: existing.docs[0].id,
-              data,
-              locale: "en",
-              overrideAccess: true,
-            })
-          : await payload.create({
-              collection: "projects",
-              data,
-              locale: "en",
-              overrideAccess: true,
-            })
+      const cover = await ensureMedia(payload, seed)
+      const doc = await payload.create({
+        collection: "projects",
+        data: { ...coverFields(seed), cover },
+        locale: "en",
+        overrideAccess: true,
+      })
 
-      const action = existing.docs.length > 0 ? "updated" : "created"
-      console.log(`${action} ${seed.slug} (${doc.id})`)
+      console.log(`created ${seed.slug} (${doc.id})`)
     }
 
     const { totalDocs } = await payload.count({

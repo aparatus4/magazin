@@ -100,8 +100,17 @@ const contentForDoc = (kind: CmsDocKind, slug: string): CmsRevalidateBody => {
 
 /**
  * A Payload `afterChange` hook that clears a document's storefront tag whenever
- * it is published or unpublished. A draft save changes nothing public, so it is
- * skipped.
+ * the document's *public* state could have changed.
+ *
+ * That is deliberately broader than "the publish state changed": an edit to an
+ * already-published document (a corrected typo, a swapped photograph) is exactly
+ * the change an editor expects to see on the site immediately, and firing only
+ * on `draft -> published` would leave that copy stale for the whole
+ * `cacheLife("hours")` window. So a save fires when the document is published
+ * *or* was published (an unpublish must clear too).
+ *
+ * A draft save on a document that has never been published clears nothing:
+ * there is no public cache entry to clear.
  */
 export const revalidateCollectionHook =
   (kind: CmsDocKind): CollectionAfterChangeHook =>
@@ -110,7 +119,7 @@ export const revalidateCollectionHook =
     const nowPublished = isPublished(doc)
     const wasPublished = isPublished(previousDoc)
 
-    if (slug && nowPublished !== wasPublished) {
+    if (slug && (nowPublished || wasPublished)) {
       await sendRevalidate(contentForDoc(kind, slug), (message) =>
         req.payload.logger.warn(message),
       )

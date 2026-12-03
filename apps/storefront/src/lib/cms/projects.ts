@@ -266,3 +266,63 @@ export function mapProjects(docs: unknown, options: ProjectMappingOptions): CmsP
 /** The first paragraph of a section, for a card or an intro line. */
 export const firstParagraph = (paragraphs: readonly string[]): string | null =>
   paragraphs.length > 0 ? paragraphs[0] : null;
+
+/** How many documents a single CMS list read asks for. */
+export const CMS_PROJECT_LIMIT = 100;
+
+/**
+ * The Payload REST query for a project read. Pure and exported so a test can
+ * pin the wiring — every clause here has been wrong at least once:
+ *
+ * - `where[_status][equals]=published`, so a draft never reaches a public page.
+ * - `depth=2`, so `cover` and `gallery` arrive as media documents (at depth 0
+ *   they are ids, and an id is not an image).
+ * - `fallbackLocale=none`. `payload.config.ts` sets `localization.fallback: true`
+ *   with `defaultLocale: "ro"`, and Payload's `sanitizeFallbackLocale` then fills
+ *   a value missing in the requested locale from the default one — measured: a
+ *   project authored only in Romanian comes back with its Romanian `title` on a
+ *   `?locale=en` request. Accepting that defeats this module's whole rule, since
+ *   the mapper would see a title, stamp `contentLocale: "en"`, and serve Romanian
+ *   prose to an English reader with no note. With `none`, a missing translation
+ *   is always absent, and the only fallback left is the explicit one in
+ *   `./client.ts`, which knows the direction it may travel.
+ */
+export function buildProjectListQuery(
+  locale: string,
+  options: { slug?: string; limit?: number } = {},
+): URLSearchParams {
+  const params = new URLSearchParams();
+  params.set("where[_status][equals]", "published");
+  params.set("depth", "2");
+  params.set("locale", locale);
+  params.set("fallbackLocale", "none");
+  params.set("limit", String(options.limit ?? CMS_PROJECT_LIMIT));
+
+  if (options.slug) params.set("where[slug][equals]", options.slug);
+
+  return params;
+}
+
+/**
+ * Combines a locale's own documents with the content locale's, without ever
+ * serving one locale's copy as if it were another's.
+ *
+ * `preferred` keeps its order and its own entries win; documents from
+ * `fallback` are appended only when their slug is absent from `preferred`, and
+ * they carry the `contentLocale` the read stamped on them — which is what the
+ * page uses to decide whether to show the "not translated yet" note.
+ *
+ * Pure and order-stable: `node --test` covers it, and no document is ever
+ * mutated.
+ */
+export function mergeLocalizedProjects(
+  preferred: readonly CmsProject[],
+  fallback: readonly CmsProject[],
+): CmsProject[] {
+  const seen = new Set(preferred.map((project) => project.slug));
+
+  return [
+    ...preferred,
+    ...fallback.filter((project) => !seen.has(project.slug)),
+  ];
+}
