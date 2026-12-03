@@ -2,9 +2,11 @@ import {
   StepResponse,
   createStep,
   createWorkflow,
+  transform,
   WorkflowResponse,
 } from "@medusajs/framework/workflows-sdk"
 import { MedusaError } from "@medusajs/framework/utils"
+import { emitEventStep } from "@medusajs/medusa/core-flows"
 
 import {
   CreateQuoteInputSchema,
@@ -19,6 +21,7 @@ import {
   dismissQuoteCustomerLink,
 } from "../../lib/quotes/links"
 import type { QuoteActor, QuoteRow } from "../../modules/quotes/service"
+import { QUOTE_NOTIFICATION_EVENT } from "../../lib/quotes/notifications/policy"
 
 export type CreateQuoteWorkflowInput = CreateQuoteInput & {
   /** Derived from `req.auth_context.actor_id`; never accepted from the body. */
@@ -142,6 +145,16 @@ export const createQuoteWorkflow = createWorkflow(
   (input: CreateQuoteWorkflowInput) => {
     validateQuoteStep(input)
     const result = createQuoteStep(input)
+
+    // "We received your request." `emitEventStep` releases the event only after
+    // this workflow commits, so a compensated draft never announces itself.
+    const received = transform({ result }, ({ result }) => ({
+      quote_id: result.quote.id,
+      moment: "received",
+      revision: result.quote.aggregate_version,
+    }))
+    emitEventStep({ eventName: QUOTE_NOTIFICATION_EVENT, data: received })
+
     return new WorkflowResponse(result)
   },
 )

@@ -2,12 +2,12 @@ import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { MedusaError } from "@medusajs/framework/utils"
 
 import { loadAdminQuote } from "../../../../../../lib/quotes/admin-http"
-import { resolveQuotes } from "../../../../../../lib/quotes/container"
 import { sendQuoteError } from "../../../../../../lib/quotes/http"
 import {
   requireStaffActor,
   type StaffRequest,
 } from "../../../../../../lib/staff-access/require-role"
+import { rejectQuoteWorkflow } from "../../../../../../workflows/quotes/reject-quote"
 import { AdminReviewBodySchema, parseBody } from "../../validators"
 
 /**
@@ -31,14 +31,15 @@ export async function POST(req: MedusaRequest, res: MedusaResponse): Promise<voi
       )
     }
 
-    await resolveQuotes(req.scope).transitionQuote({
-      id: req.params.id,
-      expected_status: body.expected_status,
-      expected_aggregate_version: body.expected_aggregate_version,
-      to_status: "rejected",
-      actor,
-      reason,
-      private_note: body.private_note ?? null,
+    await rejectQuoteWorkflow(req.scope).run({
+      input: {
+        quote_id: req.params.id,
+        expected_status: body.expected_status,
+        expected_aggregate_version: body.expected_aggregate_version,
+        actor,
+        reason,
+        private_note: body.private_note ?? null,
+      },
     })
 
     const quote = await loadAdminQuote(req.scope, req.params.id)

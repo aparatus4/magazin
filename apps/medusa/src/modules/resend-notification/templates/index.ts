@@ -2,8 +2,13 @@ import {
   COMMISSION_EMAIL_MOMENTS,
   COMMISSION_EMAIL_TEMPLATES,
 } from "../../../lib/commissions/notifications/policy"
+import {
+  QUOTE_EMAIL_MOMENTS,
+  QUOTE_EMAIL_TEMPLATES,
+} from "../../../lib/quotes/notifications/policy"
 import { renderCommissionMomentTemplate } from "./commission-moment"
 import { renderOrderCreatedTemplate } from "./order-created"
+import { renderQuoteMomentTemplate } from "./quote-moment"
 import type { EmailTemplate, TemplateBrand, TemplateData } from "./layout"
 
 type TemplateRenderer = (
@@ -24,9 +29,22 @@ const commissionTemplates: Record<string, TemplateRenderer> = Object.fromEntries
   ]),
 )
 
+/**
+ * The quote templates are registered from their own moment table, for the same
+ * reason: a moment with no template, or a template with no renderer, cannot
+ * exist unnoticed.
+ */
+const quoteTemplates: Record<string, TemplateRenderer> = Object.fromEntries(
+  QUOTE_EMAIL_MOMENTS.map((moment) => [
+    QUOTE_EMAIL_TEMPLATES[moment],
+    renderQuoteMomentTemplate(moment),
+  ]),
+)
+
 const templates: Record<string, TemplateRenderer> = {
   "order-created-template": renderOrderCreatedTemplate,
   ...commissionTemplates,
+  ...quoteTemplates,
 }
 
 export const supportedEmailTemplates = Object.keys(templates)

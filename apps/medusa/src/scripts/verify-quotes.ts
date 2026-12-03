@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto"
-import { existsSync } from "node:fs"
+import { createHash, randomUUID } from "node:crypto"
+import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { ExecArgs } from "@medusajs/framework/types"
@@ -31,6 +31,22 @@ import { deleteExpiredAssetsWorkflow } from "../workflows/quotes/delete-expired-
 import { enqueueAnalysisWorkflow } from "../workflows/quotes/enqueue-analysis"
 import { recordAnalysisFailureWorkflow } from "../workflows/quotes/record-analysis-failure"
 import { sendForReviewWorkflow } from "../workflows/quotes/send-for-review"
+import { purgeRetainedAssetsWorkflow } from "../workflows/quotes/purge-retained-assets"
+import { sendQuoteNotification } from "../lib/quotes/notifications/dispatch"
+import {
+  QUOTE_EMAIL_MOMENTS,
+  QUOTE_EMAIL_TEMPLATES,
+  QUOTE_NOTIFICATION_EVENT,
+  buildQuoteAccountUrl,
+  quoteNotificationKey,
+} from "../lib/quotes/notifications/policy"
+import {
+  QUOTE_RETENTION_POLICY,
+  isQuoteRetentionApproved,
+  quoteRetentionCutoffs,
+} from "../lib/quotes/retention"
+import { supportedEmailTemplates } from "../modules/resend-notification/templates"
+import expireQuoteOffers from "../jobs/expire-quote-offers"
 
 /* eslint-disable no-console */
 
@@ -739,6 +755,298 @@ export default async function verifyQuotes({ container }: ExecArgs) {
         }),
       "ILLEGAL_TRANSITION",
     )
+  })
+
+  /* ---------------------------------------------------------------- *
+   * Lifecycle: expiry, retention, emails (item 2578)
+   * ---------------------------------------------------------------- */
+
+  console.log("\nlifecycle: templates, expiry, retention and dispatch")
+
+  await check("every quote moment has a registered template", async () => {
+    const missing = QUOTE_EMAIL_MOMENTS.filter(
+      (moment) => !supportedEmailTemplates.includes(QUOTE_EMAIL_TEMPLATES[moment]),
+    )
+    if (missing.length > 0) throw new Error(`unregistered: ${missing.join(",")}`)
+  })
+
+  await check("the notification key is quote + moment + revision", async () => {
+    const key = quoteNotificationKey({
+      quote_id: "01J9QUOTE0000000000000001",
+      moment: "quote_sent",
+      revision: 4,
+    })
+    if (key !== "01J9QUOTE0000000000000001:quote_sent:4") {
+      throw new Error(`unexpected key ${key}`)
+    }
+  })
+
+  await check("the account link is the authenticated account root", async () => {
+    const url = buildQuoteAccountUrl("https://forma.test/")
+    if (url !== "https://forma.test/ro/account") throw new Error(url)
+  })
+
+  await check("retention is off until legal approval", async () => {
+    if (isQuoteRetentionApproved({ QUOTE_RETENTION_APPROVED: "true" }) !== true) {
+      throw new Error("true did not enable the sweep")
+    }
+    if (isQuoteRetentionApproved({ QUOTE_RETENTION_APPROVED: "TRUE" }) !== false) {
+      throw new Error("a non-exact value enabled the sweep")
+    }
+    if (isQuoteRetentionApproved({}) !== false) {
+      throw new Error("the default is not off")
+    }
+  })
+
+  await check("the sweep uses the plan's K-table cutoffs", async () => {
+    const now = new Date("2026-12-03T12:00:00.000Z")
+    const cutoffs = quoteRetentionCutoffs(now)
+    const days = (now.getTime() - cutoffs.rejected_before.getTime()) / 86_400_000
+    if (Math.abs(days - QUOTE_RETENTION_POLICY.rejected_days) > 0.01) {
+      throw new Error(`rejected cutoff is ${days} days`)
+    }
+    const converted = cutoffs.converted_before
+    const months =
+      (now.getUTCFullYear() - converted.getUTCFullYear()) * 12 +
+      (now.getUTCMonth() - converted.getUTCMonth())
+    if (months !== QUOTE_RETENTION_POLICY.accepted_model_months) {
+      throw new Error(`accepted cutoff is ${months} months`)
+    }
+  })
+
+  await check("the scheduled job exists and runs hourly", async () => {
+    const path = join(process.cwd(), "src/jobs/expire-quote-offers.ts")
+    if (!existsSync(path)) throw new Error("job file missing")
+    const source = readFileSync(path, "utf8")
+    if (!source.includes('schedule: "0 * * * *"')) throw new Error("schedule is not hourly")
+    if (!source.includes("purgeRetainedAssetsWorkflow")) {
+      throw new Error("the job does not run the retention workflow")
+    }
+  })
+
+  await check("each email moment is emitted from a workflow after commit", async () => {
+    const files: Record<string, string> = {
+      received: "create-quote",
+      analysis_ready: "accept-analysis-result",
+      manual_review: "accept-analysis-result",
+      quote_sent: "staff-revise-quote",
+      accepted: "accept-quote",
+      rejected: "reject-quote",
+    }
+    for (const [moment, file] of Object.entries(files)) {
+      const source = readFileSync(
+        join(process.cwd(), "src/workflows/quotes", `${file}.ts`),
+        "utf8",
+      )
+      if (!source.includes("emitEventStep") || !source.includes("QUOTE_NOTIFICATION_EVENT")) {
+        throw new Error(`${moment} is not emitted from ${file}`)
+      }
+    }
+    const expiring = readFileSync(join(process.cwd(), "src/jobs/expire-quote-offers.ts"), "utf8")
+    if (!expiring.includes("QUOTE_NOTIFICATION_EVENT") || !expiring.includes('moment: "expiring"')) {
+      throw new Error("the job does not emit the expiring moment")
+    }
+  })
+
+  await check("an expired offer transitions once and never touches an accepted one", async () => {
+    const lifeOwner = `${owner}_life`
+    const created = await run(createQuoteWorkflow as any, {
+      ...quoteInput,
+      owner_customer_id: lifeOwner,
+      actor: { kind: "customer", id: lifeOwner, roles: [] },
+    })
+    const lifeCustomer = { kind: "customer" as const, id: lifeOwner, roles: [] as any[] }
+    const system = { kind: "system" as const, id: null, roles: [] as any[] }
+    const admin = { kind: "user" as const, id: "user_verify_admin", roles: ["admin"] as any[] }
+    await service.transitionQuote({
+      id: created.quote.id, expected_status: "draft", expected_aggregate_version: 1,
+      to_status: "upload_pending", actor: lifeCustomer,
+    })
+    await service.transitionQuote({
+      id: created.quote.id, expected_status: "upload_pending", expected_aggregate_version: 2,
+      to_status: "quarantined", actor: system,
+    })
+    await service.transitionQuote({
+      id: created.quote.id, expected_status: "quarantined", expected_aggregate_version: 3,
+      to_status: "processing", actor: system,
+    })
+    await service.transitionQuote({
+      id: created.quote.id, expected_status: "processing", expected_aggregate_version: 4,
+      to_status: "review_required", actor: admin,
+    })
+    const priced = await run(staffReviseQuoteWorkflow as any, {
+      quote_id: created.quote.id,
+      actor: finance,
+      snapshot: PRICE,
+      expires_at: new Date(Date.now() + 86_400_000).toISOString(),
+      expected_aggregate_version: 5,
+    })
+    if (priced.quote.status !== "sent") throw new Error(`priced status ${priced.quote.status}`)
+
+    // A second quote, already accepted, with the same past expiry.
+    const accepted = await run(createQuoteWorkflow as any, {
+      ...quoteInput,
+      owner_customer_id: lifeOwner,
+      actor: { kind: "customer", id: lifeOwner, roles: [] },
+    })
+    await knex("quote").where("id", accepted.quote.id).update({
+      status: "accepted",
+      aggregate_version: 2,
+      expires_at: new Date(Date.now() - 86_400_000),
+    })
+    await knex("quote").where("id", created.quote.id).update({
+      expires_at: new Date(Date.now() - 3_600_000),
+    })
+
+    const first = await run(expireQuoteWorkflow as any, { cutoff: new Date() })
+    if (first.expired !== 1 || first.quote_ids[0] !== created.quote.id) {
+      throw new Error(`expired ${first.expired}: ${JSON.stringify(first.quote_ids)}`)
+    }
+    const second = await run(expireQuoteWorkflow as any, { cutoff: new Date() })
+    if (second.expired !== 0) throw new Error(`second sweep expired ${second.expired}`)
+    const acceptedRow = await service.retrieveQuoteOrThrow(accepted.quote.id)
+    if (acceptedRow.status !== "accepted") throw new Error("the accepted quote moved")
+  })
+
+  await check("retention is a no-op until approved, then erases only its targets", async () => {
+    const lifeOwner = `${owner}_retention`
+    const mk = async () => {
+      const created = await run(createQuoteWorkflow as any, {
+        ...quoteInput,
+        owner_customer_id: lifeOwner,
+        actor: { kind: "customer", id: lifeOwner, roles: [] },
+      })
+      return created.quote.id as string
+    }
+    const rejectedQuote = await mk()
+    const oldQuote = await mk()
+    const newQuote = await mk()
+
+    const insertAsset = async (quoteId: string, state: string, updatedAt: Date) => {
+      const id = `qast_${Math.random().toString(36).slice(2, 10)}`
+      const key = `v1/quotes/life/${id}.stl`
+      await knex("quote_asset").insert({
+        id,
+        quote_id: quoteId,
+        public_asset_id: randomUUID(),
+        role: "model",
+        spec_revision: 1,
+        original_filename: "fixture.stl",
+        extension: "stl",
+        declared_content_type: "model/stl",
+        staging_key: `${key}.staging`,
+        quarantine_key: key,
+        claimed_byte_size: 16,
+        byte_size: 16,
+        state,
+        intent_expires_at: new Date(Date.now() + 86_400_000),
+        virus_scan_state: "clean",
+        virus_scanner_version: "verify",
+        virus_scan_completed_at: updatedAt,
+        created_at: updatedAt,
+        updated_at: updatedAt,
+      })
+      storage.bucket("quarantine").set(key, {
+        body: Buffer.from("verify-fixture-model"),
+        contentType: "model/stl",
+        metadata: {},
+      })
+      return { id, key }
+    }
+
+    const old = new Date(Date.now() - 20 * 86_400_000)
+    const rejected = await insertAsset(rejectedQuote, "rejected", old)
+    const stale = await insertAsset(oldQuote, "accepted", old)
+    const fresh = await insertAsset(newQuote, "accepted", new Date())
+
+    // The accepted-model class is measured from the quote's conversion.
+    await knex("quote").where("id", oldQuote).update({
+      converted_at: new Date(Date.now() - 25 * 30 * 86_400_000),
+    })
+
+    const skipped = await run(purgeRetainedAssetsWorkflow as any, { approved: false })
+    if (skipped.approved !== false || skipped.candidates !== 0) {
+      throw new Error(`unapproved sweep did work: ${JSON.stringify(skipped)}`)
+    }
+    const untouched = await service.retrieveAssetOrThrow(rejected.id)
+    if (untouched.state !== "rejected") throw new Error("the unapproved sweep moved a row")
+
+    const swept = await run(purgeRetainedAssetsWorkflow as any, { approved: true })
+    if (swept.candidates !== 2) throw new Error(`swept ${swept.candidates} candidates`)
+
+    const rejectedAfter = await service.retrieveAssetOrThrow(rejected.id)
+    const staleAfter = await service.retrieveAssetOrThrow(stale.id)
+    const freshAfter = await service.retrieveAssetOrThrow(fresh.id)
+    if (rejectedAfter.state !== "deleted") throw new Error("rejected row not deleted")
+    if (staleAfter.state !== "deleted") throw new Error("stale accepted row not deleted")
+    if (freshAfter.state !== "accepted") throw new Error("a recent model was erased")
+    if (storage.bucket("quarantine").has(rejected.key)) throw new Error("object survived")
+    if (storage.bucket("quarantine").has(stale.key)) throw new Error("object survived")
+    if (!storage.bucket("quarantine").has(fresh.key)) throw new Error("recent object was erased")
+
+    const keptQuote = await knex("quote").where("id", oldQuote).first("id", "converted_at")
+    if (!keptQuote) throw new Error("the quote row was deleted")
+    const events = await knex("quote_event")
+      .where("quote_id", oldQuote)
+      .where("event_type", "asset_retention_deleted")
+    if (events.length !== 1) throw new Error(`retention events: ${events.length}`)
+  })
+
+  await check("quote emails dispatch through the notification module and deduplicate", async () => {
+    const notificationService = container.resolve(Modules.NOTIFICATION) as unknown as {
+      deleteNotifications: (ids: string[]) => Promise<unknown>
+    }
+    const query = container.resolve(ContainerRegistrationKeys.QUERY)
+    const quoteId = "01J9VERIFYQUOTEEMAIL000001"
+    const url = buildQuoteAccountUrl("https://forma.test")
+
+    const first = await sendQuoteNotification(container, {
+      to: "dev@localhost",
+      moment: "quote_sent",
+      quote_id: quoteId,
+      account_url: url,
+      revision: 2,
+      channel: "feed",
+    })
+    try {
+      if (first.status !== "success") throw new Error(`status ${first.status}`)
+      if (first.template !== QUOTE_EMAIL_TEMPLATES.quote_sent) throw new Error(first.template)
+
+      const second = await sendQuoteNotification(container, {
+        to: "dev@localhost",
+        moment: "quote_sent",
+        quote_id: quoteId,
+        account_url: url,
+        revision: 2,
+        channel: "feed",
+      })
+      if (!second.deduplicated || second.id !== first.id) {
+        throw new Error("the second send was not a dedupe hit")
+      }
+
+      const { data } = await query.graph({
+        entity: "notification",
+        fields: ["id", "template", "data", "idempotency_key", "channel"],
+        filters: { idempotency_key: first.idempotency_key },
+      })
+      const rows = (data ?? []) as Array<{
+        id: string
+        template: string
+        channel: string
+        data: Record<string, unknown>
+      }>
+      if (rows.length !== 1) throw new Error(`${rows.length} notification rows`)
+      const row = rows[0]!
+      if (row.channel !== "feed") throw new Error(`channel ${row.channel}`)
+      const keys = Object.keys(row.data).sort().join(",")
+      if (keys !== "account_url,quote_id") throw new Error(`payload carries ${keys}`)
+    } finally {
+      await notificationService.deleteNotifications([first.id]).catch(() => undefined)
+    }
+  })
+
+  await check("the scheduled job runs all four duties without throwing", async () => {
+    await expireQuoteOffers(container)
   })
 
   await check("fixtures removed", async () => {

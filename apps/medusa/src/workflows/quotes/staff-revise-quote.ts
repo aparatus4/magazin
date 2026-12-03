@@ -2,9 +2,11 @@ import {
   StepResponse,
   createStep,
   createWorkflow,
+  transform,
   WorkflowResponse,
 } from "@medusajs/framework/workflows-sdk"
 import { MedusaError } from "@medusajs/framework/utils"
+import { emitEventStep } from "@medusajs/medusa/core-flows"
 
 import {
   QuotePriceSnapshotSchema,
@@ -13,6 +15,7 @@ import {
 
 import { resolveQuotes } from "../../lib/quotes/container"
 import type { QuoteActor, QuoteRow } from "../../modules/quotes/service"
+import { QUOTE_NOTIFICATION_EVENT } from "../../lib/quotes/notifications/policy"
 
 export type StaffReviseQuoteWorkflowInput = {
   quote_id: string
@@ -84,6 +87,15 @@ export const staffReviseQuoteWorkflow = createWorkflow(
   "staff-revise-quote",
   (input: StaffReviseQuoteWorkflowInput) => {
     const result = reviseStep(input)
+
+    // "Your estimate is ready" — emitted after commit, deduplicated by revision.
+    const notification = transform({ result }, ({ result }) => ({
+      quote_id: result.quote.id,
+      moment: "quote_sent",
+      revision: result.quote.aggregate_version,
+    }))
+    emitEventStep({ eventName: QUOTE_NOTIFICATION_EVENT, data: notification })
+
     return new WorkflowResponse(result)
   },
 )

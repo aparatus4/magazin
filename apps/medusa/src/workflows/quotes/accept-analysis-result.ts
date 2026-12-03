@@ -2,9 +2,11 @@ import {
   StepResponse,
   createStep,
   createWorkflow,
+  transform,
   WorkflowResponse,
 } from "@medusajs/framework/workflows-sdk"
 import { MedusaError } from "@medusajs/framework/utils"
+import { emitEventStep } from "@medusajs/medusa/core-flows"
 
 import { MeshAnalysisResultSchema } from "@forma/contracts/mesh-analysis"
 
@@ -14,6 +16,7 @@ import type {
   QuoteRow,
 } from "../../modules/quotes/service"
 import { calculateEstimateWorkflow } from "./calculate-estimate"
+import { QUOTE_NOTIFICATION_EVENT } from "../../lib/quotes/notifications/policy"
 
 export type AcceptAnalysisResultWorkflowInput = {
   /** The worker's signed document, unvalidated until this step. */
@@ -111,6 +114,22 @@ export const acceptAnalysisResultWorkflow = createWorkflow(
     const estimate = calculateEstimateWorkflow.runAsStep({
       input: { quote_id: persisted.quote.id },
     })
+
+    // One email per analysis outcome, emitted after the workflow commits:
+    // a valid file moves to pricing, a review-required one needs a person, and
+    // a rejected one is the terminal refusal the customer must read. A replay
+    // carries the same revision, so the notification key deduplicates it.
+    const notification = transform({ persisted }, ({ persisted }) => ({
+      quote_id: persisted.quote.id,
+      moment:
+        persisted.analysis.analysis_state === "valid"
+          ? "analysis_ready"
+          : persisted.analysis.analysis_state === "review_required"
+            ? "manual_review"
+            : "rejected",
+      revision: persisted.quote.aggregate_version,
+    }))
+    emitEventStep({ eventName: QUOTE_NOTIFICATION_EVENT, data: notification })
 
     return new WorkflowResponse({ persisted, estimate })
   },

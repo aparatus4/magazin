@@ -1833,6 +1833,31 @@ class QuotesModuleService extends MedusaService({
     return expired
   }
 
+  /** Offers that will lapse inside a window, for the expiring-email sweep. */
+  @InjectManager()
+  async listQuotesExpiringBetween(
+    from: Date,
+    to: Date,
+    @MedusaContext() context: Context<EntityManager> = {},
+  ): Promise<QuoteRow[]> {
+    if (
+      !(from instanceof Date) ||
+      Number.isNaN(from.getTime()) ||
+      !(to instanceof Date) ||
+      Number.isNaN(to.getTime())
+    ) {
+      invalid("INVALID_EXPIRY_WINDOW")
+    }
+    return await this.quoteRepository_.find(
+      {
+        where: { status: "sent", expires_at: { $gt: from, $lte: to } },
+        orderBy: { expires_at: "ASC" },
+        take: 500,
+      },
+      context,
+    )
+  }
+
   /** Unfinalized intents past their own expiry, with the keys to purge. */
   @InjectManager()
   async expireAssetsBefore(
@@ -1872,6 +1897,135 @@ class QuotesModuleService extends MedusaService({
     }
 
     return expired
+  }
+
+  /**
+   * Retention candidates (§9.7 item 2578, §8.7.3 K), read-only.
+   *
+   * Two classes, selected from the plan's table: a rejected model past 7 days,
+   * and an accepted model whose quote converted more than 24 months ago.
+   *
+   * Reading and deleting are separate on purpose: the workflow purges bytes
+   * first and only tombstones a row whose objects are gone, so a failed delete
+   * leaves the row exactly as it was and the next tick selects it again. A
+   * `rejected > expired` mutation here would strand that row outside both
+   * queries.
+   *
+   * No duration is decided here: the cutoffs arrive from `quoteRetentionCutoffs`,
+   * which is gated by the legal-review flag. This method only answers "which
+   * rows are past the cutoff it was given".
+   */
+  @InjectManager()
+  async listRetainedAssets(
+    input: { rejected_before: Date; converted_before: Date; limit?: number },
+    @MedusaContext() context: Context<EntityManager> = {},
+  ): Promise<QuoteAssetRow[]> {
+    return await this.listRetainedAssets_(input, context)
+  }
+
+  @InjectTransactionManager()
+  protected async listRetainedAssets_(
+    input: { rejected_before: Date; converted_before: Date; limit?: number },
+    @MedusaContext() context: Context<EntityManager> = {},
+  ): Promise<QuoteAssetRow[]> {
+    const rejectBefore = input.rejected_before
+    const convertedBefore = input.converted_before
+    if (
+      !(rejectBefore instanceof Date) ||
+      Number.isNaN(rejectBefore.getTime()) ||
+      !(convertedBefore instanceof Date) ||
+      Number.isNaN(convertedBefore.getTime())
+    ) {
+      invalid("INVALID_RETENTION_CUTOFF")
+    }
+
+    const limit = Math.min(Math.max(input.limit ?? 200, 1), 500)
+
+    const rejected: QuoteAssetRow[] = await this.quoteAssetRepository_.find(
+      {
+        where: { state: "rejected", updated_at: { $lte: rejectBefore } },
+        orderBy: { created_at: "ASC" },
+        take: limit,
+      },
+      context,
+    )
+
+    // An accepted model is only retained relative to its quote's conversion, so
+    // the quotes are resolved first and the assets read by their ids.
+    const settledQuotes: { id: string }[] = await this.quoteRepository_.find(
+      {
+        where: { converted_at: { $ne: null, $lte: convertedBefore } },
+        fields: ["id"],
+        take: limit,
+      },
+      context,
+    )
+    const quoteIds = settledQuotes.map((row) => row.id)
+    const accepted: QuoteAssetRow[] =
+      quoteIds.length === 0
+        ? []
+        : await this.quoteAssetRepository_.find(
+            {
+              where: { quote_id: { $in: quoteIds }, state: "accepted" },
+              orderBy: { created_at: "ASC" },
+              take: limit,
+            },
+            context,
+          )
+
+    return [...rejected, ...accepted]
+  }
+
+  /**
+   * Tombstone a retained asset after its bytes are gone, with one audit event.
+   *
+   * CASed on the state it was read in, so a concurrent customer replacement
+   * cannot be erased by a sweep that decided a second earlier. The quote row,
+   * its snapshot and its analysis are untouched: erasure applies to the
+   * customer's file, not to the record that they once asked for a quote.
+   */
+  @InjectManager()
+  async tombstoneRetainedAsset(
+    assetId: string,
+    @MedusaContext() context: Context<EntityManager> = {},
+  ): Promise<QuoteAssetRow> {
+    return await this.tombstoneRetainedAsset_(assetId, context)
+  }
+
+  @InjectTransactionManager()
+  protected async tombstoneRetainedAsset_(
+    assetId: string,
+    @MedusaContext() context: Context<EntityManager> = {},
+  ): Promise<QuoteAssetRow> {
+    const asset = await this.retrieveAssetOrThrow(assetId, context)
+    if (asset.state !== "rejected" && asset.state !== "accepted") {
+      conflict("ASSET_NOT_RETAINABLE")
+    }
+
+    const quote = await this.retrieveQuoteOrThrow(asset.quote_id, context)
+    const manager = context.transactionManager as EntityManager
+    const affected: number = await manager.nativeUpdate(
+      "quote_asset",
+      { id: asset.id, state: asset.state },
+      { state: "deleted", updated_at: new Date() },
+    )
+    if (affected !== 1) conflict("STALE_ASSET")
+
+    await this.appendEvent_(
+      {
+        quote_id: quote.id,
+        eventType: "asset_retention_deleted",
+        fromStatus: quote.status,
+        toStatus: quote.status,
+        actor: { kind: "system", id: "quote-retention", roles: [] },
+        aggregateVersion: quote.aggregate_version,
+        specRevision: quote.spec_revision,
+        privateNote: `asset_retention_deleted asset=${asset.id}`,
+      },
+      context,
+    )
+
+    return await this.retrieveAssetOrThrow(asset.id, context)
   }
 
   /** Tombstone an asset once its bytes are gone; a failure leaves the row. */

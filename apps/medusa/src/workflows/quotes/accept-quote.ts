@@ -2,11 +2,15 @@ import {
   StepResponse,
   createStep,
   createWorkflow,
+  transform,
   WorkflowResponse,
 } from "@medusajs/framework/workflows-sdk"
 import { MedusaError } from "@medusajs/framework/utils"
+import { emitEventStep } from "@medusajs/medusa/core-flows"
 
 import { AcceptQuoteSchema } from "@forma/contracts/quote"
+
+import { QUOTE_NOTIFICATION_EVENT } from "../../lib/quotes/notifications/policy"
 
 import { resolveQuotes } from "../../lib/quotes/container"
 import type {
@@ -66,6 +70,17 @@ export const acceptQuoteWorkflow = createWorkflow(
   "accept-quote",
   (input: AcceptQuoteWorkflowInput) => {
     const result = acceptStep(input)
+
+    // "We recorded your acceptance" — after the CAS commits. The notification
+    // key includes the new aggregate version, so a retried request answers the
+    // stored acceptance and does not send a second email.
+    const notification = transform({ result }, ({ result }) => ({
+      quote_id: result.quote.id,
+      moment: "accepted",
+      revision: result.quote.aggregate_version,
+    }))
+    emitEventStep({ eventName: QUOTE_NOTIFICATION_EVENT, data: notification })
+
     return new WorkflowResponse(result)
   },
 )
