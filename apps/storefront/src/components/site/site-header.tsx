@@ -105,13 +105,13 @@ export function SiteHeader({ categories }: { categories: NavCategory[] }) {
           shopButtonRef={shopButtonRef}
           onToggleShop={() => (megaOpen ? setMegaOpen(false) : openMega())}
           onCloseShop={() => setMegaOpen(false)}
-        />
-
-        {/* Inside the header row so tab order runs trigger → panel; the panel
-            is absolutely positioned against the header, not this flex row. */}
-        {megaOpen ? (
-          <MegaMenu categories={categories} onNavigate={() => setMegaOpen(false)} />
-        ) : null}
+        >
+          {/* Passed *into* the nav so tab order runs trigger → panel. It is
+              absolutely positioned against the header, not laid out in this row. */}
+          {megaOpen ? (
+            <MegaMenu categories={categories} onNavigate={() => setMegaOpen(false)} />
+          ) : null}
+        </DesktopNav>
 
         <div className="header__actions">
           <Suspense fallback={<LocaleSwitcherFallback />}>

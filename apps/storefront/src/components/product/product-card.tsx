@@ -12,10 +12,19 @@ import {
 export async function ProductCard({
   product,
   locale,
+  headingLevel = 3,
 }: {
   product: CatalogProduct;
   locale: string;
+  /**
+   * A card directly under the page's `<h1>` is a section, so it needs an `h2`;
+   * inside a home band that already has an `h2`, `h3` is correct. Axe's
+   * `heading-order` rule catches the skip, which is why the level is a prop
+   * rather than a constant.
+   */
+  headingLevel?: 2 | 3;
 }) {
+  const Heading = headingLevel === 2 ? "h2" : "h3";
   const t = await getTranslations("Product");
   const tAvailability = await getTranslations("Availability");
   const tCategories = await getTranslations("Categories");
@@ -59,9 +68,9 @@ export async function ProductCard({
           <span>{categoryName}</span>
           {product.isProvisional ? <span>{t("provisional")}</span> : null}
         </div>
-        <h3 className="product-card__title">
+        <Heading className="product-card__title">
           <Link href={href}>{product.title}</Link>
-        </h3>
+        </Heading>
         {product.subtitle ? (
           <p className="product-card__blurb">{product.subtitle}</p>
         ) : null}

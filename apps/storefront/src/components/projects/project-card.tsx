@@ -13,7 +13,15 @@ import { firstParagraph, type CmsProject } from "@/lib/cms/projects";
  * cover renders the same "forma" placeholder a product without an image does
  * rather than a broken frame.
  */
-export async function ProjectCard({ project }: { project: CmsProject }) {
+export async function ProjectCard({
+  project,
+  headingLevel = 3,
+}: {
+  project: CmsProject;
+  /** Section level under the page `<h1>`; `h3` only inside a home band. */
+  headingLevel?: 2 | 3;
+}) {
+  const Heading = headingLevel === 2 ? "h2" : "h3";
   const t = await getTranslations("Projects");
 
   const meta = [project.client, project.location, project.year?.toString()]
@@ -47,9 +55,9 @@ export async function ProjectCard({ project }: { project: CmsProject }) {
             <span>{meta}</span>
           </div>
         ) : null}
-        <h3 className="product-card__title">
+        <Heading className="product-card__title">
           <Link href={href}>{project.title}</Link>
-        </h3>
+        </Heading>
         {blurb ? <p className="product-card__blurb">{blurb}</p> : null}
         <div className="product-card__foot">
           <span className="product-card__availability">

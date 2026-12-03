@@ -51,7 +51,11 @@ export function ReviewForm({
           <label key={value} className="review-form__star">
             <input type="radio" name="rating" value={value} required defaultChecked={value === 5} />
             <span aria-hidden="true">{"★".repeat(value)}</span>
-            <span className="sr-only">{t("starsLabel", { rating: value })}</span>
+            {/* `.sr-only` does not exist in this stylesheet — `.visually-hidden`
+                does. As written the radio's only text was the star glyph (which
+                is aria-hidden), so the rating group had no accessible names and
+                the raw label text was painted next to the stars. */}
+            <span className="visually-hidden">{t("starsLabel", { rating: value })}</span>
           </label>
         ))}
       </fieldset>

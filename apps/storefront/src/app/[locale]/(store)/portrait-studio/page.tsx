@@ -74,7 +74,7 @@ export default async function PortraitStudioPage() {
             {STEPS.map((step, index) => (
               <article className="info-card" key={step}>
                 <span className="info-card__index">0{index + 1}</span>
-                <h3>{t(`${step}Title`)}</h3>
+                <h2>{t(`${step}Title`)}</h2>
                 <p>{t(`${step}Copy`)}</p>
               </article>
             ))}

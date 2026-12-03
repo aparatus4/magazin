@@ -80,7 +80,7 @@ export async function CategoryResults({
       </p>
       <div className="shop-grid">
         {products.map((product) => (
-          <ProductCard key={product.id} product={product} locale={locale} />
+          <ProductCard key={product.id} product={product} locale={locale} headingLevel={2} />
         ))}
       </div>
     </>

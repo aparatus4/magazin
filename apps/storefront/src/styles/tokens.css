@@ -36,11 +36,20 @@
   --card: #ffffff;
   --ink: #161613;
   --ink-soft: #24231f;
-  --muted: #74716a;
+  /* Contrast-checked against every tint below (paper, paper-deep, sand, sage,
+     stone, blush, lavender, sky): worst case 4.66 on blush, so small text using
+     --muted passes WCAG AA everywhere. It was #74716a, which measured 4.35 on
+     paper-deep and 3.78 on blush. */
+  --muted: #66635c;
+  /* Large or decorative only. Small text must use --muted: this measures 3.02 on
+     paper and fails AA below 18.66px bold / 24px. */
   --muted-light: #93908a;
   --line: rgba(22, 22, 19, 0.1);
   --line-strong: rgba(22, 22, 19, 0.18);
   --accent: #dd5a2e;
+  /* The accent as *text* on a tinted card: #dd5a2e measures 2.94 on lavender,
+     3.37 on paper-deep. Fills and large display type keep --accent. */
+  --accent-text: #a8431f;
   --accent-soft: #f4ded2;
   --sage: #dfe8d7;
   --sand: #efe4d7;

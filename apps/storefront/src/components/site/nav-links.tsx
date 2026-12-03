@@ -2,7 +2,7 @@
 
 import { ChevronDown } from "lucide-react";
 import { useTranslations } from "next-intl";
-import type { RefObject } from "react";
+import type { ReactNode, RefObject } from "react";
 import { Link } from "@/i18n/navigation";
 import { useCurrentPath } from "./use-current-path";
 
@@ -37,11 +37,20 @@ export function DesktopNav({
   onToggleShop,
   onCloseShop,
   shopButtonRef,
+  children,
 }: {
   shopOpen: boolean;
   onToggleShop: () => void;
   onCloseShop: () => void;
   shopButtonRef: RefObject<HTMLButtonElement | null>;
+  /**
+   * The mega menu panel, rendered here rather than as a sibling of the whole
+   * header: a disclosure panel belongs in the tab order directly after the
+   * button that opened it. As a sibling it came after the four other nav links,
+   * so Tab from "Magazin" walked past its ten discipline links entirely — the
+   * panel was visible but unreachable by keyboard (WCAG 2.1.1).
+   */
+  children?: ReactNode;
 }) {
   const t = useTranslations("Nav");
   const pathname = useCurrentPath();
@@ -60,6 +69,8 @@ export function DesktopNav({
         {t("shop")}
         <ChevronDown size={14} strokeWidth={1.8} className="nav-link__chevron" aria-hidden="true" />
       </button>
+
+      {children}
 
       {SECONDARY_NAV_ITEMS.map((item) => (
         <Link

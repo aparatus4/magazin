@@ -5,7 +5,8 @@
   },
   "Announcement": {
     "primary": "Delivery across Romania",
-    "aside": "All prices include VAT"
+    "aside": "All prices include VAT",
+    "label": "Announcement"
   },
   "Nav": {
     "home": "Home",

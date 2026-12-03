@@ -74,7 +74,7 @@ export default async function ProjectsPage({
 
               <div className="product-grid">
                 {projects.map((project) => (
-                  <ProjectCard key={project.slug} project={project} />
+                  <ProjectCard key={project.slug} project={project} headingLevel={2} />
                 ))}
               </div>
             </>

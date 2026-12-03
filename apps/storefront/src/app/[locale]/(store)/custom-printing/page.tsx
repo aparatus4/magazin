@@ -58,7 +58,7 @@ export default async function CustomPrintingPage() {
             {CAPABILITIES.map((capability, index) => (
               <article className="info-card" key={capability}>
                 <span className="info-card__index">0{index + 1}</span>
-                <h3>{t(`${capability}Title`)}</h3>
+                <h2>{t(`${capability}Title`)}</h2>
                 <p>{t(`${capability}Copy`)}</p>
               </article>
             ))}

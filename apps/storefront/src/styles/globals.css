@@ -77,7 +77,9 @@ ol {
 }
 
 :focus-visible {
-  outline: 1.5px solid var(--ink);
+  /* 2px, not 1.5: WCAG 2.4.13 asks for a 2px-thick perimeter, and at 1.5 the
+     ring renders as a single device pixel on a 1x display. */
+  outline: 2px solid var(--ink);
   outline-offset: 4px;
   border-radius: 4px;
 }
@@ -1143,7 +1145,7 @@ ol {
 }
 
 .product-card__provisional {
-  color: var(--muted-light);
+  color: var(--muted);
   font-size: 0.66rem;
   letter-spacing: 0.03em;
 }
@@ -1431,7 +1433,7 @@ ol {
 }
 
 .cart-totals__eur {
-  color: var(--muted-light);
+  color: var(--muted);
   font-size: 0.78rem;
 }
 
@@ -1755,7 +1757,7 @@ ol {
 }
 
 .shop-search input::placeholder {
-  color: var(--muted-light);
+  color: var(--muted);
 }
 
 .shop-search__submit {
@@ -2003,13 +2005,15 @@ ol {
 }
 
 .shop-pagination__step--disabled {
-  color: var(--muted-light);
-  opacity: 0.6;
+  /* Not a control, a page number you cannot go to: WCAG exempts inactive
+     components, but the number is still text someone reads, so it stays at
+     --muted and drops the opacity that was halving its contrast. */
+  color: var(--muted);
 }
 
 .shop-pagination__gap {
   padding: 0 4px;
-  color: var(--muted-light);
+  color: var(--muted);
 }
 
 /* Product detail --------------------------------------------------------- */
@@ -2083,7 +2087,7 @@ ol {
 
 .product-detail__note {
   margin-top: 12px;
-  color: var(--muted-light);
+  color: var(--muted);
   font-size: 0.74rem;
 }
 
@@ -2232,7 +2236,7 @@ ol {
 }
 
 .info-card__index {
-  color: var(--accent);
+  color: var(--accent-text);
   font-family: var(--font-serif);
   font-size: 1.6rem;
   font-style: italic;
@@ -3505,7 +3509,7 @@ ol {
 .status-pill--muted {
   border-color: transparent;
   background: transparent;
-  color: var(--muted-light);
+  color: var(--muted);
 }
 
 .portrait-cta {
@@ -3836,7 +3840,7 @@ ol {
   gap: 8px;
   padding: 6px 12px 6px 8px;
   border-radius: 999px;
-  color: var(--muted-light);
+  color: var(--muted);
   font-size: 0.74rem;
 }
 
@@ -4091,7 +4095,7 @@ ol {
 }
 
 .field small {
-  color: var(--muted-light);
+  color: var(--muted);
   font-size: 0.75rem;
 }
 

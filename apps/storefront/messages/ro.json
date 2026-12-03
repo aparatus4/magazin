@@ -5,7 +5,8 @@
   },
   "Announcement": {
     "primary": "Livrare în toată România",
-    "aside": "Prețuri afișate cu TVA inclus"
+    "aside": "Prețuri afișate cu TVA inclus",
+    "label": "Anunț"
   },
   "Nav": {
     "home": "Acasă",
