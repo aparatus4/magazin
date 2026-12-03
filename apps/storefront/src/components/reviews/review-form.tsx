@@ -49,7 +49,10 @@ export function ReviewForm({
         <legend className="section-label">{t("formRating")}</legend>
         {[5, 4, 3, 2, 1].map((value) => (
           <label key={value} className="review-form__star">
-            <input type="radio" name="rating" value={value} required defaultChecked={value === 5} />
+            {/* No `defaultChecked`: a pre-selected five lets a buyer submit a
+                rating they never chose. `required` makes the browser ask for
+                one, and the action refuses a missing or out-of-range rating. */}
+            <input type="radio" name="rating" value={value} required />
             <span aria-hidden="true">{"★".repeat(value)}</span>
             {/* `.sr-only` does not exist in this stylesheet — `.visually-hidden`
                 does. As written the radio's only text was the star glyph (which

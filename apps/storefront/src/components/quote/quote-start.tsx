@@ -2,7 +2,8 @@
 
 import { useRef, useState } from "react";
 
-import { ModelPreview, type ModelPreviewLabels } from "./model-preview";
+import { ModelPreviewLazy } from "./model-preview-lazy";
+import type { ModelPreviewLabels } from "./model-preview";
 
 /**
  * The quote page's file step (PLAN.md §9.7 item 2572).
@@ -62,7 +63,7 @@ export function QuoteStart({ labels }: { labels: QuoteStartLabels }) {
             </button>
           </div>
           {/* Changing the file remounts the preview, which terminates the old worker. */}
-          <ModelPreview key={`${file.name}:${file.size}:${file.lastModified}`} file={file} labels={labels.preview} />
+          <ModelPreviewLazy key={`${file.name}:${file.size}:${file.lastModified}`} file={file} labels={labels.preview} />
         </>
       ) : (
         <p className="quote-start__empty">{labels.empty}</p>

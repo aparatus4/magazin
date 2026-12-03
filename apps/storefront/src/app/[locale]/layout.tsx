@@ -74,7 +74,37 @@ export default async function LocaleLayout({
 
   return (
     <html lang={locale} data-scroll-behavior="smooth">
+      {/*
+        The two faces above the fold are fetched when the browser first lays out
+        text, which lands *after* the fallback has been painted: the italic
+        serif swapped at 1424 ms and Inter Tight at 1881 ms, and each swap moved
+        the hero (CLS 0.076 at 390 px, over the 0.1 budget once the two shifts
+        add up). Preloading starts both requests with the HTML instead. React 19
+        hoists these into <head>. Below-the-fold faces (the regular serif, the
+        italics) stay lazy so they do not compete with the LCP image.
+      */}
       <body>
+        {/*
+          These sit in <body>, not between <html> and <body>: React 19 hoists a
+          <link> to <head> from anywhere in the tree, but a host element the
+          parser would relocate (a link directly under <html>) is a hydration
+          mismatch — the page still renders and simply stops being interactive,
+          which is how it was caught.
+        */}
+        <link
+          rel="preload"
+          href="/fonts/instrument-serif-italic-latin.woff2"
+          as="font"
+          type="font/woff2"
+          crossOrigin="anonymous"
+        />
+        <link
+          rel="preload"
+          href="/fonts/inter-tight-latin.woff2"
+          as="font"
+          type="font/woff2"
+          crossOrigin="anonymous"
+        />
         <JsonLd data={organizationJsonLd({ siteUrl, locale })} />
         <JsonLd data={websiteJsonLd({ siteUrl, locale })} />
         <NextIntlClientProvider>{children}</NextIntlClientProvider>

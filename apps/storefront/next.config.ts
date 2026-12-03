@@ -53,6 +53,13 @@ const nextConfig: NextConfig = {
     globalNotFound: true,
   },
   images: {
+    /**
+     * PLAN.md §8.2 asks for AVIF/WebP. Next's default is WebP only; the browser
+     * negotiates through `Accept`, so a client that cannot read AVIF still gets
+     * WebP. AVIF costs more CPU on the first optimization of each size, then is
+     * cached like any other derivative.
+     */
+    formats: ["image/avif", "image/webp"],
     remotePatterns: assetRemotePatterns(),
     /**
      * Development only. Next 16 refuses an upstream image whose hostname resolves
