@@ -71,7 +71,20 @@ jobs:
         run: pnpm lint
 
       - name: Build
-        run: pnpm build
+        # `pnpm build` runs every workspace, and exactly one of them cannot build
+        # here: the storefront prerenders its catalogue pages by reading Medusa,
+        # so `next build` throws MissingMedusaConfigError without a live, seeded
+        # API. It is built where that API exists — `forma deploy` starts Medusa
+        # and waits for health first (deploy/bin/forma). Everything else is
+        # hermetic against the dummy env above, the CMS included (which is why
+        # CMS_ALLOW_INSECURE_ENV is set there: the secret gate warns instead of
+        # failing on a build-only value). `pnpm typecheck` below still covers the
+        # storefront's types, so this excludes the build, not the package.
+        run: |
+          pnpm --filter @forma/contracts build
+          pnpm --filter @forma/private-media-worker build
+          pnpm --filter @forma/medusa build
+          pnpm --filter @forma/cms build
 
       - name: Typecheck
         run: pnpm typecheck
