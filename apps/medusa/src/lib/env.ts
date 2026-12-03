@@ -122,6 +122,28 @@ export const RuntimeEnvSchema = z
     MEDIA_RESULT_KEYS: z.preprocess(emptyToUndefined, z.string().trim().min(1).optional()),
 
     /**
+     * The analysis supervisor's failure-report keyring:
+     * `kid=secret[,kid=secret]`. Deliberately a different credential from
+     * `MEDIA_RESULT_KEYS`: a key that can settle a media result must not be able
+     * to report a parser failure, and vice versa.
+     */
+    QUOTE_ANALYSIS_FAILURE_KEYS: z.preprocess(
+      emptyToUndefined,
+      z.string().trim().min(1).optional(),
+    ),
+
+    /**
+     * The studio's approved option document (§9.7 item 2555, D-46). Optional at
+     * boot; a quote create without it is refused `QUOTE_CAPABILITIES_NOT_CONFIGURED`
+     * rather than priced against an invented menu. The first real document
+     * belongs to the pricing rules (item 2573).
+     */
+    QUOTE_CAPABILITIES_JSON: z.preprocess(
+      emptyToUndefined,
+      z.string().trim().min(1).optional(),
+    ),
+
+    /**
      * Cloudflare Turnstile secret (§8.7.3 I). Required in production: without it
      * a brand-new account can post briefs unchallenged, and the guard logs that
      * once instead of pretending the check exists.
@@ -187,6 +209,7 @@ const PRODUCTION_REQUIRED = [
   "RESEND_API_KEY",
   "RESEND_FROM",
   "MEDIA_RESULT_KEYS",
+  "QUOTE_ANALYSIS_FAILURE_KEYS",
   "TURNSTILE_SECRET_KEY",
 ] as const
 

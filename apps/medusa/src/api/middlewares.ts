@@ -7,6 +7,7 @@ import { requireRole } from "../lib/staff-access/require-role"
 import { marketingPublishRateLimitGuard } from "../lib/commissions/marketing-rate-limit"
 import {
   COMMISSION_BODY_LIMITS,
+  QUOTE_BODY_LIMITS,
 } from "../lib/security/policy"
 import {
   adminOriginGuard,
@@ -14,7 +15,10 @@ import {
   commissionOriginGuard,
   commissionRateLimitGuard,
   publicGalleryRateLimitGuard,
+  quoteIdempotencyGuard,
+  quoteRateLimitGuard,
 } from "../lib/security/middleware"
+import { QUOTE_FAILURE_BODY_LIMIT } from "@forma/contracts/quote"
 
 /**
  * Every customer commission endpoint — the collection POST and every nested
@@ -238,11 +242,80 @@ export const MEDIA_RESULT_BODY_PARSER_ROUTES = [
   bodyParser: { sizeLimit: string; preserveRawBody?: boolean }
 }>
 
+/**
+ * Every customer quote endpoint — the collection POST and every nested route
+ * under it — requires an authenticated customer. The anchoring rules are the
+ * commission family's, for the same measured reasons: consume the whole path
+ * (Express 5 only applies a RegExp `use()` layer on a full match), keep `i`
+ * (routes are case-insensitive), and refuse a lookalike prefix such as
+ * `/store/custom/quotesXYZ`.
+ */
+export const QUOTE_STORE_ROUTE_MATCHER = /^\/store\/custom\/quotes(?:\/.*)?$/i
+
+/**
+ * One body ceiling per quote mutation. Same rule as the commission caps: the
+ * registry matches with `RegExp.test(req.path)`, so every matcher ends
+ * `(?:\/+)?$` with the `i` flag or a trailing-slash/upper-case variant silently
+ * gets the framework's 100 KB default parser instead.
+ */
+export const QUOTE_BODY_PARSER_ROUTES = [
+  {
+    matcher: /^\/store\/custom\/quotes(?:\/+)?$/i,
+    methods: ["POST"],
+    bodyParser: { sizeLimit: QUOTE_BODY_LIMITS.create },
+  },
+  {
+    matcher: /^\/store\/custom\/quotes\/[^/]+\/assets\/upload-intents(?:\/+)?$/i,
+    methods: ["POST"],
+    bodyParser: { sizeLimit: QUOTE_BODY_LIMITS["upload-intent"] },
+  },
+  {
+    matcher: /^\/store\/custom\/quotes\/[^/]+\/assets\/[^/]+\/finalize(?:\/+)?$/i,
+    methods: ["POST"],
+    bodyParser: { sizeLimit: QUOTE_BODY_LIMITS.finalize },
+  },
+  {
+    matcher: /^\/store\/custom\/quotes\/[^/]+\/accept(?:\/+)?$/i,
+    methods: ["POST"],
+    bodyParser: { sizeLimit: QUOTE_BODY_LIMITS.accept },
+  },
+  {
+    matcher: /^\/store\/custom\/quotes\/[^/]+\/checkout(?:\/+)?$/i,
+    methods: ["POST"],
+    bodyParser: { sizeLimit: QUOTE_BODY_LIMITS.checkout },
+  },
+] satisfies Array<{
+  matcher: RegExp
+  methods: ("POST" | "GET" | "PUT" | "PATCH" | "DELETE" | "OPTIONS" | "HEAD" | "ALL" | "USE")[]
+  bodyParser: { sizeLimit: string }
+}>
+
+/**
+ * The analysis supervisor's failure report.
+ *
+ * No session, no role, no CORS: the caller is a service and proves itself with
+ * an HMAC over the raw body plus a single-use nonce (`lib/quotes/failure-auth.ts`).
+ * `preserveRawBody` is required for exactly the reason it is on the media sink.
+ */
+export const QUOTE_FAILURE_BODY_PARSER_ROUTES = [
+  {
+    matcher: /^\/internal\/custom\/quotes\/analysis-failures(?:\/+)?$/i,
+    methods: ["POST"],
+    bodyParser: { sizeLimit: QUOTE_FAILURE_BODY_LIMIT, preserveRawBody: true },
+  },
+] satisfies Array<{
+  matcher: RegExp
+  methods: ("POST" | "GET" | "PUT" | "PATCH" | "DELETE" | "OPTIONS" | "HEAD" | "ALL" | "USE")[]
+  bodyParser: { sizeLimit: string; preserveRawBody?: boolean }
+}>
+
 export default defineMiddlewares({
   routes: [
     ...COMMISSION_BODY_PARSER_ROUTES,
     ...COMMISSION_ADMIN_BODY_PARSER_ROUTES,
     ...MEDIA_RESULT_BODY_PARSER_ROUTES,
+    ...QUOTE_BODY_PARSER_ROUTES,
+    ...QUOTE_FAILURE_BODY_PARSER_ROUTES,
     {
       matcher: COMMISSION_STORE_ROUTE_MATCHER,
       middlewares: [
@@ -252,6 +325,18 @@ export default defineMiddlewares({
         commissionOriginGuard,
         commissionRateLimitGuard,
         commissionIdempotencyGuard,
+      ],
+    },
+    {
+      // The quote family: the same order and the same rules, with its own
+      // budget table and its own replay exclusions (upload intents and the
+      // checkout route are outside the stored-response surface).
+      matcher: QUOTE_STORE_ROUTE_MATCHER,
+      middlewares: [
+        authenticate("customer", ["session", "bearer"]),
+        commissionOriginGuard,
+        quoteRateLimitGuard,
+        quoteIdempotencyGuard,
       ],
     },
     {

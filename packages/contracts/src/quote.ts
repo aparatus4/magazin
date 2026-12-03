@@ -724,5 +724,44 @@ export const QuoteAnalysisFailureSchema = z
   .strict()
 export type QuoteAnalysisFailure = z.infer<typeof QuoteAnalysisFailureSchema>
 
+/**
+ * The finalize claim (§9.7 item 2564).
+ *
+ * Only what the browser knows: how many bytes it sent and, optionally, the
+ * digest it computed. Both are claims — finalize measures the stored object and
+ * never trusts either — and the size is capped by the intake envelope so a
+ * claim cannot name a number the pipeline would never accept.
+ */
+export const FinalizeQuoteUploadSchema = z
+  .object({
+    claimed_byte_size: z.number().int().positive().max(QUOTE_INTAKE_MAX_BYTES),
+    client_sha256_claim: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  })
+  .strict()
+export type FinalizeQuoteUpload = z.infer<typeof FinalizeQuoteUploadSchema>
+
+/* ------------------------------------------------------------------------- *
+ * Supervisor report transport (§9.7 item 2562)
+ *
+ * The analysis-failure route has no session to authenticate: the supervisor is
+ * a service, not a person. So it signs the exact bytes it sent, the same shape
+ * the media result sink already uses, with its own keyring and purpose prefix
+ * so one credential can never satisfy the other route.
+ * ------------------------------------------------------------------------- */
+
+export const QUOTE_FAILURE_SIGNATURE_PREFIX = "forma-quote-analysis-failure.v1"
+/** ±5 minutes of clock skew, after which a signed report is refused. */
+export const QUOTE_FAILURE_SIGNATURE_TOLERANCE_MS = 5 * 60 * 1000
+/** The report is four short fields; the route cap is slightly larger. */
+export const QUOTE_FAILURE_BODY_LIMIT = "8kb"
+
+/** Header names the supervisor sets and the route reads. */
+export const QUOTE_FAILURE_HEADERS = Object.freeze({
+  keyId: "x-forma-key-id",
+  timestamp: "x-forma-timestamp",
+  nonce: "x-forma-nonce",
+  signature: "x-forma-signature",
+})
+
 /** A parser job is retried at most this many times (§9.7 item 2566). */
 export const QUOTE_MAX_PARSE_ATTEMPTS = 3

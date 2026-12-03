@@ -8,13 +8,15 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import {
   COMMISSION_RATE_LIMITS,
   IDEMPOTENCY_INFLIGHT_TTL_MS,
+  QUOTE_RATE_LIMITS,
   anonymousRateLimitRequests,
   checkOrigin,
   idempotencyAppliesTo,
   idempotencyFingerprint,
   isIdempotencyKey,
+  quoteRateBucketFor,
   rateBucketFor,
-  rateLimitKeys,
+  rateLimitKeysFor,
 } from "./policy"
 import {
   claimIdempotency,
@@ -256,19 +258,31 @@ export async function adminOriginGuard(
   })
 }
 
+type RateLimitRule = {
+  perCustomer: number
+  perIp: number
+  burst: number
+  windowMs: number
+}
+
 /**
- * Per-customer and per-address token buckets (§8.7.3 I).
+ * The shared body of a per-customer/per-address guard.
  *
  * Both budgets are charged for one request. Over-limit answers 429 with
  * `Retry-After` (seconds) and the stable `RATE_LIMITED` code; the address budget
  * is what stops a script that registers a fresh customer per attempt.
  */
-export async function commissionRateLimitGuard(
+async function runRateLimitGuard(
   req: HardenedRequest,
   res: MedusaResponse,
   next: MedusaNextFunction,
+  options: {
+    bucketFor: (method: string, path: string) => string | null
+    limits: Readonly<Record<string, RateLimitRule>>
+    action: string
+  },
 ): Promise<void> {
-  const bucket = rateBucketFor(req.method, req.originalUrl ?? req.path)
+  const bucket = options.bucketFor(req.method, req.originalUrl ?? req.path)
   if (bucket === null) {
     next()
     return
@@ -282,13 +296,20 @@ export async function commissionRateLimitGuard(
     return
   }
 
-  const rule = COMMISSION_RATE_LIMITS[bucket]
-  const requests = rateLimitKeys(bucket, customerId, clientAddress(req)).map((entry) => ({
-    key: entry.key,
-    allowance: entry.allowance,
-    windowMs: rule.windowMs,
-    capacity: rule.burst,
-  }))
+  const rule = options.limits[bucket]
+  if (!rule) {
+    next()
+    return
+  }
+
+  const requests = rateLimitKeysFor(bucket, rule, customerId, clientAddress(req)).map(
+    (entry) => ({
+      key: entry.key,
+      allowance: entry.allowance,
+      windowMs: rule.windowMs,
+      capacity: rule.burst,
+    }),
+  )
 
   const result = await takeTokens(requests)
   if (result.allowed) {
@@ -303,8 +324,40 @@ export async function commissionRateLimitGuard(
     429,
     "rate_limited",
     "RATE_LIMITED",
-    `Too many requests for this commission action; retry in ${retryAfterSeconds}s`,
+    `Too many requests for this ${options.action}; retry in ${retryAfterSeconds}s`,
   )
+}
+
+/**
+ * The commission family's budgets (§8.7.3 I).
+ */
+export async function commissionRateLimitGuard(
+  req: HardenedRequest,
+  res: MedusaResponse,
+  next: MedusaNextFunction,
+): Promise<void> {
+  await runRateLimitGuard(req, res, next, {
+    bucketFor: rateBucketFor,
+    limits: COMMISSION_RATE_LIMITS,
+    action: "commission action",
+  })
+}
+
+/**
+ * The quote family's budgets (§8.7.3 I): create 5/h, accept 10/h, checkout 10/h,
+ * plus upload-intent and finalize at 30/h. Same store, same key shape, bucket
+ * names prefixed `quotes:` so the two families never share a counter.
+ */
+export async function quoteRateLimitGuard(
+  req: HardenedRequest,
+  res: MedusaResponse,
+  next: MedusaNextFunction,
+): Promise<void> {
+  await runRateLimitGuard(req, res, next, {
+    bucketFor: quoteRateBucketFor,
+    limits: QUOTE_RATE_LIMITS,
+    action: "quote action",
+  })
 }
 
 /**
@@ -351,7 +404,7 @@ export async function publicGalleryRateLimitGuard(
  *  - a non-2xx outcome releases the key, so a corrected retry is not answered
  *    from a stored refusal.
  */
-export async function commissionIdempotencyGuard(
+async function runIdempotencyGuard(
   req: HardenedRequest,
   res: MedusaResponse,
   next: MedusaNextFunction,
@@ -505,4 +558,25 @@ export async function commissionIdempotencyGuard(
       sendRefusal(res, 500, "internal_error", "IDEMPOTENCY_UNAVAILABLE", "An unexpected error occurred")
     }
   }
+}
+
+export async function commissionIdempotencyGuard(
+  req: HardenedRequest,
+  res: MedusaResponse,
+  next: MedusaNextFunction,
+): Promise<void> {
+  await runIdempotencyGuard(req, res, next)
+}
+
+/**
+ * The same replay surface for the quote family. The path exclusions live in
+ * `idempotencyAppliesTo`, so this wrapper exists to keep each family's wiring
+ * explicit in `src/api/middlewares.ts` rather than to change behaviour.
+ */
+export async function quoteIdempotencyGuard(
+  req: HardenedRequest,
+  res: MedusaResponse,
+  next: MedusaNextFunction,
+): Promise<void> {
+  await runIdempotencyGuard(req, res, next)
 }

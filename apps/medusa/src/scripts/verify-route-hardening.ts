@@ -6,6 +6,7 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import {
   COMMISSION_BODY_LIMITS,
   COMMISSION_RATE_LIMITS,
+  QUOTE_BODY_LIMITS,
   checkOrigin,
   consumeToken,
   clientAddressKey,
@@ -13,13 +14,20 @@ import {
   idempotencyFingerprint,
   isIdempotencyKey,
   normalisePath,
+  quoteRateBucketFor,
   rateBucketFor,
   rateLimitKeys,
 } from "../lib/security/policy"
 import { sendCommissionError } from "../lib/commissions/http"
 import { COMMISSIONS_MODULE } from "../modules/commissions"
 import { SOURCE_PHOTO_CONSENT } from "../config/commission-consent"
-import { COMMISSION_BODY_PARSER_ROUTES, COMMISSION_STORE_ROUTE_MATCHER } from "../api/middlewares"
+import {
+  COMMISSION_BODY_PARSER_ROUTES,
+  COMMISSION_STORE_ROUTE_MATCHER,
+  QUOTE_BODY_PARSER_ROUTES,
+  QUOTE_FAILURE_BODY_PARSER_ROUTES,
+  QUOTE_STORE_ROUTE_MATCHER,
+} from "../api/middlewares"
 import {
   claimIdempotency,
   completeIdempotency,
@@ -567,6 +575,114 @@ export default async function verifyRouteHardening({ container }: ExecArgs) {
   await takeTokens([{ key: sharedKey, ...storeRule }])
   const sharedRefused = await takeTokens([{ key: sharedKey, ...storeRule }])
   assert("a shared key refuses the third caller", !sharedRefused.allowed)
+
+  // -------------------------------------------------------------------------
+  // Static: the quote family's hardening (§9.7 item 2562)
+  // -------------------------------------------------------------------------
+
+  console.log("\nstatic: quote rate-limit buckets and body caps")
+  assertEqual(
+    "quote create is its own budget",
+    quoteRateBucketFor("POST", "/store/custom/quotes"),
+    "quotes:create",
+  )
+  assertEqual(
+    "quote upload-intents is its own budget",
+    quoteRateBucketFor("POST", "/store/custom/quotes/quo_1/assets/upload-intents"),
+    "quotes:upload-intent",
+  )
+  assertEqual(
+    "quote finalize is its own budget",
+    quoteRateBucketFor("POST", "/store/custom/quotes/quo_1/assets/qasset_1/finalize"),
+    "quotes:finalize",
+  )
+  assertEqual(
+    "quote accept is its own budget",
+    quoteRateBucketFor("POST", "/store/custom/quotes/quo_1/accept"),
+    "quotes:accept",
+  )
+  assertEqual(
+    "quote checkout is its own budget",
+    quoteRateBucketFor("POST", "/store/custom/quotes/quo_1/checkout"),
+    "quotes:checkout",
+  )
+  assertEqual(
+    "the quote detail read is not metered by the mutation table",
+    quoteRateBucketFor("GET", "/store/custom/quotes/quo_1"),
+    null,
+  )
+  assertEqual(
+    "an unknown child of the quote family has no borrowed budget",
+    quoteRateBucketFor("POST", "/store/custom/quotes/quo_1/something-new"),
+    null,
+  )
+  assertEqual(
+    "a lookalike quote prefix is not the family",
+    quoteRateBucketFor("POST", "/store/custom/quotesXYZ"),
+    null,
+  )
+  assertEqual(
+    "a quote bucket never collides with a commission bucket",
+    quoteRateBucketFor("POST", "/store/custom/commissions"),
+    null,
+  )
+  assertEqual(
+    "a quote create may be replayed",
+    idempotencyAppliesTo("POST", "/store/custom/quotes"),
+    true,
+  )
+  assertEqual(
+    "a quote acceptance may be replayed",
+    idempotencyAppliesTo("POST", "/store/custom/quotes/quo_1/accept"),
+    true,
+  )
+  assertEqual(
+    "a quote upload intent is not stored (its response is a presigned PUT)",
+    idempotencyAppliesTo("POST", "/store/custom/quotes/quo_1/assets/upload-intents"),
+    false,
+  )
+  assertEqual(
+    "a quote checkout is not stored (its response will carry a client secret)",
+    idempotencyAppliesTo("POST", "/store/custom/quotes/quo_1/checkout"),
+    false,
+  )
+  assertEqual("the quote create body cap is 16kb", QUOTE_BODY_LIMITS.create, "16kb")
+
+  const QUOTE_BODY_CAP_SAMPLES = [
+    "/store/custom/quotes",
+    "/store/custom/quotes/quo_1/assets/upload-intents",
+    "/store/custom/quotes/quo_1/assets/qasset_1/finalize",
+    "/store/custom/quotes/quo_1/accept",
+    "/store/custom/quotes/quo_1/checkout",
+  ]
+  assertEqual("one body cap per quote mutation", QUOTE_BODY_PARSER_ROUTES.length, QUOTE_BODY_CAP_SAMPLES.length)
+  QUOTE_BODY_PARSER_ROUTES.forEach((route, index) => {
+    const sample = QUOTE_BODY_CAP_SAMPLES[index]!
+    assert(`quote body cap ${index} matches the bare form`, route.matcher.test(sample), sample)
+    assert(`quote body cap ${index} matches a trailing slash`, route.matcher.test(`${sample}/`), `${sample}/`)
+    assert(
+      `quote body cap ${index} matches an upper-case form`,
+      route.matcher.test(sample.toUpperCase()),
+      sample.toUpperCase(),
+    )
+  })
+
+  assert(
+    "the quote matcher covers the collection and every child",
+    QUOTE_STORE_ROUTE_MATCHER.test("/store/custom/quotes") &&
+      QUOTE_STORE_ROUTE_MATCHER.test("/store/custom/quotes/quo_1/accept"),
+  )
+  assert(
+    "the quote matcher refuses a lookalike prefix",
+    !QUOTE_STORE_ROUTE_MATCHER.test("/store/custom/quotesXYZ"),
+  )
+  assertEqual("one internal quote body cap", QUOTE_FAILURE_BODY_PARSER_ROUTES.length, 1)
+  assert(
+    "the analysis-failure cap matches bare, trailing-slash and upper-case forms",
+    QUOTE_FAILURE_BODY_PARSER_ROUTES[0]!.matcher.test("/internal/custom/quotes/analysis-failures") &&
+      QUOTE_FAILURE_BODY_PARSER_ROUTES[0]!.matcher.test("/internal/custom/quotes/analysis-failures//") &&
+      QUOTE_FAILURE_BODY_PARSER_ROUTES[0]!.matcher.test("/INTERNAL/CUSTOM/QUOTES/ANALYSIS-FAILURES"),
+  )
 
   // -------------------------------------------------------------------------
   // HTTP matrix

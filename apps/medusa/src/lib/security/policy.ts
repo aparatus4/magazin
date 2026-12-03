@@ -133,6 +133,66 @@ export function normalisePath(path: string): string {
   return trimmed.length === 0 ? "/" : trimmed
 }
 
+/* --------------------------------------------------------------------------- *
+ * The quote family (§8.7.3 I, §9.7 items 2562/2593)
+ *
+ * The same budgets the plan's table already names for quotes: create 5/h,
+ * accept 10/h, checkout 10/h, plus the two upload hops the table lists once for
+ * commissions and that quotes share by shape. The bucket names are prefixed
+ * `quotes:` so they can never collide with a commission key in the shared store.
+ * ------------------------------------------------------------------------- */
+
+export const QUOTE_RATE_LIMITS = {
+  "quotes:create": { perCustomer: 5, perIp: 20, burst: 3, windowMs: HOUR_MS },
+  "quotes:upload-intent": { perCustomer: 30, perIp: 60, burst: 5, windowMs: HOUR_MS },
+  "quotes:finalize": { perCustomer: 30, perIp: 60, burst: 5, windowMs: HOUR_MS },
+  "quotes:accept": { perCustomer: 10, perIp: 30, burst: 3, windowMs: HOUR_MS },
+  "quotes:checkout": { perCustomer: 10, perIp: 30, burst: 2, windowMs: HOUR_MS },
+} as const satisfies Record<string, TokenBucketRule>
+
+export type QuoteRateBucket = keyof typeof QUOTE_RATE_LIMITS
+
+const QUOTE_ROOT = "/store/custom/quotes"
+
+const QUOTE_BUCKET_PATTERNS: ReadonlyArray<{
+  pattern: RegExp
+  bucket: QuoteRateBucket
+}> = [
+  { pattern: /^\/store\/custom\/quotes$/, bucket: "quotes:create" },
+  {
+    pattern: /^\/store\/custom\/quotes\/[^/]+\/assets\/upload-intents$/,
+    bucket: "quotes:upload-intent",
+  },
+  {
+    pattern: /^\/store\/custom\/quotes\/[^/]+\/assets\/[^/]+\/finalize$/,
+    bucket: "quotes:finalize",
+  },
+  { pattern: /^\/store\/custom\/quotes\/[^/]+\/accept$/, bucket: "quotes:accept" },
+  { pattern: /^\/store\/custom\/quotes\/[^/]+\/checkout$/, bucket: "quotes:checkout" },
+]
+
+/**
+ * The budget a quote request belongs to, or `null`. Reads (`GET …/:id`,
+ * `GET …/:id/analysis`) are unmetered by this table; an unknown child is `null`
+ * rather than borrowing the create budget, exactly as in the commission family.
+ */
+export function quoteRateBucketFor(
+  method: string,
+  path: string,
+): QuoteRateBucket | null {
+  const verb = method.toUpperCase()
+  if (verb === "GET" || verb === "HEAD" || verb === "OPTIONS") return null
+
+  const clean = normalisePath(path)
+  if (clean !== QUOTE_ROOT && !clean.startsWith(`${QUOTE_ROOT}/`)) return null
+
+  for (const { pattern, bucket } of QUOTE_BUCKET_PATTERNS) {
+    if (pattern.test(clean)) return bucket
+  }
+
+  return null
+}
+
 // ---------------------------------------------------------------------------
 // Token bucket
 // ---------------------------------------------------------------------------
@@ -245,15 +305,31 @@ export function rateLimitKeys(
   customerId: string,
   address: string | null,
 ): Array<{ key: string; allowance: number; label: "customer" | "ip" }> {
-  const rule = COMMISSION_RATE_LIMITS[bucket]
+  return rateLimitKeysFor(bucket, COMMISSION_RATE_LIMITS[bucket], customerId, address)
+}
+
+/**
+ * The key pair for one budget under any scope name. The scope is the bucket
+ * name, so two families that share a store cannot share a counter by accident.
+ */
+export function rateLimitKeysFor(
+  scope: string,
+  rule: { perCustomer: number; perIp: number },
+  customerId: string,
+  address: string | null,
+): Array<{ key: string; allowance: number; label: "customer" | "ip" }> {
   const keys: Array<{ key: string; allowance: number; label: "customer" | "ip" }> = [
-    { key: `forma:rl:${bucket}:customer:${customerId}`, allowance: rule.perCustomer, label: "customer" },
+    {
+      key: `forma:rl:${scope}:customer:${customerId}`,
+      allowance: rule.perCustomer,
+      label: "customer",
+    },
   ]
 
   // Always present: an unknown address still shares one budget with every other
   // unknown address instead of escaping the address limit entirely.
   keys.push({
-    key: `forma:rl:${bucket}:ip:${clientAddressKey(address)}`,
+    key: `forma:rl:${scope}:ip:${clientAddressKey(address)}`,
     allowance: rule.perIp,
     label: "ip",
   })
@@ -357,6 +433,15 @@ export function checkOrigin(facts: OriginFacts): OriginVerdict {
 const REPLAY_EXCLUDED_PATTERNS: readonly RegExp[] = [
   /^\/store\/custom\/commissions\/[^/]+\/checkout\/(?:deposit|balance)$/,
   /^\/store\/custom\/commissions\/[^/]+\/assets\/upload-intents$/,
+  /*
+   * The quote family has the same two exclusions for the same reasons, and one
+   * more that is forward-looking: the quote checkout route will carry the
+   * Payment Session's `client_secret` once item 2576 lands, so its response is
+   * never stored. Upload intents answer a 15-minute presigned PUT plus its
+   * intent token, which would be dead on replay.
+   */
+  /^\/store\/custom\/quotes\/[^/]+\/checkout$/,
+  /^\/store\/custom\/quotes\/[^/]+\/assets\/upload-intents$/,
 ]
 
 export function idempotencyAppliesTo(method: string, path: string): boolean {
@@ -443,3 +528,20 @@ export const COMMISSION_BODY_LIMITS = {
 } as const
 
 export type CommissionBodyLimit = keyof typeof COMMISSION_BODY_LIMITS
+
+/**
+ * Per-route JSON body ceilings for the quote family, on the same rule: these are
+ * request bodies, never uploads. Create carries the option triple and notes, so
+ * it gets the same 16 KB as a commission brief; an acceptance names three
+ * numbers and a digest, but 8 KB leaves room for a future revision field without
+ * loosening the parser.
+ */
+export const QUOTE_BODY_LIMITS = {
+  create: "16kb",
+  "upload-intent": "8kb",
+  finalize: "8kb",
+  accept: "8kb",
+  checkout: "4kb",
+} as const
+
+export type QuoteBodyLimit = keyof typeof QUOTE_BODY_LIMITS

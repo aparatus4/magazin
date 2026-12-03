@@ -36,7 +36,12 @@ const {
   AdminQuoteAssetDtoSchema,
   AdminQuoteDtoSchema,
   AdminQuoteSummaryDtoSchema,
+  FinalizeQuoteUploadSchema,
+  QuoteAnalysisFailureSchema,
+  QUOTE_ANALYSIS_FAILURE_CODES,
+  QUOTE_FAILURE_SIGNATURE_PREFIX,
 } = require("../dist/quote.js")
+const { MEDIA_RESULT_SIGNATURE_PREFIX } = require("../dist/commission.js")
 
 const intent = (byteSize) => ({
   extension: "stl",
@@ -634,5 +639,64 @@ describe("Admin projections", () => {
       AdminQuoteSummaryDtoSchema.safeParse({ ...adminRow, customer_notes: "hi" }).success,
       false,
     )
+  })
+})
+
+describe("FinalizeQuoteUploadSchema and the supervisor report (item 2562)", () => {
+  test("bounds the claim by the exported intake constant", () => {
+    assert.equal(
+      FinalizeQuoteUploadSchema.safeParse({ claimed_byte_size: QUOTE_INTAKE_MAX_BYTES }).success,
+      true,
+    )
+    assert.equal(
+      FinalizeQuoteUploadSchema.safeParse({ claimed_byte_size: QUOTE_INTAKE_MAX_BYTES + 1 }).success,
+      false,
+    )
+    assert.equal(FinalizeQuoteUploadSchema.safeParse({ claimed_byte_size: 0 }).success, false)
+  })
+
+  test("is strict about what a browser may claim", () => {
+    assert.equal(
+      FinalizeQuoteUploadSchema.safeParse({ claimed_byte_size: 10, client_sha256_claim: "a".repeat(64) })
+        .success,
+      true,
+    )
+    assert.equal(
+      FinalizeQuoteUploadSchema.safeParse({ claimed_byte_size: 10, client_sha256_claim: "short" }).success,
+      false,
+    )
+    assert.equal(
+      FinalizeQuoteUploadSchema.safeParse({ claimed_byte_size: 10, staging_key: "v1/leak" }).success,
+      false,
+    )
+  })
+
+  test("accepts only the four failure codes and no extra field", () => {
+    const report = {
+      job_id: "6f1a1c0e-5c3b-4b8f-9a6f-2f6a1b0c9d8e",
+      asset_id: "qasset_1",
+      spec_revision: 1,
+      failure_code: "timeout",
+    }
+    assert.deepEqual([...QUOTE_ANALYSIS_FAILURE_CODES], [
+      "timeout",
+      "sandbox_exit",
+      "resource_limit",
+      "transient_parser_error",
+    ])
+    assert.equal(QuoteAnalysisFailureSchema.safeParse(report).success, true)
+    assert.equal(
+      QuoteAnalysisFailureSchema.safeParse({ ...report, failure_code: "stack_trace" }).success,
+      false,
+    )
+    assert.equal(
+      QuoteAnalysisFailureSchema.safeParse({ ...report, details: "/tmp/stack" }).success,
+      false,
+    )
+  })
+
+  test("the failure prefix is its own purpose, not the media result prefix", () => {
+    assert.equal(QUOTE_FAILURE_SIGNATURE_PREFIX.startsWith("forma-quote-analysis-failure"), true)
+    assert.notEqual(QUOTE_FAILURE_SIGNATURE_PREFIX, MEDIA_RESULT_SIGNATURE_PREFIX)
   })
 })
