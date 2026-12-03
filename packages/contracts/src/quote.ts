@@ -25,6 +25,80 @@ export const QUOTE_STATUSES = [
 
 export type QuoteStatus = (typeof QUOTE_STATUSES)[number]
 
+export const QuoteStatusSchema = z.enum(QUOTE_STATUSES)
+
+/**
+ * The legal edges (§9.7 item 2561).
+ *
+ * Derived from the flow the checklist describes, not from a customer-facing
+ * workflow: the customer opens a draft, uploads, the pipeline moves it through
+ * quarantine and parsing, the studio prices it and sends it, and the customer
+ * accepts it once. `expired`, `cancelled` and `rejected` end the lifecycle.
+ *
+ * Two rules worth naming:
+ *
+ * - A **sent** quote cannot be replaced by a new upload. The price the customer
+ *   is looking at belongs to revision N, so a revision N+1 has to go back
+ *   through review (`sent>review_required` is deliberately absent; staff reopen
+ *   by cancelling and the customer starts again, or staff sends a new revision).
+ * - `accepted>converted` is the only forward edge out of `accepted`: a quote is
+ *   converted once, and a second conversion is a stale acceptance (the
+ *   Quote↔Order link refuses it too).
+ */
+export const QUOTE_TRANSITIONS: Record<QuoteStatus, readonly QuoteStatus[]> = {
+  draft: ["upload_pending", "cancelled"],
+  upload_pending: ["quarantined", "cancelled"],
+  quarantined: ["processing", "rejected", "cancelled"],
+  processing: ["review_required", "estimated", "rejected", "cancelled"],
+  review_required: [
+    "upload_pending",
+    "estimated",
+    "sent",
+    "rejected",
+    "cancelled",
+  ],
+  estimated: ["upload_pending", "sent", "review_required", "cancelled"],
+  sent: ["accepted", "expired", "cancelled"],
+  accepted: ["converted", "cancelled"],
+  converted: [],
+  expired: [],
+  cancelled: [],
+  rejected: [],
+}
+
+export const QUOTE_TRANSITION_EDGES = (
+  Object.keys(QUOTE_TRANSITIONS) as QuoteStatus[]
+).flatMap((from) => QUOTE_TRANSITIONS[from].map((to) => `${from}>${to}` as const))
+
+export type QuoteTransitionEdge = (typeof QUOTE_TRANSITION_EDGES)[number]
+
+export function isQuoteTransitionAllowed(
+  from: string,
+  to: string,
+): to is QuoteStatus {
+  return (
+    QUOTE_STATUSES.includes(from as QuoteStatus) &&
+    QUOTE_STATUSES.includes(to as QuoteStatus) &&
+    QUOTE_TRANSITIONS[from as QuoteStatus].includes(to as QuoteStatus)
+  )
+}
+
+export const QuoteStatusTransitionSchema = z
+  .object({
+    from: QuoteStatusSchema,
+    to: QuoteStatusSchema,
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (!isQuoteTransitionAllowed(value.from, value.to)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["to"],
+        message: `illegal transition ${value.from}>${value.to}`,
+      })
+    }
+  })
+
 /**
  * Instant-quote intake envelope (PLAN.md §11 D-40).
  *
@@ -598,3 +672,57 @@ export type CreateUploadIntentInput = z.infer<typeof CreateUploadIntentSchema>
 export type UploadIntent = z.infer<typeof UploadIntentSchema>
 export type AcceptQuote = z.infer<typeof AcceptQuoteSchema>
 export type QuotePriceSnapshot = z.infer<typeof QuotePriceSnapshotSchema>
+
+/* ------------------------------------------------------------------------- *
+ * Mesh-analysis jobs (§9.7 items 2566/2567)
+ *
+ * The queue payload is named here once so the Medusa publisher and the worker
+ * supervisor cannot drift. It carries identities only — no key, no URL, no
+ * bytes: the plan (§9.7 item 2564) is explicit that a Redis payload holds
+ * `asset_id`, `quote_id`, `job_id`, `spec_revision` and the trusted hash, and
+ * nothing else.
+ * ------------------------------------------------------------------------- */
+
+export const QUOTE_ANALYSIS_QUEUE_NAME = "forma-quote-analysis"
+export const QUOTE_ANALYSIS_JOB_NAME = "quote.mesh-analysis"
+
+export const QuoteAnalysisJobSchema = z
+  .object({
+    job_id: z.string().uuid(),
+    asset_id: z.string().min(1).max(128),
+    quote_id: z.string().min(1).max(128),
+    spec_revision: z.number().int().positive(),
+    /** The server-measured digest of the quarantined bytes. */
+    sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  })
+  .strict()
+export type QuoteAnalysisJob = z.infer<typeof QuoteAnalysisJobSchema>
+
+/**
+ * The only failure vocabulary a supervisor may report (§9.7 item 2562).
+ *
+ * A fixed enum is the point: a free-text `failure_code` would let a compromised
+ * (or merely verbose) worker write paths, stack traces or arbitrary prose into
+ * the customer's timeline.
+ */
+export const QUOTE_ANALYSIS_FAILURE_CODES = [
+  "timeout",
+  "sandbox_exit",
+  "resource_limit",
+  "transient_parser_error",
+] as const
+export type QuoteAnalysisFailureCode =
+  (typeof QUOTE_ANALYSIS_FAILURE_CODES)[number]
+
+export const QuoteAnalysisFailureSchema = z
+  .object({
+    job_id: z.string().uuid(),
+    asset_id: z.string().min(1).max(128),
+    spec_revision: z.number().int().positive(),
+    failure_code: z.enum(QUOTE_ANALYSIS_FAILURE_CODES),
+  })
+  .strict()
+export type QuoteAnalysisFailure = z.infer<typeof QuoteAnalysisFailureSchema>
+
+/** A parser job is retried at most this many times (§9.7 item 2566). */
+export const QUOTE_MAX_PARSE_ATTEMPTS = 3

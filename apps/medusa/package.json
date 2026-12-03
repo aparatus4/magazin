@@ -21,6 +21,7 @@
     "verify:route-hardening": "medusa exec ./src/scripts/verify-route-hardening.ts",
     "verify:media-result-sink": "medusa exec ./src/scripts/verify-media-result-sink.ts",
     "verify:staff-access": "medusa exec ./src/scripts/verify-staff-access.ts",
+    "verify:quotes": "medusa exec ./src/scripts/verify-quotes.ts",
     "staff-role:grant": "medusa exec ./src/scripts/grant-staff-role.ts",
     "start": "medusa start",
     "dev": "medusa develop",

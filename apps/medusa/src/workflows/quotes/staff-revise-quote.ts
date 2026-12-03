@@ -1,0 +1,88 @@
+import {
+  StepResponse,
+  createStep,
+  createWorkflow,
+  WorkflowResponse,
+} from "@medusajs/framework/workflows-sdk"
+import { MedusaError } from "@medusajs/framework/utils"
+
+import {
+  QuotePriceSnapshotSchema,
+  type QuotePriceSnapshot,
+} from "@forma/contracts/quote"
+
+import { resolveQuotes } from "../../lib/quotes/container"
+import type { QuoteActor, QuoteRow } from "../../modules/quotes/service"
+
+export type StaffReviseQuoteWorkflowInput = {
+  quote_id: string
+  actor: QuoteActor
+  /** The exact server-side snapshot the customer will be allowed to accept. */
+  snapshot: QuotePriceSnapshot
+  /** ISO instant the offer stops being acceptable. */
+  expires_at: string
+  expected_aggregate_version: number
+  /** Customer-visible note recorded with the price event. */
+  message?: string | null
+}
+
+export type StaffReviseQuoteWorkflowOutput = {
+  quote: QuoteRow
+  snapshot_sha256: string
+}
+
+/**
+ * Staff price a quote and send it (§9.7 items 2575/2577/2592).
+ *
+ * The snapshot is validated as a strict contract before it is stored, its
+ * digest is computed here, and `spec_revision` moves with it: the customer's
+ * accept call echoes both the revision and the digest, so a price edited after
+ * they saw it cannot be accepted by a stale button.
+ *
+ * The engine that *computes* a snapshot is item 2573. Until it exists every
+ * quote stops in `review_required` and this is the path that prices it — with
+ * numbers a person entered, never a client-supplied unit price.
+ */
+const reviseStep = createStep(
+  "staff-revise-quote",
+  async (
+    input: StaffReviseQuoteWorkflowInput,
+    { container },
+  ): Promise<StepResponse<StaffReviseQuoteWorkflowOutput>> => {
+    const parsed = QuotePriceSnapshotSchema.safeParse(input.snapshot)
+    if (!parsed.success) {
+      throw new MedusaError(
+        MedusaError.Types.INVALID_DATA,
+        `INVALID_PRICE_SNAPSHOT: ${parsed.error.issues
+          .map((issue) => `${issue.path.join(".")} ${issue.message}`)
+          .join("; ")}`,
+      )
+    }
+
+    const expiresAt = new Date(input.expires_at)
+    if (Number.isNaN(expiresAt.getTime())) {
+      throw new MedusaError(MedusaError.Types.INVALID_DATA, "INVALID_EXPIRY")
+    }
+
+    const result = await resolveQuotes(container).applyQuotePrice({
+      quote_id: input.quote_id,
+      actor: input.actor,
+      snapshot: parsed.data,
+      expires_at: expiresAt,
+      expected_aggregate_version: input.expected_aggregate_version,
+      message: input.message ?? null,
+    })
+
+    return new StepResponse(result)
+  },
+)
+
+export const staffReviseQuoteWorkflow = createWorkflow(
+  "staff-revise-quote",
+  (input: StaffReviseQuoteWorkflowInput) => {
+    const result = reviseStep(input)
+    return new WorkflowResponse(result)
+  },
+)
+
+export default staffReviseQuoteWorkflow

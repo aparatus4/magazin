@@ -45,12 +45,12 @@ export default async function verifyCatalog({ container }: ExecArgs) {
     ],
   })
 
-  // The hidden commission-charge product (§9.6, §8.7.3 G11) is a service line
-  // item, not catalogue: it carries `metadata.data_status: "internal"` and is
-  // offered only in the internal sales channel the storefront's publishable
-  // key never scopes. Counting it here would shift every catalogue assertion
-  // by one, so the catalogue is the non-internal subset — and the internal
-  // product is asserted separately so it cannot silently disappear.
+  // The hidden service products (§9.6, §8.7.3 G11; §9.7 item 2575) are line
+  // items, not catalogue: each carries `metadata.data_status: "internal"` and
+  // is offered only in an internal sales channel the storefront's publishable
+  // key never scopes. Counting them here would shift every catalogue assertion,
+  // so the catalogue is the non-internal subset — and the internal products are
+  // asserted separately so one cannot silently disappear.
   const internalProducts = products.filter(
     (product) =>
       (product.metadata as Record<string, unknown> | null | undefined)?.data_status === "internal",
@@ -62,13 +62,17 @@ export default async function verifyCatalog({ container }: ExecArgs) {
     `expected ${seed.products.length} products, found ${catalogue.length}`,
   )
 
+  const internalHandles = internalProducts
+    .filter((product) => product.status === "published")
+    .map((product) => product.handle)
+    .sort()
   check(
-    internalProducts.length === 1 &&
-      internalProducts[0].handle === "commission-charge" &&
-      internalProducts[0].status === "published",
-    `expected exactly one published internal commission-charge product, found ${
-      internalProducts.length
-    }`,
+    internalHandles.length === 2 &&
+      internalHandles[0] === "commission-charge" &&
+      internalHandles[1] === "custom-print",
+    `expected the published internal commission-charge and custom-print products, found [${internalHandles.join(
+      ", ",
+    )}]`,
   )
 
   const productsByHandle = new Map(catalogue.map((product) => [product.handle, product]))

@@ -1,0 +1,119 @@
+import {
+  StepResponse,
+  createStep,
+  createWorkflow,
+  WorkflowResponse,
+} from "@medusajs/framework/workflows-sdk"
+import { MedusaError } from "@medusajs/framework/utils"
+
+import { MeshAnalysisResultSchema } from "@forma/contracts/mesh-analysis"
+
+import { resolveQuotes } from "../../lib/quotes/container"
+import type {
+  QuoteAnalysisRow,
+  QuoteRow,
+} from "../../modules/quotes/service"
+import { calculateEstimateWorkflow } from "./calculate-estimate"
+
+export type AcceptAnalysisResultWorkflowInput = {
+  /** The worker's signed document, unvalidated until this step. */
+  result: unknown
+}
+
+export type AcceptAnalysisResultWorkflowOutput = {
+  analysis: QuoteAnalysisRow
+  quote: QuoteRow
+  replayed: boolean
+  priced: boolean
+  reason: string | null
+}
+
+/**
+ * One validated parser result becomes a `QuoteAnalysis` row and moves the
+ * aggregate (§9.7 items 2571/2590).
+ *
+ * The evidence must match the row it claims to describe — job, asset, revision
+ * and the server-measured hash — and a replay of the same job answers the
+ * stored row instead of appending. A rejected result carries a code and no
+ * geometry: the module writes nulls and the projection emits no bounds, so a
+ * screen can never show a measured-looking 0 mm model.
+ */
+const persistStep = createStep(
+  "persist-quote-analysis-result",
+  async (
+    input: AcceptAnalysisResultWorkflowInput,
+    { container },
+  ): Promise<StepResponse<AcceptAnalysisResultWorkflowOutput>> => {
+    const parsed = MeshAnalysisResultSchema.safeParse(input.result)
+    if (!parsed.success) {
+      throw new MedusaError(
+        MedusaError.Types.INVALID_DATA,
+        `INVALID_ANALYSIS_RESULT: ${parsed.error.issues
+          .map((issue) => `${issue.path.join(".")} ${issue.message}`)
+          .join("; ")}`,
+      )
+    }
+    const result = parsed.data
+
+    const service = resolveQuotes(container)
+    const persisted = await service.persistAnalysisResult({
+      result:
+        result.result === "rejected"
+          ? {
+              job_id: result.job_id,
+              asset_id: result.asset_id,
+              spec_revision: result.spec_revision,
+              input_sha256: result.input_sha256,
+              parser_version: result.parser_version,
+              schema_version: result.schema_version,
+              result: "rejected",
+              rejection_reason: result.reason,
+            }
+          : {
+              job_id: result.job_id,
+              asset_id: result.asset_id,
+              spec_revision: result.spec_revision,
+              input_sha256: result.input_sha256,
+              parser_version: result.parser_version,
+              schema_version: result.schema_version,
+              result: result.result,
+              unit: result.unit,
+              bounds_mm: result.bounds_mm,
+              volume_mm3: result.volume_mm3,
+              vertex_count: result.vertex_count,
+              triangle_count: result.triangle_count,
+              component_count: result.component_count,
+              watertight: result.watertight,
+              manifold: result.manifold,
+            },
+      // An accepted geometry is not a price. `review_required` is the honest
+      // landing state until the estimate step can price it (2573).
+      to_status: result.result === "rejected" ? "rejected" : "review_required",
+    })
+
+    return new StepResponse({
+      analysis: persisted.analysis,
+      quote: persisted.quote,
+      replayed: persisted.replayed,
+      priced: false,
+      reason: null,
+    })
+  },
+)
+
+export const acceptAnalysisResultWorkflow = createWorkflow(
+  "accept-quote-analysis-result",
+  (input: AcceptAnalysisResultWorkflowInput) => {
+    const persisted = persistStep(input)
+
+    // A rejected file has no estimate to calculate; a valid one asks the
+    // estimate step, which routes to manual review while rates are unapproved.
+    const estimate = calculateEstimateWorkflow.runAsStep({
+      input: { quote_id: persisted.quote.id },
+    })
+
+    return new WorkflowResponse({ persisted, estimate })
+  },
+)
+
+export default acceptAnalysisResultWorkflow

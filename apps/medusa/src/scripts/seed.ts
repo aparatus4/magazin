@@ -28,6 +28,12 @@ import {
   COMMISSION_CHARGE_SALES_CHANNEL_NAME,
   COMMISSION_CHARGE_VARIANT_SKU,
 } from "../lib/commissions/charge-checkout"
+import {
+  CUSTOM_PRINT_MINIMUM_MINOR,
+  CUSTOM_PRINT_PRODUCT_HANDLE,
+  CUSTOM_PRINT_VARIANT_SKU,
+  QUOTE_SALES_CHANNEL_NAME,
+} from "../lib/quotes/products"
 
 /**
  * FORMA seed data.
@@ -653,6 +659,81 @@ export default async function seedFormaData({ container }: ExecArgs) {
     logger.info("FORMA seed: created the hidden commission-charge product.")
   } else {
     logger.info("FORMA seed: the hidden commission-charge product already exists.")
+  }
+
+  // --- Hidden custom-print product (§9.7 item 2575) ---------------------------
+  //
+  // An accepted quote converts into one line item on this variant at the
+  // server-set `unit_price` from the accepted snapshot. Same three rules as the
+  // commission charge above, for the same reasons: published (Medusa refuses
+  // `addToCart` otherwise), in an internal channel no publishable key scopes
+  // (so `/shop` counts stay honest), and a real floor price so a direct Store
+  // API add cannot buy a custom print for nothing.
+  let [quoteSalesChannel] = await salesChannelService.listSalesChannels({
+    name: QUOTE_SALES_CHANNEL_NAME,
+  })
+
+  if (!quoteSalesChannel) {
+    const { result } = await createSalesChannelsWorkflow(container).run({
+      input: {
+        salesChannelsData: [
+          {
+            name: QUOTE_SALES_CHANNEL_NAME,
+            description: "Internal custom-print quotes (never listed publicly)",
+          },
+        ],
+      },
+    })
+    quoteSalesChannel = result[0]
+    logger.info(`FORMA seed: created internal sales channel ${quoteSalesChannel.id}.`)
+  }
+
+  const [existingCustomPrintProduct] = await productService.listProducts(
+    { handle: CUSTOM_PRINT_PRODUCT_HANDLE },
+    { select: ["id", "handle"] },
+  )
+
+  if (!existingCustomPrintProduct) {
+    await createProductsWorkflow(container).run({
+      input: {
+        products: [
+          {
+            title: "Custom print",
+            subtitle: null,
+            description:
+              "Internal line item for an accepted instant quote. The charged " +
+              "amount is set by the server from the accepted price snapshot; " +
+              "the listed price is a safe floor.",
+            handle: CUSTOM_PRINT_PRODUCT_HANDLE,
+            status: ProductStatus.PUBLISHED,
+            options: [{ title: "Print", values: ["Custom"] }],
+            variants: [
+              {
+                title: "Custom print",
+                sku: CUSTOM_PRINT_VARIANT_SKU,
+                options: { Print: "Custom" },
+                manage_inventory: false,
+                allow_backorder: true,
+                prices: [
+                  {
+                    amount: CUSTOM_PRINT_MINIMUM_MINOR,
+                    currency_code: CURRENCY_CODE,
+                  },
+                ],
+              },
+            ],
+            sales_channels: [{ id: quoteSalesChannel.id }],
+            metadata: {
+              data_status: "internal",
+              forma: { internal: true, availability: "custom" },
+            },
+          },
+        ],
+      },
+    })
+    logger.info("FORMA seed: created the hidden custom-print product.")
+  } else {
+    logger.info("FORMA seed: the hidden custom-print product already exists.")
   }
 
   // --- Inventory levels ----------------------------------------------------

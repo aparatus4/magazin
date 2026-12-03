@@ -46,6 +46,15 @@ export const Quote = model.define("quote", {
   snapshot_sha256: model.text().nullable(),
   /** Staff assignment (§9.7 item 2577); an operator decision, never a customer one. */
   assigned_staff_user_id: model.text().nullable(),
+  /**
+   * The client's create idempotency key (§9.7 item 2561).
+   *
+   * A double-submitted brief returns the draft it already created instead of a
+   * second one; the partial unique index in the module migration is on
+   * `(owner_customer_id, idempotency_key)` and only where the key is present,
+   * so a customer without a key is never blocked.
+   */
+  idempotency_key: model.text().nullable(),
   expires_at: model.dateTime().nullable(),
   accepted_at: model.dateTime().nullable(),
   converted_at: model.dateTime().nullable(),
