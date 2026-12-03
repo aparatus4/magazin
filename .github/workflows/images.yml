@@ -46,19 +46,28 @@ jobs:
           docker compose --project-name forma-sandbox --env-file /tmp/ci.env \
             -f deploy/docker-compose.sandbox.yml config --quiet
 
+      # Validated with the static binary, the same way it was verified locally —
+      # the container image adds its own environment (entrypoint, /data) and a
+      # validation step should not inherit that as a variable.
       - name: Validate the Caddyfile
         run: |
-          docker run --rm -v "$PWD/deploy:/etc/caddy:ro" \
-            -e SITE_HOST=www.example.test \
-            -e API_HOST=api.example.test \
-            -e ANALYTICS_HOST=analytics.example.test \
-            -e ACME_EMAIL=ci@example.test \
-            caddy:2-alpine validate --config /etc/caddy/Caddyfile --adapter caddyfile
+          CA=$(curl -s https://api.github.com/repos/caddyserver/caddy/releases/latest \
+            | grep -oE 'https://[^"]*linux_amd64\.tar\.gz' | head -1)
+          curl -sfL "$CA" | tar xz -C /tmp caddy
+          /tmp/caddy version
+          SITE_HOST=www.example.test \
+          API_HOST=api.example.test \
+          ANALYTICS_HOST=analytics.example.test \
+          ACME_EMAIL=ci@example.test \
+          /tmp/caddy validate --config deploy/Caddyfile --adapter caddyfile
 
       - name: Lint the Dockerfiles
         run: |
-          docker run --rm -v "$PWD:/repo" hadolint/hadolint:2 \
-            hadolint deploy/Dockerfile.medusa deploy/Dockerfile.storefront
+          curl -sfL -o /tmp/hadolint \
+            https://github.com/hadolint/hadolint/releases/latest/download/hadolint-Linux-x86_64
+          chmod +x /tmp/hadolint
+          /tmp/hadolint --version
+          /tmp/hadolint deploy/Dockerfile.medusa deploy/Dockerfile.storefront
 
       # The images are what `forma deploy` ships, and the scripts are what the
       # operator runs; both should parse on a clean checkout.
