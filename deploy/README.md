@@ -133,6 +133,15 @@ one-shot, restarts, waits for health and prunes old images. If a service never
 becomes healthy it prints the container list and stops — the previous images are
 still on disk, so `git checkout <old-sha> && forma deploy` is a rollback.
 
+The order inside that command is not cosmetic: **the storefront image cannot be
+built without a live Medusa.** Its catalogue pages prerender by reading the API,
+so `next build` fails with `MissingMedusaConfigError` if nothing answers. That is
+why `forma deploy` starts the data services, migrates, brings Medusa up healthy,
+and only then builds the storefront with `--network=host` against
+`127.0.0.1:9000` — which is also why Medusa publishes loopback-only. Expect the
+API to be briefly unavailable mid-deploy and the storefront to keep serving the
+old build until the switch.
+
 Two things that are **not** a restart:
 
 - `NEXT_PUBLIC_*` values are inlined at build time. Change one, then `forma deploy`.

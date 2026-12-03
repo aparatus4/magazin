@@ -2802,6 +2802,16 @@ export const QuoteEvent = model.define("quote_event", {
 
 ## 13. Session log
 
+### 2026-12-02 — The first CI build found a real ordering bug, not a CI problem
+
+Pushing to GitHub was blocked first: GH007, because all 57 unpushed commits were authored as a private Gmail on a public repo. The unpushed range was rewritten to GitHub's noreply address (`347902926+aparatus4@users.noreply.github.com`) with a `backup/pre-email-rewrite` ref kept as the way back; the 57 SHAs changed, which is safe precisely because none of them had been published.
+
+Then the new `images` workflow ran on the push and failed on one step: the Medusa image built -- the multi-stage Dockerfile, the workspace install, `medusa build`, all of it -- and the storefront image did not. The log is admin-only on a public repo, so I reproduced it locally with the same environment and got the real error: `MissingMedusaConfigError` while prerendering `/en/shop/personalised` and `/en/about`. **The storefront build is not hermetic.** With `cacheComponents`, its catalogue pages prerender by reading Medusa, so `next build` needs a live, migrated API and a valid publishable key -- not just the `NEXT_PUBLIC_*` build args I had assumed were the whole story.
+
+That is a deploy bug, not a CI one: `forma deploy` would have failed the same way on the box, because a `docker build` step does not join the compose network and the API was not reachable from it anyway. Fixed in three places. `Dockerfile.storefront` now takes `MEDUSA_BACKEND_URL`, `MEDUSA_PUBLISHABLE_KEY` and `MEDUSA_SALES_CHANNEL_ID` as build args; the compose file publishes Medusa on **127.0.0.1:9000 only** and builds the storefront with `network: host`; and `forma deploy` now orders the work data → migrations → API healthy → storefront image → everything up, so the API is briefly unavailable mid-deploy while the storefront keeps serving the previous build. The CI job is honest about its ceiling: it builds the Medusa image and validates compose, the Caddyfile, the Dockerfiles and the operator scripts, and its header says why the storefront image waits for the box — making CI build it would mean shipping Postgres, migrations and the seed into the job.
+
+Two things this session proved without any privilege, for the record: `caddy validate` accepts the Caddyfile ("Valid configuration", v2.11.9) and `hadolint` is clean on both Dockerfiles. Rootless Docker is not available here and the reason is specific: `dockerd-rootless.sh` refuses `--net=host`, `slirp4netns`/`pasta`/`lxc-user-nic` are all absent, and `newuidmap`/`newgidmap` lack the setuid bit — every fix is a root action.
+
 ### 2026-12-02 — Deploying: two boxes, one command, and a backup that proves itself
 
 D-41 put the shop on two VMs, which moved the work that a managed platform used to do onto this repository: health ordering, memory ceilings, log rotation, backups, restores, a deploy that cannot half-apply, and a way to find out something is wrong before a customer does. That is now `deploy/`, and it is the only part of this repo addressed to the operator rather than to a compiler.

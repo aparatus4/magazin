@@ -1,13 +1,20 @@
 name: images
 
-# The deploy path's only real test until there is a server: build both images
-# the way `forma deploy` will, and validate the compose files and the Caddyfile.
-# Nothing here needs a secret — the build args are placeholders.
+# Proves the parts of the deploy path that can be proven without infrastructure.
 #
-# Why CI and not a laptop: building needs a Docker daemon, and on the dev
-# workstation that means either the docker group (root-equivalent) or a rootless
-# setup whose network driver is not installed. A runner has both and costs
-# nothing for this size of job.
+# What this cannot do, and why: the storefront image is NOT buildable in
+# isolation. Its catalogue pages prerender by reading Medusa, so `next build`
+# fails with MissingMedusaConfigError unless a migrated, seeded API is reachable
+# and MEDUSA_BACKEND_URL / MEDUSA_PUBLISHABLE_KEY are set. `forma deploy` does
+# exactly that (Medusa on 127.0.0.1:9000, build with --network=host). Making CI
+# do it means shipping Postgres + migrations + seed into the job — worth adding
+# once the shop is deployed and the seed is known to run headless with
+# placeholder provider credentials. Until then that image is proven by the first
+# `forma deploy`, and this job proves everything around it.
+#
+# Why CI at all: building needs a Docker daemon, and on the dev workstation that
+# means either the docker group (root-equivalent) or a rootless setup whose
+# network driver is not installed.
 
 on:
   push:
@@ -26,23 +33,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build Medusa image
+      - name: Build the Medusa image
         run: docker build -f deploy/Dockerfile.medusa -t forma/medusa:ci .
-
-      - name: Build storefront image
-        run: |
-          docker build -f deploy/Dockerfile.storefront -t forma/storefront:ci \
-            --build-arg NEXT_PUBLIC_MEDUSA_URL=https://api.example.test \
-            --build-arg NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY=pk_test_ci \
-            --build-arg NEXT_PUBLIC_SITE_URL=https://www.example.test \
-            --build-arg NEXT_PUBLIC_ASSET_BASE_URL= \
-            --build-arg NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=pk_test_ci \
-            --build-arg NEXT_PUBLIC_TURNSTILE_SITE_KEY= .
 
       # A compose file that does not parse is a deploy that fails after the build.
       - name: Validate compose files
         run: |
-          sed -E 's|^([A-Z0-9_]+)=$|\1=ci|; s|^(POSTGRES_PASSWORD)=.*|\1=ci|' deploy/.env.example > /tmp/ci.env
+          sed -E 's|^([A-Z0-9_]+)=$|\1=ci|; s|^(POSTGRES_PASSWORD)=.*|\1=ci|' \
+            deploy/.env.example > /tmp/ci.env
           docker compose --project-name forma-app --env-file /tmp/ci.env \
             -f deploy/docker-compose.yml config --quiet
           docker compose --project-name forma-sandbox --env-file /tmp/ci.env \
@@ -62,8 +60,12 @@ jobs:
           docker run --rm -v "$PWD:/repo" hadolint/hadolint:2 \
             hadolint deploy/Dockerfile.medusa deploy/Dockerfile.storefront
 
-      # The images are what `forma deploy` ships; keeping them as artefacts makes
-      # a failed build inspectable instead of just red.
-      - name: Report image sizes
+      # The images are what `forma deploy` ships, and the scripts are what the
+      # operator runs; both should parse on a clean checkout.
+      - name: Report images and check the operator scripts
         if: always()
-        run: docker images --format 'table {{.Repository}}\t{{.Tag}}\t{{.Size}}' | grep -E 'forma/|REPOSITORY'
+        run: |
+          docker images --format 'table {{.Repository}}\t{{.Tag}}\t{{.Size}}'
+          bash -n deploy/bin/forma
+          bash -n deploy/bin/backup.sh
+          echo "operator scripts parse"

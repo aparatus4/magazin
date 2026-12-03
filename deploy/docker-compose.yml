@@ -198,6 +198,11 @@ services:
       PORT: "9000"
     expose:
       - "9000"
+    ports:
+      # Loopback only: `forma deploy` builds the storefront image with
+      # --network=host, and its prerender step reads the catalogue from here.
+      # Nothing outside this machine can reach it.
+      - "127.0.0.1:9000:9000"
     healthcheck:
       # 9000/health is Medusa's own liveness route.
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9000/health || exit 1"]
@@ -212,6 +217,10 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.storefront
+      # The build prerenders catalogue pages, so it must reach the API. Host
+      # network + Medusa published on 127.0.0.1:9000 is how; `forma deploy`
+      # starts Medusa and waits for health before invoking this.
+      network: host
       args:
         # NEXT_PUBLIC_* is inlined by `next build`; changing one needs a rebuild.
         NEXT_PUBLIC_MEDUSA_URL: ${NEXT_PUBLIC_MEDUSA_URL}
@@ -220,6 +229,12 @@ services:
         NEXT_PUBLIC_ASSET_BASE_URL: ${NEXT_PUBLIC_ASSET_BASE_URL:-}
         NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY:-}
         NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${NEXT_PUBLIC_TURNSTILE_SITE_KEY:-}
+        # The build reads the catalogue, so it needs the API too. `forma deploy`
+        # overrides MEDUSA_BACKEND_URL with http://127.0.0.1:9000 and builds with
+        # --network=host after Medusa is healthy.
+        MEDUSA_BACKEND_URL: ${MEDUSA_BUILD_BACKEND_URL:-http://127.0.0.1:9000}
+        MEDUSA_PUBLISHABLE_KEY: ${MEDUSA_PUBLISHABLE_KEY:-}
+        MEDUSA_SALES_CHANNEL_ID: ${MEDUSA_SALES_CHANNEL_ID:-}
     image: forma/storefront:${RELEASE:-local}
     restart: *default-restart
     depends_on:

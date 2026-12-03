@@ -82,9 +82,20 @@ cmd_deploy() {
   release="$(git -C "$REPO_DIR" rev-parse --short HEAD)"
   export RELEASE="$release"
   info "building images at $release (this is the slow part)"
-  "${APP[@]}" --profile tools build storefront medusa medusa-migrate
+  "${APP[@]}" --profile tools build medusa medusa-migrate
+
+  # The storefront image cannot be built in isolation: its catalogue pages
+  # prerender by reading Medusa, so `next build` needs a live, migrated API.
+  # Order matters — data, then schema, then the API, then the storefront.
+  info "starting data services"
+  "${APP[@]}" up -d postgres valkey valkey-queue meilisearch
   info "applying database migrations"
   "${APP[@]}" --profile tools run --rm medusa-migrate
+  info "starting the API so the storefront build can read the catalogue"
+  "${APP[@]}" up -d --wait --wait-timeout 180 medusa
+  info "building the storefront image against it"
+  MEDUSA_BUILD_BACKEND_URL="http://127.0.0.1:9000" "${APP[@]}" build storefront
+
   info "restarting services"
   wait_healthy "the app box" "${APP[@]}"
   info "pruning old images"
