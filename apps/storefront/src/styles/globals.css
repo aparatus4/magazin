@@ -4684,3 +4684,97 @@ ol {
   font-size: 14px;
   text-decoration: underline;
 }
+
+/* Reviews (§9.8 item 6) — verified-only surfaces */
+.rating-stars {
+  display: inline-flex;
+  gap: 2px;
+  color: var(--accent);
+  vertical-align: middle;
+}
+
+.rating-stars svg {
+  display: block;
+}
+
+.product-detail__rating {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 6px 0 2px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.review-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.review-summary__average {
+  font-family: var(--font-serif);
+  font-size: 2.4rem;
+  line-height: 1;
+}
+
+.rating-distribution {
+  display: grid;
+  gap: 6px;
+  margin-top: 16px;
+  /* `width` is not decoration: inside the flex proof-band the grid shrinks to
+     its content, the `1fr` track then resolves to 0 and every bar is invisible
+     while the counts still render. */
+  width: 100%;
+  max-width: 360px;
+}
+
+.rating-distribution__row {
+  display: grid;
+  grid-template-columns: 12px 1fr 28px;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.rating-distribution__track {
+  display: block;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--paper-deep);
+  overflow: hidden;
+}
+
+.rating-distribution__fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.review-card__meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.review-card__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.review-card__author {
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--muted);
+}

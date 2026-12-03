@@ -107,6 +107,14 @@ export interface ProductJsonLdInput {
   availability: string;
   /** Seeded placeholder price: rendered for shoppers, never asserted as an offer. */
   isProvisional?: boolean;
+  /**
+   * Published rating, when the product has one.
+   *
+   * Absent or `count: 0` emits nothing: §9.8 item 6 and the SEO rules both say a
+   * `Review`/`AggregateRating` node exists only for real, verified reviews, and
+   * markup is exactly where an invented rating would outlive any page-copy fix.
+   */
+  rating?: { average: number; count: number } | null;
 }
 
 export function productJsonLd(input: ProductJsonLdInput): JsonLdNode {
@@ -125,6 +133,18 @@ export function productJsonLd(input: ProductJsonLdInput): JsonLdNode {
       ? { image: input.images.map((image) => absoluteUrl(input.siteUrl, image)) }
       : {}),
   };
+
+  // The rating is independent of the price: reviews can be real while the seeded
+  // RON price is still provisional, so this is emitted before the offer gate.
+  if (input.rating && input.rating.count > 0 && Number.isFinite(input.rating.average)) {
+    node.aggregateRating = {
+      "@type": "AggregateRating",
+      ratingValue: input.rating.average.toFixed(1),
+      reviewCount: input.rating.count,
+      bestRating: "5",
+      worstRating: "1",
+    };
+  }
 
   const low = input.priceMinor;
   const priced = typeof low === "number" && low > 0;

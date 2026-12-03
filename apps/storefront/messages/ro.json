@@ -304,7 +304,9 @@
     "addToBag": "Adaugă în coș",
     "adding": "Se adaugă…",
     "variantLabel": "Alege varianta",
-    "variantUnavailable": "Indisponibil online"
+    "variantUnavailable": "Indisponibil online",
+    "reviewsStars": "{rating} din 5 stele",
+    "reviewsLink": "{count, plural, one {O recenzie verificată} few {# recenzii verificate} other {# recenzii verificate}}"
   },
   "PortraitPage": {
     "label": "Studioul de portrete",
@@ -457,7 +459,17 @@
     "metaDescription": "Recenzii verificate FORMA, publicate după comenzi confirmate. Fără evaluări inventate.",
     "emptyTitle": "Încă nu există recenzii publicate.",
     "emptyCopy": "După primele comenzi, recenziile verificate vor apărea aici. Nu afișăm evaluări sau numărători inventate.",
-    "cta": "Vezi obiectele"
+    "cta": "Vezi obiectele",
+    "averageLabel": "Media notelor",
+    "starsLabel": "{rating} din 5 stele",
+    "countLabel": "{count, plural, =0 {Nicio recenzie publicată} one {O recenzie publicată} few {# recenzii publicate} other {# recenzii publicate}}",
+    "distributionLabel": "Distribuția notelor",
+    "verifiedLabel": "Comandă confirmată",
+    "anonymousAuthor": "Client verificat",
+    "productLink": "Vezi obiectul",
+    "writeLabel": "Scrie o recenzie",
+    "writeCopy": "Recenziile se scriu din cont, după ce comanda a fost livrată. Fiecare recenzie este legată de obiectul cumpărat.",
+    "writeCta": "Mergi la comenzi"
   },
   "AboutPage": {
     "label": "Atelier",

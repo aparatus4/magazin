@@ -5,6 +5,7 @@ import { getTranslations } from "next-intl/server";
 import { AddToCartForm } from "@/components/cart/add-to-cart-form";
 import { reportPageView } from "@/lib/analytics/page-view";
 import { JsonLd } from "@/components/seo/json-ld";
+import { RatingStars } from "@/components/reviews/rating-stars";
 import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import { Link } from "@/i18n/navigation";
 import { getSiteUrl } from "@/lib/env";
@@ -26,6 +27,7 @@ import {
   getProductByHandle,
   getRomaniaRegion,
 } from "@/lib/medusa/queries/catalog";
+import { getRatingSummaryForProduct } from "@/lib/medusa/queries/reviews";
 
 export async function ProductDetail({
   locale,
@@ -119,6 +121,9 @@ export async function ProductDetail({
   const sku = product.variants.find((variant) => variant.sku)?.sku ?? null;
   const image = resolveImageSrc(product.thumbnail);
 
+  // Published reviews only; a product with none renders no band and no markup.
+  const rating = await getRatingSummaryForProduct(product.id);
+
   const crumbs = [
     { name: tNav("home"), href: "/" },
     { name: tNav("shop"), href: "/shop" },
@@ -153,6 +158,10 @@ export async function ProductDetail({
           pricedVariantCount: pricedMinor.length,
           availability: product.availability,
           isProvisional: product.isProvisional,
+          rating:
+            rating.count > 0 && rating.average !== null
+              ? { average: rating.average, count: rating.count }
+              : null,
         })}
       />
       <div className="container product-detail">
@@ -190,6 +199,19 @@ export async function ProductDetail({
           <h1 className="product-detail__title">{product.title}</h1>
           {product.subtitle ? (
             <p className="product-detail__subtitle">{product.subtitle}</p>
+          ) : null}
+
+          {rating.count > 0 ? (
+            <p className="product-detail__rating">
+              <RatingStars
+                rating={rating.average}
+                count={rating.count}
+                label={t("reviewsStars", { rating: rating.average ?? 0 })}
+              />
+              <Link className="link-arrow" href="/reviews">
+                {t("reviewsLink", { count: rating.count })}
+              </Link>
+            </p>
           ) : null}
 
           <div className="product-detail__price">

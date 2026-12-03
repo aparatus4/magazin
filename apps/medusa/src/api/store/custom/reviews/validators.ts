@@ -28,11 +28,17 @@ export const PublicReviewListQuerySchema = z
  */
 export const RatingSummaryQuerySchema = z
   .object({
+    // Absent means "the whole site" — `/reviews` asks for the overall header and
+    // a product page asks for its own id. A required parameter here would make
+    // the overall read answer 400 and silently fall back to an empty summary.
     product_ids: z
       .string()
       .trim()
       .max(2048)
-      .transform((value) => value.split(",").map((id) => id.trim()).filter(Boolean))
+      .optional()
+      .transform((value) =>
+        value ? value.split(",").map((id) => id.trim()).filter(Boolean) : [],
+      )
       .refine((ids) => ids.length <= 24, "at most 24 product ids")
       .refine((ids) => ids.every((id) => productId.safeParse(id).success), "must be ids"),
   })
