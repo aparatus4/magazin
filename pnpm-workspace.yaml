@@ -13,6 +13,12 @@ overrides:
   # spawning batch files) covers cross-spawn <7.1.0. cross-env 10.1.0 (apps/cms)
   # declares ^7.0.6, so 7.1.2 is inside the range; no consumer break. See PLAN.md D-26.
   cross-spawn: 7.1.2
+  # 2026-12-02: GHSA-37g9-w4hg-h9qr (high, memory exhaustion via unbounded
+  # automatic pong responses) covers ws <8.23.0. Both consumers declare ^8 —
+  # happy-dom 21.0.4 via @lexical/headless, and payload 3.94.2 — so 8.23.0 is
+  # inside their ranges and is a patch bump of a WebSocket parser, not an API
+  # change. See PLAN.md §11 (D-43).
+  ws: 8.23.0
 
 allowBuilds:
   '@medusajs/telemetry': false
