@@ -144,6 +144,13 @@ modules.push({
   resolve: "./src/modules/commissions",
 })
 
+// FORMA quotes (§9.7). Registered in every environment for the same reason:
+// the Store and Admin quote routes plus the parser result route resolve the
+// module by name, and its migration is applied with `medusa db:migrate`.
+modules.push({
+  resolve: "./src/modules/quotes",
+})
+
 // FORMA staff access (§8.7.3 G12, D-29): the ops | artist | finance | admin
 // role grants that every Admin commission route checks with `requireRole`.
 modules.push({

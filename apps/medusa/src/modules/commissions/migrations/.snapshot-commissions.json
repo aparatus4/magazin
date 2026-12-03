@@ -196,6 +196,22 @@
           "enumItems": [],
           "mappedType": "text"
         },
+        "analytics_id": {
+          "name": "analytics_id",
+          "type": "text",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": true,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "text"
+        },
         "aggregate_version": {
           "name": "aggregate_version",
           "type": "integer",

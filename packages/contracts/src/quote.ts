@@ -345,15 +345,26 @@ export function resolveQuoteOptions(
  * a failing test rather than a leak.
  * ------------------------------------------------------------------------- */
 
+/**
+ * The asset lifecycle, owned by the DML (§9.7 item 2557) and mirrored here so a
+ * row can be projected without a translation table — `model.enum` spreads this
+ * same tuple, so the model and the DTO cannot drift.
+ *
+ * `retryable_error` and `abandoned` are pipeline facts, not customer choices:
+ * the first says a parse failed and a retry is allowed, the second says the
+ * intent was replaced before it was ever finalized.
+ */
 export const QUOTE_ASSET_STATES = [
   "intent",
   "uploaded",
   "quarantined",
   "processing",
-  "available",
+  "retryable_error",
+  "accepted",
   "rejected",
-  "expired",
   "deleted",
+  "expired",
+  "abandoned",
 ] as const
 export const QuoteAssetStateSchema = z.enum(QUOTE_ASSET_STATES)
 export type QuoteAssetState = (typeof QUOTE_ASSET_STATES)[number]

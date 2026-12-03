@@ -28,6 +28,7 @@ const {
   QuotePriceSnapshotSchema,
   QuoteCapabilitiesSchema,
   resolveQuoteOptions,
+  QUOTE_ASSET_STATES,
   QuoteAssetDtoSchema,
   QuoteAnalysisDtoSchema,
   QuoteDtoSchema,
@@ -407,7 +408,7 @@ const asset = () => ({
   display_filename: "forma-bust.stl",
   extension: "stl",
   content_type: "model/stl",
-  state: "available",
+  state: "accepted",
   virus_scan_state: "clean",
   byte_size: 8_388_608,
   spec_revision: 2,
@@ -527,6 +528,12 @@ describe("QuoteDtoSchema", () => {
       QuoteAnalysisDtoSchema.safeParse({ ...rejected, reason: "non_manifold" }).success,
       false,
     )
+  })
+
+  test("every lifecycle state the DML allows is projectable", () => {
+    for (const state of QUOTE_ASSET_STATES) {
+      assert.equal(QuoteAssetDtoSchema.safeParse({ ...asset(), state }).success, true, state)
+    }
   })
 
   test("the asset projection refuses counts the customer must not see", () => {
