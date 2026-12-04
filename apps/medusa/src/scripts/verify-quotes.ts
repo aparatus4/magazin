@@ -15,6 +15,8 @@ import {
 import { QUOTES_MODULE } from "../modules/quotes"
 import { QUOTE_TRANSITION_GUARDS } from "../modules/quotes/service"
 import { clearQuoteCapabilitiesCache } from "../lib/quotes/capabilities"
+import { clearQuotePricingBookCache } from "../modules/quotes/pricing"
+import { quoteSnapshotSha256 } from "../lib/quotes/snapshot"
 import { createMemoryMediaStorage } from "../lib/media/testing"
 import { clearInjectedMediaServices, injectMediaServices } from "../lib/media"
 import { createMemoryQuoteAnalysisQueue } from "../lib/quotes/testing"
@@ -92,8 +94,12 @@ const PRICE = {
   machine_seconds: 3600,
   material_rate_minor_per_cm3: 200,
   machine_rate_minor_per_second: 1,
-  unit_minor: 42_000,
-  total_minor: 42_000,
+  // The engine's arithmetic, not a hand-picked total: 12.5 cm³ × 200 = 2,500
+  // material, 3,600 machine, 0 post-processing, at a 100 % markup → 6,100 per
+  // piece; the 5,000 setup fee is charged once per order → 11,100. The server
+  // refuses any snapshot that does not reproduce its own sum.
+  unit_minor: 6_100,
+  total_minor: 11_100,
   setup_minor: 5_000,
   material_minor: 2_500,
   machine_minor: 3_600,
@@ -996,6 +1002,232 @@ export default async function verifyQuotes({ container }: ExecArgs) {
       .where("event_type", "asset_retention_deleted")
     if (events.length !== 1) throw new Error(`retention events: ${events.length}`)
   })
+
+  /* ---------------------------------------------------------------- *
+   * The engine (§9.7 item 2577)
+   *
+   * Everything above runs with no price book, which is today's state: every
+   * valid file lands in review. These checks prove the other branch — a book in
+   * force, the pipeline pricing from `processing`, and a refusal routing to a
+   * person with a code — because a workflow that only ever takes one branch is
+   * a workflow nobody has tested.
+   * ---------------------------------------------------------------- */
+
+  const ENGINE_BOOK = {
+    schema_version: 1,
+    rules: [
+      {
+        schema_version: 1,
+        pricing_version: "verify-engine-v1",
+        currency_code: "ron",
+        effective_from: "2020-01-01T00:00:00.000Z",
+        effective_to: null,
+        setup_minor: 500,
+        postprocess_minor: 200,
+        minimum_minor: 0,
+        margin_bps: 13_000,
+        max_quantity: 10,
+        processes: [
+          {
+            process_key: "fdm",
+            machine_rate_minor_per_hour: 3600,
+            estimator: {
+              estimator: "linear_v1",
+              machine_seconds_per_cm3: 0.5,
+              infill_reference_percent: 100,
+              layer_height_reference_mm: 0.2,
+            },
+            materials: [
+              {
+                material_key: "pla",
+                price_minor_per_kilogram: 12_000,
+                density_g_per_cm3: 1.24,
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  }
+
+  /** create → intent → upload → finalize, returning the row a parse needs. */
+  const driveToProcessing = async (label: string) => {
+    const created = await run(createQuoteWorkflow as any, {
+      ...quoteInput,
+      quantity: 2,
+      owner_customer_id: owner,
+      actor: customer,
+      idempotency_key: `verify-engine-${label}-${Date.now()}`,
+    })
+    const id: string = created.quote.id
+    const intent = await run(createQuoteUploadIntentWorkflow as any, {
+      quote_id: id,
+      actor: customer,
+      display_filename: `${label}.stl`,
+      request: {
+        extension: "stl",
+        byte_size: 134,
+        declared_content_type: "model/stl",
+      },
+    })
+    storage.simulateBrowserUpload({
+      key: intent.asset.staging_key,
+      body: makeStl(),
+      contentType: "model/stl",
+      intentToken: intent.intent.upload_token,
+      claimedByteSize: 134,
+    })
+    const finalized = await run(finalizeQuoteUploadWorkflow as any, {
+      quote_id: id,
+      asset_id: intent.asset.id,
+      actor: customer,
+      claim: { claimed_byte_size: 134 },
+    })
+    const job = [...queue.jobs].reverse().find((entry) => entry.quote_id === id)
+    if (!job) throw new Error("no analysis job was queued")
+    return {
+      id,
+      assetId: intent.asset.id,
+      sha256: finalized.asset.sha256,
+      jobId: job.job_id,
+    }
+  }
+
+  const analysisFor = (
+    fixture: { assetId: string; sha256: string; jobId: string },
+    overrides: Record<string, unknown>,
+  ) => ({
+    schema_version: 1,
+    job_id: fixture.jobId,
+    asset_id: fixture.assetId,
+    spec_revision: 1,
+    input_sha256: fixture.sha256,
+    parser_version: "1.0.0",
+    result: "valid",
+    unit: "mm",
+    bounds_mm: { x: 100, y: 100, z: 100 },
+    volume_mm3: 100_000,
+    vertex_count: 1200,
+    triangle_count: 2400,
+    component_count: 1,
+    watertight: true,
+    manifold: true,
+    reasons: [],
+    ...overrides,
+  })
+
+  await check("a valid model is priced when an approved book is in force", async () => {
+    const previousBook = process.env.QUOTE_PRICING_RULES_JSON
+    process.env.QUOTE_PRICING_RULES_JSON = JSON.stringify(ENGINE_BOOK)
+    clearQuotePricingBookCache()
+    try {
+      const fixture = await driveToProcessing("engine")
+      const before = await service.retrieveQuoteOrThrow(fixture.id)
+      if (before.status !== "processing") throw new Error(`quote ${before.status}`)
+
+      await run(acceptAnalysisResultWorkflow as any, {
+        result: analysisFor(fixture, {}),
+      })
+
+      const priced = await service.retrieveQuoteOrThrow(fixture.id)
+      if (priced.status !== "estimated") throw new Error(`status ${priced.status}`)
+      // 100 cm³ × 14.88 material + 50 s × 1 machine + 200 post-processing
+      // = 1,738, at a 30 % markup → 2,260 per piece; one 500 setup fee.
+      if (priced.total_minor !== 5020) throw new Error(`total ${priced.total_minor}`)
+      if (priced.pricing_version !== "verify-engine-v1") {
+        throw new Error(`version ${priced.pricing_version}`)
+      }
+      const snapshot = priced.pricing_snapshot as Record<string, unknown> | null
+      if (!snapshot) throw new Error("no snapshot stored")
+      if (snapshot.unit_minor !== 2260) throw new Error(`unit ${snapshot.unit_minor}`)
+      if (snapshot.machine_seconds !== 50) throw new Error(`seconds ${snapshot.machine_seconds}`)
+      if (snapshot.volume_cm3 !== 100) throw new Error(`volume ${snapshot.volume_cm3}`)
+      // The digest is over the snapshot the row carries, so a customer who
+      // accepts it echoes a value that can be recomputed.
+      if (priced.snapshot_sha256 !== quoteSnapshotSha256(snapshot)) {
+        throw new Error("snapshot digest does not match the stored snapshot")
+      }
+      if (priced.aggregate_version !== before.aggregate_version + 1) {
+        throw new Error("the estimate did not advance exactly one version")
+      }
+      if (priced.spec_revision !== before.spec_revision) {
+        throw new Error("the estimate revised the model spec")
+      }
+
+      const events = await service.listEventsFor(fixture.id)
+      const estimated = events.filter((event: any) => event.event_type === "quote_estimated")
+      if (estimated.length !== 1) throw new Error(`estimate events: ${estimated.length}`)
+      if (estimated[0].actor_type !== "system") {
+        throw new Error(`estimate actor ${estimated[0].actor_type}`)
+      }
+
+      // A replayed parse must not price twice or bump the aggregate.
+      await run(acceptAnalysisResultWorkflow as any, {
+        result: analysisFor(fixture, {}),
+      })
+      const afterReplay = await service.retrieveQuoteOrThrow(fixture.id)
+      if (afterReplay.aggregate_version !== priced.aggregate_version) {
+        throw new Error("a replay advanced the aggregate version")
+      }
+      const replayedEvents = await service.listEventsFor(fixture.id)
+      if (
+        replayedEvents.filter((event: any) => event.event_type === "quote_estimated")
+          .length !== 1
+      ) {
+        throw new Error("a replay priced the quote a second time")
+      }
+
+      await service.purgeQuoteDraft(fixture.id).catch(() => undefined)
+    } finally {
+      if (previousBook === undefined) delete process.env.QUOTE_PRICING_RULES_JSON
+      else process.env.QUOTE_PRICING_RULES_JSON = previousBook
+      clearQuotePricingBookCache()
+    }
+  })
+
+  await check("a model outside the build envelope goes to a person", async () => {
+    const previousBook = process.env.QUOTE_PRICING_RULES_JSON
+    process.env.QUOTE_PRICING_RULES_JSON = JSON.stringify(ENGINE_BOOK)
+    clearQuotePricingBookCache()
+    try {
+      const fixture = await driveToProcessing("engine-envelope")
+      await run(acceptAnalysisResultWorkflow as any, {
+        result: analysisFor(fixture, { bounds_mm: { x: 300, y: 300, z: 300 } }),
+      })
+
+      const routed = await service.retrieveQuoteOrThrow(fixture.id)
+      if (routed.status !== "review_required") throw new Error(`status ${routed.status}`)
+      if (routed.total_minor !== null) throw new Error("a price was invented")
+      const events = await service.listEventsFor(fixture.id)
+      const review = events.find((event: any) => event.to_status === "review_required")
+      if (!review) throw new Error("no review event")
+      if (review.public_message !== "BUILD_ENVELOPE_EXCEEDED") {
+        throw new Error(`review reason ${review.public_message}`)
+      }
+
+      await service.purgeQuoteDraft(fixture.id).catch(() => undefined)
+    } finally {
+      if (previousBook === undefined) delete process.env.QUOTE_PRICING_RULES_JSON
+      else process.env.QUOTE_PRICING_RULES_JSON = previousBook
+      clearQuotePricingBookCache()
+    }
+  })
+
+  await check("a stored snapshot that does not reproduce its own sum is refused", async () => {
+    const quoteRow = await service.retrieveQuoteOrThrow(quoteId)
+    let refused = false
+    try {
+      await service.recordEstimate({
+        quote_id: quoteId,
+        snapshot: { ...PRICE, total_minor: PRICE.total_minor + 1 },
+        expected_aggregate_version: quoteRow.aggregate_version,
+      })
+    } catch (error) {
+      refused = (error as { message?: string }).message === "INVALID_PRICE_SNAPSHOT"
+    }
+    if (!refused) throw new Error("a tampered snapshot was accepted")
+  })
+
 
   await check("quote emails dispatch through the notification module and deduplicate", async () => {
     const notificationService = container.resolve(Modules.NOTIFICATION) as unknown as {

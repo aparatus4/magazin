@@ -90,9 +90,19 @@ const persistStep = createStep(
               manifold: result.manifold,
               review_reasons: result.reasons,
             },
-      // An accepted geometry is not a price. `review_required` is the honest
-      // landing state until the estimate step can price it (2573).
-      to_status: result.result === "rejected" ? "rejected" : "review_required",
+      /**
+       * The landing status, which is the caller's routing decision — except for
+       * a clean parse, which now belongs to the estimate step (§9.7 item 2577):
+       * `valid` leaves the quote in `processing` so the engine is the single
+       * writer of the next status, and a human only ever sees a quote the
+       * pipeline could not price.
+       */
+      to_status:
+        result.result === "rejected"
+          ? "rejected"
+          : result.result === "review_required"
+            ? "review_required"
+            : undefined,
     })
 
     return new StepResponse({

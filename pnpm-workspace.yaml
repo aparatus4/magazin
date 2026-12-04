@@ -7,7 +7,12 @@ packages:
 # transitive dependency pinned exactly by an upstream release; see PLAN.md §9.3.
 overrides:
   ajv@^8.0.0: 8.20.0
-  dompurify: 3.4.18
+  # 2026-12-04: GHSA-hrxw-jjj6-2g2j (high, SAFE_FOR_TEMPLATES bypass via nested
+  # <form>) covers dompurify <3.5.0, so the previous 3.4.18 pin was itself the
+  # vulnerable version. Both consumers declare ^3 (medusajs cloud dashboard,
+  # monaco-editor under @payloadcms/ui), so 3.5.1 is inside their ranges and is
+  # a patch bump of an HTML sanitiser, not an API change. See PLAN.md §11 (D-70).
+  dompurify: 3.5.1
   happy-dom: 21.0.4
   # 2026-12-01: GHSA-ghv9-86vm-4v8m (critical, command injection on Windows when
   # spawning batch files) covers cross-spawn <7.1.0. cross-env 10.1.0 (apps/cms)

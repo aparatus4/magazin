@@ -48,15 +48,20 @@ export function computeQuoteSnapshot(
   const machine_minor = ceil(
     input.machine_seconds * input.machine_rate_minor_per_second,
   )
-  const base_minor =
-    input.setup_minor + material_minor + machine_minor + input.postprocess_minor
+  // The setup fee is per *order* (`docs/pricing/chestionar-preturi-RO.md`), so
+  // it sits outside the per-piece base: inside it, `unit × quantity` would
+  // charge the preparation fee once per piece. This is the same placement the
+  // server's `applyQuoteMoneyFormula` uses, and the server refuses a snapshot
+  // whose arithmetic does not reproduce.
+  const base_minor = material_minor + machine_minor + input.postprocess_minor
 
-  let unit_minor = ceil((base_minor * input.margin_bps) / 10_000)
-  const unit_floor = ceil(input.minimum_minor / Math.max(input.quantity, 1))
-  const minimum_applied = unit_minor < unit_floor
-  if (minimum_applied) unit_minor = unit_floor
+  const unit_minor = ceil((base_minor * input.margin_bps) / 10_000)
 
-  const total_minor = unit_minor * input.quantity
+  // The floor is on the order, not the unit: a three-piece order must not pay
+  // three minimums.
+  const subtotal = input.setup_minor + unit_minor * input.quantity
+  const minimum_applied = subtotal < input.minimum_minor
+  const total_minor = minimum_applied ? input.minimum_minor : subtotal
 
   return {
     minimum_applied,

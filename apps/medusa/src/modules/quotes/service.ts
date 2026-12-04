@@ -31,6 +31,7 @@ import { QuoteAnalysis } from "./models/quote-analysis"
 import { QuoteAsset } from "./models/quote-asset"
 import { QuoteEvent } from "./models/quote-event"
 import { quoteSnapshotSha256, digestsMatch } from "../../lib/quotes/snapshot"
+import { verifyQuoteSnapshot } from "./pricing"
 
 /* ------------------------------------------------------------------------- *
  * Row shapes
@@ -1412,7 +1413,8 @@ class QuotesModuleService extends MedusaService({
         manifold?: boolean | null
         review_reasons?: string[] | null
       }
-      to_status: "estimated" | "review_required" | "rejected"
+      /** Omitted when a clean parse leaves the status to the estimate step. */
+      to_status?: "estimated" | "review_required" | "rejected"
     },
     @MedusaContext() context: Context<EntityManager> = {},
   ): Promise<{ analysis: QuoteAnalysisRow; quote: QuoteRow; replayed: boolean }> {
@@ -1441,7 +1443,8 @@ class QuotesModuleService extends MedusaService({
         manifold?: boolean | null
         review_reasons?: string[] | null
       }
-      to_status: "estimated" | "review_required" | "rejected"
+      /** Omitted when a clean parse leaves the status to the estimate step. */
+      to_status?: "estimated" | "review_required" | "rejected"
     },
     @MedusaContext() context: Context<EntityManager> = {},
   ): Promise<{ analysis: QuoteAnalysisRow; quote: QuoteRow; replayed: boolean }> {
@@ -1515,7 +1518,7 @@ class QuotesModuleService extends MedusaService({
     )
     if (affected !== 1) conflict("STALE_ASSET")
 
-    if (!TERMINAL_QUOTE_STATUSES.includes(quote.status)) {
+    if (input.to_status && !TERMINAL_QUOTE_STATUSES.includes(quote.status)) {
       await this.casAndAppend_(
         {
           quote,
@@ -1638,6 +1641,10 @@ class QuotesModuleService extends MedusaService({
     const parsed = QuotePriceSnapshotSchema.safeParse(input.snapshot)
     if (!parsed.success) invalid("INVALID_PRICE_SNAPSHOT")
     const snapshot = parsed.data
+    // A staff price is arithmetic, not free text: the snapshot must reproduce
+    // its own total from its own inputs, or the customer would accept a sum
+    // nobody can recompute at conversion (§8.7.3 G9).
+    if (!verifyQuoteSnapshot(snapshot)) invalid("INVALID_PRICE_SNAPSHOT")
 
     const quote = await this.retrieveQuoteOrThrow(input.quote_id, context)
     if (quote.status !== "review_required" && quote.status !== "estimated") {
@@ -1691,6 +1698,102 @@ class QuotesModuleService extends MedusaService({
         specRevision: nextRevision,
         message: input.message ?? null,
         privateNote: input.private_note ?? null,
+      },
+      context,
+    )
+
+    return {
+      quote: await this.retrieveQuoteOrThrow(quote.id, context),
+      snapshot_sha256: digest,
+    }
+  }
+
+  /**
+   * The engine's own price (§9.7 item 2577).
+   *
+   * Separate from `applyQuotePrice` on purpose: that one is a *staff decision*
+   * (finance/admin, `review_required|estimated → sent`) and this one is a
+   * *system computation* (`processing → estimated`). Folding the engine into the
+   * staff method would mean a service actor could move a quote to `sent`, which
+   * is the one edge that publishes a price to a customer.
+   *
+   * The actor is fixed here, never supplied by the caller, so no route can
+   * invoke this through a body it controls. The edge it uses is the one the
+   * guard table already grants a system actor, and the CAS keeps a replayed
+   * analysis result from pricing twice.
+   */
+  @InjectManager()
+  async recordEstimate(
+    input: {
+      quote_id: string
+      snapshot: QuotePriceSnapshot
+      expected_aggregate_version: number
+    },
+    @MedusaContext() context: Context<EntityManager> = {},
+  ): Promise<{ quote: QuoteRow; snapshot_sha256: string }> {
+    return await this.recordEstimate_(input, context)
+  }
+
+  @InjectTransactionManager()
+  protected async recordEstimate_(
+    input: {
+      quote_id: string
+      snapshot: QuotePriceSnapshot
+      expected_aggregate_version: number
+    },
+    @MedusaContext() context: Context<EntityManager> = {},
+  ): Promise<{ quote: QuoteRow; snapshot_sha256: string }> {
+    const parsed = QuotePriceSnapshotSchema.safeParse(input.snapshot)
+    if (!parsed.success) invalid("INVALID_PRICE_SNAPSHOT")
+    const snapshot = parsed.data
+    if (!verifyQuoteSnapshot(snapshot)) invalid("INVALID_PRICE_SNAPSHOT")
+
+    const quote = await this.retrieveQuoteOrThrow(input.quote_id, context)
+    // Only the pipeline prices from `processing`: a review-required quote is a
+    // person's job, and `estimated` already holds a price this method must not
+    // silently replace.
+    if (quote.status !== "processing") conflict("QUOTE_NOT_ESTIMABLE")
+    if (quote.aggregate_version !== input.expected_aggregate_version) {
+      conflict("STALE_STATE")
+    }
+    if (snapshot.currency_code !== quote.currency_code) conflict("CURRENCY_MISMATCH")
+    if (snapshot.quantity !== quote.quantity) conflict("QUANTITY_MISMATCH")
+
+    const digest = quoteSnapshotSha256(snapshot)
+    const nextVersion = quote.aggregate_version + 1
+
+    const manager = context.transactionManager as EntityManager
+    const affected: number = await manager.nativeUpdate(
+      "quote",
+      {
+        id: quote.id,
+        status: quote.status,
+        aggregate_version: quote.aggregate_version,
+      },
+      {
+        status: "estimated",
+        aggregate_version: nextVersion,
+        total_minor: snapshot.total_minor,
+        pricing_version: snapshot.pricing_version,
+        pricing_snapshot: snapshot,
+        snapshot_sha256: digest,
+        updated_at: new Date(),
+      },
+    )
+    if (affected !== 1) conflict("STALE_STATE")
+
+    await this.appendEvent_(
+      {
+        quote_id: quote.id,
+        eventType: "quote_estimated",
+        fromStatus: quote.status,
+        toStatus: "estimated",
+        actor: { kind: "system", id: "calculate-estimate", roles: [] },
+        aggregateVersion: nextVersion,
+        // An estimate prices the spec it measured; it does not revise it.
+        specRevision: quote.spec_revision,
+        message: null,
+        privateNote: null,
       },
       context,
     )

@@ -1,11 +1,18 @@
 import { computeQuoteSnapshot, type QuotePriceInputs } from "../quote-pricing"
+import { MONEY_CASES } from "../../../modules/quotes/pricing/__tests__/fixtures/money-cases"
 
 /**
  * The price form's calculator (§9.7 item 2577).
  *
  * These pin the documented formula and the two failures the browser pass found:
  * an untouched form must show 0.00 rather than a negative zero, and a minimum
- * charge must raise the unit price so the total respects it.
+ * charge must be respected by the total.
+ *
+ * The arithmetic is the *server's*: `setup_minor` is charged once per order (it
+ * is outside the per-piece base) and `minimum_minor` floors the order total.
+ * `MONEY_CASES` is shared with the engine's spec, so a change to either side
+ * fails the other instead of shipping a preview the API refuses with
+ * `INVALID_PRICE_SNAPSHOT`.
  */
 
 const base: QuotePriceInputs = {
@@ -23,14 +30,17 @@ const base: QuotePriceInputs = {
 }
 
 describe("computeQuoteSnapshot", () => {
-  it("applies the documented formula in integer minor units", () => {
-    const { snapshot, minimum_applied } = computeQuoteSnapshot(base)
-    expect(minimum_applied).toBe(false)
-    expect(snapshot.material_minor).toBe(25_000)
-    expect(snapshot.machine_minor).toBe(360_000)
-    // 5,000 setup + 25,000 material + 360,000 machine, at a 100% margin.
-    expect(snapshot.unit_minor).toBe(390_000)
-    expect(snapshot.total_minor).toBe(780_000)
+  it.each(MONEY_CASES)("agrees with the engine: $name", ({ input, expected }) => {
+    const { snapshot, minimum_applied } = computeQuoteSnapshot({
+      ...input,
+      pricing_version: "test.1",
+      currency_code: "ron",
+    })
+    expect(snapshot.material_minor).toBe(expected.material_minor)
+    expect(snapshot.machine_minor).toBe(expected.machine_minor)
+    expect(snapshot.unit_minor).toBe(expected.unit_minor)
+    expect(snapshot.total_minor).toBe(expected.total_minor)
+    expect(minimum_applied).toBe(expected.minimum_applied)
     expect(snapshot.rounding).toBe("ceil_each_component_then_total")
   })
 
@@ -49,25 +59,25 @@ describe("computeQuoteSnapshot", () => {
     expect(snapshot.unit_minor).toBe(0)
   })
 
-  it("raises the unit price when the minimum charge binds", () => {
-    const { snapshot, minimum_applied } = computeQuoteSnapshot({
-      ...base,
-      quantity: 2,
-      minimum_minor: 100_000,
-    })
-    expect(minimum_applied).toBe(false)
-    // 100,000 / 2 = 50,000 per unit; the computed 390,000 is already higher.
-    expect(snapshot.unit_minor).toBe(390_000)
+  it("charges the setup fee once, not once per piece", () => {
+    const one = computeQuoteSnapshot({ ...base, quantity: 1 })
+    const four = computeQuoteSnapshot({ ...base, quantity: 4 })
+    expect(one.snapshot.total_minor).toBe(5_000 + 385_000)
+    expect(four.snapshot.total_minor).toBe(5_000 + 4 * 385_000)
+  })
 
+  it("floors the order total rather than the unit price", () => {
     const cheap = computeQuoteSnapshot({
       ...base,
       volume_cm3: 0,
       machine_seconds: 0,
       setup_minor: 1_000,
       minimum_minor: 100_000,
+      quantity: 3,
     })
     expect(cheap.minimum_applied).toBe(true)
-    expect(cheap.snapshot.unit_minor).toBe(50_000)
+    expect(cheap.snapshot.unit_minor).toBe(0)
+    // One minimum for the order — not three.
     expect(cheap.snapshot.total_minor).toBe(100_000)
   })
 

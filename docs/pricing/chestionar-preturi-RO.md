@@ -53,6 +53,9 @@ Completează doar procesele pe care le oferi în atelier; pe celelalte lasă-le 
 | Volumul de construcție (mm) | X ______ × Y ______ × Z ______ | Dimensiunea maximă, în milimetri, a piesei care încape pe mașină, pe fiecare axă. |
 | Termen de livrare | ______ zile lucrătoare | Cât așteaptă clientul, în zile lucrătoare. |
 | Tariful mașinii | ______ RON/oră | Costul unei ore de funcționare a mașinii. Sistemul îl transformă singur în tarif pe secundă. |
+| Durata mașinii, la setările de referință | ______ secunde pentru 1 cm³ | Cât durează, în medie, un centimetru cub de piesă. Sistemul o înmulțește cu volumul măsurat din fișier. Dacă nu o știi exact, dă o valoare aproximativă și o verificăm împreună. |
+| Umplere de referință | ______ % sau „nu se aplică” | Umplerea la care ai măsurat durata de mai sus. Fără ea, o piesă cu umplere aleasă de client nu poate fi prețuită automat. |
+| Înălțime de strat de referință | ______ mm sau „nu se aplică” | Grosimea stratului la care ai măsurat durata de mai sus. La fel: fără ea, o piesă cu alt strat merge la un om. |
 | Expunem umplerea (infill)? | [ ] nu [ ] da → între ______ și ______ % | Dacă bifezi „da”, clientul își alege singur umplerea piesei, în intervalul dat. |
 | Expunem înălțimea stratului? | [ ] nu [ ] da → între ______ și ______ mm | La fel, pentru grosimea unui strat: un strat mai fin dă detalii mai bune, dar se imprimă mai lent. |
 
@@ -81,6 +84,9 @@ Materiale FDM:
 | Volumul de construcție (mm) | X ______ × Y ______ × Z ______ | Dimensiunea maximă, în milimetri, a piesei care încape pe mașină, pe fiecare axă. |
 | Termen de livrare | ______ zile lucrătoare | Cât așteaptă clientul, în zile lucrătoare. |
 | Tariful mașinii | ______ RON/oră | Costul unei ore de funcționare a mașinii. Sistemul îl transformă singur în tarif pe secundă. |
+| Durata mașinii, la setările de referință | ______ secunde pentru 1 cm³ | Cât durează, în medie, un centimetru cub de piesă. Sistemul o înmulțește cu volumul măsurat din fișier. Dacă nu o știi exact, dă o valoare aproximativă și o verificăm împreună. |
+| Umplere de referință | ______ % sau „nu se aplică” | Umplerea la care ai măsurat durata de mai sus. Fără ea, o piesă cu umplere aleasă de client nu poate fi prețuită automat. |
+| Înălțime de strat de referință | ______ mm sau „nu se aplică” | Grosimea stratului la care ai măsurat durata de mai sus. La fel: fără ea, o piesă cu alt strat merge la un om. |
 | Expunem umplerea (infill)? | [ ] nu [ ] da → între ______ și ______ % | Dacă bifezi „da”, clientul își alege singur umplerea piesei, în intervalul dat. |
 | Expunem înălțimea stratului? | [ ] nu [ ] da → între ______ și ______ mm | La fel, pentru grosimea unui strat: un strat mai fin dă detalii mai bune, dar se imprimă mai lent. |
 
@@ -109,6 +115,9 @@ Materiale SLA:
 | Volumul de construcție (mm) | X ______ × Y ______ × Z ______ | Dimensiunea maximă, în milimetri, a piesei care încape pe mașină, pe fiecare axă. |
 | Termen de livrare | ______ zile lucrătoare | Cât așteaptă clientul, în zile lucrătoare. |
 | Tariful mașinii | ______ RON/oră | Costul unei ore de funcționare a mașinii. Sistemul îl transformă singur în tarif pe secundă. |
+| Durata mașinii, la setările de referință | ______ secunde pentru 1 cm³ | Cât durează, în medie, un centimetru cub de piesă. Sistemul o înmulțește cu volumul măsurat din fișier. Dacă nu o știi exact, dă o valoare aproximativă și o verificăm împreună. |
+| Umplere de referință | ______ % sau „nu se aplică” | Umplerea la care ai măsurat durata de mai sus. Fără ea, o piesă cu umplere aleasă de client nu poate fi prețuită automat. |
+| Înălțime de strat de referință | ______ mm sau „nu se aplică” | Grosimea stratului la care ai măsurat durata de mai sus. La fel: fără ea, o piesă cu alt strat merge la un om. |
 | Expunem umplerea (infill)? | [ ] nu [ ] da → între ______ și ______ % | Dacă bifezi „da”, clientul își alege singur umplerea piesei, în intervalul dat. |
 | Expunem înălțimea stratului? | [ ] nu [ ] da → între ______ și ______ mm | La fel, pentru grosimea unui strat: un strat mai fin dă detalii mai bune, dar se imprimă mai lent. |
 
@@ -131,7 +140,7 @@ Materiale SLS:
 Nu completezi nimic aici. Vrem doar să știi cum sunt folosite cifrele tale.
 
 - Volumul piesei se măsoară din fișier și se transformă în centimetri cubi: volumul în cm³ = volumul în mm³ ÷ 1000.
-- Timpul mașinii, în secunde, este estimat de sistem pe baza cheii procesului. Nu este calculat niciodată în browserul clientului.
+- Timpul mașinii, în secunde, este estimat de sistem pe baza duratei de referință pe care ai scris-o mai sus: volumul piesei × durata pentru 1 cm³. Dacă expui umplerea sau înălțimea stratului și clientul alege altă valoare, timpul se ajustează proporțional. Nu este calculat niciodată în browserul clientului.
 - Materiale, per piesă = rotunjit în sus (volumul în cm³ × prețul materialului pe cm³).
 - Mașină, per piesă = rotunjit în sus (timpul mașinii în secunde × tariful mașinii pe secundă).
 - Costul piesei = materiale + mașină + post-procesare.

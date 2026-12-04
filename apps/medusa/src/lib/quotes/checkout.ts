@@ -21,6 +21,7 @@ import {
 } from "./links"
 import { resolveQuotes } from "./container"
 import { digestsMatch, quoteSnapshotSha256 } from "./snapshot"
+import { verifyQuoteSnapshot } from "../../modules/quotes/pricing"
 import {
   CUSTOM_PRINT_PRODUCT_HANDLE,
   CUSTOM_PRINT_VARIANT_SKU,
@@ -116,9 +117,11 @@ function trustSnapshot(quote: QuoteRow): QuotePriceSnapshot {
   if (!quote.total_minor || quote.total_minor <= 0) conflict("PRICE_MISSING")
   const digest = quoteSnapshotSha256(quote.pricing_snapshot)
   if (!digestsMatch(digest, quote.snapshot_sha256)) conflict("PRICE_DRIFT")
-  if (quote.pricing_snapshot.unit_minor * quote.pricing_snapshot.quantity < quote.pricing_snapshot.total_minor) {
-    conflict("PRICE_DRIFT")
-  }
+  // The sum must reproduce from its own components. The old check here was
+  // `unit × quantity >= total`, which encoded the per-piece setup fee the
+  // owner's document contradicts; the engine's re-verification is the honest
+  // invariant (§9.7 item 2577).
+  if (!verifyQuoteSnapshot(quote.pricing_snapshot)) conflict("PRICE_DRIFT")
   return quote.pricing_snapshot
 }
 

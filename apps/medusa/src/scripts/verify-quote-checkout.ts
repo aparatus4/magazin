@@ -63,8 +63,11 @@ const PRICE: QuotePriceSnapshot = {
   machine_seconds: 3600,
   material_rate_minor_per_cm3: 200,
   machine_rate_minor_per_second: 1,
-  unit_minor: 420_00,
-  total_minor: 420_00,
+  // Same arithmetic the engine applies: 6,100 per piece plus one 5,000 setup
+  // fee for the order. A snapshot that does not reproduce its own sum is
+  // refused by the service.
+  unit_minor: 6_100,
+  total_minor: 11_100,
   setup_minor: 5_000,
   material_minor: 2_500,
   machine_minor: 3_600,
