@@ -113,6 +113,11 @@ export default async function AccountPage({
                 {t("commissionsLink")}
                 <ArrowUpRight size={13} strokeWidth={1.7} aria-hidden="true" />
               </Link>
+
+              <Link className="link-arrow account-card__commissions" href="/account/quotes">
+                {t("quotesLink")}
+                <ArrowUpRight size={13} strokeWidth={1.7} aria-hidden="true" />
+              </Link>
             </aside>
 
             <div className="account-orders" aria-labelledby="account-orders-title">

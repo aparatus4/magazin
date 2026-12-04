@@ -7,7 +7,7 @@ import {
   FinalizeQuoteUploadSchema,
 } from "@forma/contracts/quote"
 
-import { parseBody } from "../commissions/validators"
+import { parseBody, parseQuery } from "../commissions/validators"
 
 /**
  * Store-side quote request schemas (§9.7 item 2562).
@@ -34,6 +34,22 @@ import { parseBody } from "../commissions/validators"
 export const CreateQuoteBodySchema = CreateQuoteInputSchema.extend({
   turnstile_token: z.string().trim().min(1).max(4096).optional(),
 })
+
+/**
+ * The customer's own list (§9.5 item 2148's quote surface).
+ *
+ * Two integers and nothing else: an owner filter in the query would be a way to
+ * ask for somebody else's quotes, and the route derives the owner from the
+ * session. `limit` is capped at the page size the storefront renders, `offset`
+ * is bounded so an absurd value cannot scan the table.
+ */
+export const StoreQuoteListQuerySchema = z
+  .object({
+    limit: z.coerce.number().int().min(1).max(20).optional(),
+    offset: z.coerce.number().int().min(0).max(10_000).optional(),
+  })
+  .strict()
+
 
 /**
  * The intent plus the label the customer's file had. The label is sanitised and
@@ -86,4 +102,4 @@ export const QuoteCheckoutBodySchema = z
 /** Completion takes no input: an absent body is accepted, any key is a 400. */
 export const EmptyBodySchema = z.object({}).strict()
 
-export { parseBody }
+export { parseBody, parseQuery }

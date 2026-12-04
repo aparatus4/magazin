@@ -398,6 +398,35 @@ class QuotesModuleService extends MedusaService({
   }
 
   /**
+   * The customer's own list, paged (§9.5 item 2148's quote surface).
+   *
+   * `listQuotesForOwner` answers every row because its callers are verifiers
+   * that count fixtures. A page cannot do that: an account with years of quotes
+   * would render the whole table, so the storefront asks for one page and the
+   * filtered total. Owner-scoped here rather than filtered in the route, so a
+   * caller cannot forget the `where`.
+   */
+  @InjectManager()
+  async listOwnerQuotesPaged(
+    ownerCustomerId: string,
+    filter: { limit?: number; offset?: number } = {},
+    @MedusaContext() context: Context<EntityManager> = {},
+  ): Promise<{ quotes: QuoteRow[]; count: number }> {
+    const limit = Math.min(Math.max(filter.limit ?? 20, 1), 20)
+    const offset = Math.max(filter.offset ?? 0, 0)
+    const [quotes, count] = await this.quoteRepository_.findAndCount(
+      {
+        where: { owner_customer_id: ownerCustomerId },
+        // Paging/order live in `options`: a top-level `take`/`skip` is ignored
+        // by the repository and the whole table comes back.
+        options: { limit, offset, orderBy: { created_at: "DESC" } },
+      },
+      context,
+    )
+    return { quotes, count }
+  }
+
+  /**
    * The staff work queue (§9.7 item 2577).
    *
    * Paged on the server: the board shows 20 rows and needs the total, so a

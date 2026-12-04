@@ -7,6 +7,7 @@ import { RelatedProducts } from "@/components/product/related-products";
 import { ExploreLinks } from "@/components/site/explore-links";
 import { reportPageView } from "@/lib/analytics/page-view";
 import { materialAnchor } from "@/lib/catalog/related";
+import { buildVariantOptions } from "@/lib/catalog/variant-options";
 import { JsonLd } from "@/components/seo/json-ld";
 import { RatingStars } from "@/components/reviews/rating-stars";
 import { Breadcrumbs } from "@/components/ui/breadcrumbs";
@@ -107,17 +108,14 @@ export async function ProductDetail({
     title: product.title,
   });
 
-  // Only variants Medusa priced in this region can be sold online. A product
-  // with no priced variant keeps the honest "ordering opens at launch" note.
-  const purchasableVariants = product.variants
-    .filter(
-      (variant): variant is typeof variant & { priceMinor: number } =>
-        typeof variant.priceMinor === "number" && variant.priceMinor > 0,
-    )
-    .map((variant) => ({
-      id: variant.id,
-      label: `${variant.title ?? variant.sku ?? "—"} — ${formatRon(variant.priceMinor, locale) ?? ""}`,
-    }));
+  // Every variant is offered; the ones Medusa did not price in this region are
+  // disabled and say so (§9.5 item 2148's unavailable variant state).
+  const variantOptions = buildVariantOptions(product.variants, {
+    formatPrice: (minor) => formatRon(minor, locale),
+    unavailableLabel: t("variantUnavailable"),
+  });
+
+  const purchasableVariants = variantOptions.filter((variant) => variant.available);
 
   const pricedMinor = product.variants
     .map((variant) => variant.priceMinor)
@@ -242,7 +240,7 @@ export async function ProductDetail({
               <AddToCartForm
                 locale={locale}
                 productHandle={product.handle}
-                variants={purchasableVariants}
+                variants={variantOptions}
                 labels={{
                   add: t("addToBag"),
                   adding: t("adding"),

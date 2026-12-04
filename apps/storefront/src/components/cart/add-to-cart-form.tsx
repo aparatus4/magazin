@@ -12,6 +12,8 @@ import { useRequestKey } from "@/lib/security/use-request-key";
 export interface AddToCartVariant {
   id: string;
   label: string;
+  /** False when Medusa has no price for this variant in this region. */
+  available?: boolean;
 }
 
 export interface AddToCartLabels {
@@ -47,7 +49,7 @@ export function AddToCartForm({
   // on purpose — a prerendered key would be shared by every visitor.
   const requestKey = useRequestKey();
 
-  const first = variants[0];
+  const first = variants.find((variant) => variant.available !== false) ?? variants[0];
   if (!first) return null;
 
   const error =
@@ -62,7 +64,11 @@ export function AddToCartForm({
           <span className="spec__label">{labels.variant}</span>
           <select name="variantId" className="add-to-cart__select" defaultValue={first.id}>
             {variants.map((variant) => (
-              <option key={variant.id} value={variant.id}>
+              <option
+                key={variant.id}
+                value={variant.id}
+                disabled={variant.available === false}
+              >
                 {variant.label}
               </option>
             ))}

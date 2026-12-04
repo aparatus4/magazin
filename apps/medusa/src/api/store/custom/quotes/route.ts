@@ -1,6 +1,7 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 
-import { toQuoteDto } from "../../../../lib/quotes/dto"
+import { toQuoteDto, toQuoteSummary } from "../../../../lib/quotes/dto"
+import { resolveQuotes } from "../../../../lib/quotes/container"
 import {
   idempotencyKeyFrom,
   requireQuoteCustomerActor,
@@ -8,7 +9,46 @@ import {
 } from "../../../../lib/quotes/http"
 import { assertTurnstileForCreation } from "../../../../lib/security/turnstile-guard"
 import { createQuoteWorkflow } from "../../../../workflows/quotes/create-quote"
-import { CreateQuoteBodySchema, parseBody } from "./validators"
+import {
+  CreateQuoteBodySchema,
+  StoreQuoteListQuerySchema,
+  parseBody,
+  parseQuery,
+} from "./validators"
+
+/**
+ * GET /store/custom/quotes — the caller's own quotes, one page.
+ *
+ * The account page needs a list before it can offer a quote to accept: the
+ * quotes API had a create and a detail but no "mine", so a customer holding a
+ * sent offer could not find it. The owner comes from the session, never from
+ * the query, and the query carries two bounded integers.
+ *
+ * Reads are unmetered by the quote budget table (`quoteRateBucketFor` returns
+ * `null` for GET), which is the same rule the detail route follows.
+ */
+export async function GET(req: MedusaRequest, res: MedusaResponse): Promise<void> {
+  try {
+    const { customerId } = requireQuoteCustomerActor(req)
+    const query = parseQuery(StoreQuoteListQuerySchema, req.query)
+
+    const limit = query.limit ?? 20
+    const offset = query.offset ?? 0
+    const { quotes, count } = await resolveQuotes(req.scope).listOwnerQuotesPaged(
+      customerId,
+      { limit, offset },
+    )
+
+    res.json({
+      quotes: quotes.map(toQuoteSummary),
+      count,
+      limit,
+      offset,
+    })
+  } catch (error) {
+    sendQuoteError(res, error)
+  }
+}
 
 /**
  * POST /store/custom/quotes — open a quote.

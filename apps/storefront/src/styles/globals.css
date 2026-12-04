@@ -4516,6 +4516,125 @@ ol {
   }
 }
 
+/* The quote surface (§9.5 item 2148): one quote read as a document, with the
+   price and the one action beside it. Same quiet card language as the portrait
+   pages, because a customer meets both in the same account. */
+.quote-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  gap: clamp(20px, 4vw, 48px);
+  align-items: start;
+}
+
+.quote-detail__title {
+  font-size: clamp(1.35rem, 2.4vw, 1.8rem);
+  margin: 6px 0 12px;
+}
+
+.quote-detail__facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 14px 22px;
+  margin: 22px 0 0;
+}
+
+.quote-detail__facts dt {
+  color: var(--muted);
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.quote-detail__facts dd {
+  margin: 4px 0 0;
+  font-size: 0.95rem;
+}
+
+.quote-detail__notes {
+  margin-top: 26px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+.quote-detail__aside {
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+}
+
+.quote-detail__price {
+  font-family: var(--font-serif);
+  font-size: 1.9rem;
+  margin: 8px 0 6px;
+}
+
+.quote-detail__note {
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1.6;
+}
+
+.quote-detail__accept {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 18px;
+}
+
+.quote-detail__closed {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.quote-detail__payment {
+  margin-top: 44px;
+  padding-top: 26px;
+  border-top: 1px solid var(--line);
+}
+
+.quote-payment {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 620px;
+  margin-top: 18px;
+}
+
+.quote-payment__title {
+  font-family: var(--font-serif);
+  font-size: 1.2rem;
+}
+
+.quote-payment__form {
+  margin-top: 0;
+}
+
+.quote-payment__amount {
+  font-family: var(--font-serif);
+  font-size: 1.4rem;
+}
+
+.quote-payment__note {
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.6;
+}
+
+.quote-payment .field__hint {
+  color: var(--muted);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+@media (max-width: 900px) {
+  .quote-detail {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+
 @media (max-width: 560px) {
   .commission-summary__head {
     flex-direction: column;

@@ -380,6 +380,7 @@ export default async function verifyQuoteRoutes({ container }: ExecArgs) {
     // 1. Authentication comes first on every route in the family.
     const anonymousChecks: Array<{ name: string; method: string; path: string }> = [
       { name: "the collection", method: "POST", path: "/store/custom/quotes" },
+      { name: "the list read", method: "GET", path: "/store/custom/quotes" },
       { name: "the detail read", method: "GET", path: "/store/custom/quotes/quo_missing" },
       { name: "the analysis read", method: "GET", path: "/store/custom/quotes/quo_missing/analysis" },
       { name: "the upload intent", method: "POST", path: "/store/custom/quotes/quo_missing/assets/upload-intents" },
@@ -397,6 +398,84 @@ export default async function verifyQuoteRoutes({ container }: ExecArgs) {
       const result = await call({ method: check.method, path: check.path, ip: ipAnon, body: {} })
       assertEqual(`unauthenticated ${check.name} is 401`, result.status, 401)
     }
+
+    // 1b. The customer's own list (§9.5 item 2148's quote surface).
+    //
+    // Two rows for customer A and none for F: the list must be the caller's own
+    // and the filters must be the only ones the query accepts.
+    const listOlder = `quo_qverify_list_${run}_b`
+    const listNewer = `quo_qverify_list_${run}_a`
+    for (const [id, minutesAgo] of [
+      [listNewer, 1],
+      [listOlder, 5],
+    ] as const) {
+      await knex("quote").insert({
+        id,
+        owner_customer_id: owner("a"),
+        status: "draft",
+        process_key: createBody?.process_key ?? "fdm",
+        material_key: createBody?.material_key ?? "pla",
+        finish_key: createBody?.finish_key ?? "matte",
+        quantity: 1,
+        aggregate_version: 1,
+        spec_revision: 1,
+        currency_code: "ron",
+        created_at: new Date(Date.now() - minutesAgo * 60_000),
+        updated_at: new Date(),
+      })
+    }
+
+    const ownList = await call({
+      method: "GET",
+      path: "/store/custom/quotes",
+      token: mintToken(customerA),
+      ip: ipAnon,
+    })
+    assertEqual("the owner lists their quotes", ownList.status, 200)
+    const listed = (ownList.body?.quotes ?? []) as Json[]
+    assertEqual("the list carries both rows", listed.length, 2)
+    assertEqual("the list count is the filtered total", ownList.body?.count, 2)
+    assertEqual("the list is newest first", listed[0]?.id, listNewer)
+    assert("the list carries no storage key", !ownList.text.includes("quarantine"))
+
+    const page = await call({
+      method: "GET",
+      path: "/store/custom/quotes?limit=1",
+      token: mintToken(customerA),
+      ip: ipAnon,
+    })
+    assertEqual("a bounded page answers one row", ((page.body?.quotes ?? []) as Json[]).length, 1)
+    assertEqual("a bounded page still reports the total", page.body?.count, 2)
+
+    const foreignList = await call({
+      method: "GET",
+      path: "/store/custom/quotes",
+      token: mintToken(customerF),
+      ip: ipAnon,
+    })
+    assertEqual("another customer lists no rows of A's", foreignList.body?.count, 0)
+    assert("the foreign list names none of A's rows", !foreignList.text.includes(listNewer))
+
+    const overLimit = await call({
+      method: "GET",
+      path: "/store/custom/quotes?limit=999",
+      token: mintToken(customerA),
+      ip: ipAnon,
+    })
+    assertEqual("a limit above the page size is 400", overLimit.status, 400)
+
+    const ownerFilter = await call({
+      method: "GET",
+      path: `/store/custom/quotes?owner_customer_id=${owner("f")}`,
+      token: mintToken(customerA),
+      ip: ipAnon,
+    })
+    assertEqual("an owner filter in the query is 400", ownerFilter.status, 400)
+    assert(
+      "the 400 names owner_customer_id",
+      ownerFilter.text.includes("owner_customer_id"),
+      ownerFilter.text.slice(0, 160),
+    )
 
     // 2. Exact Origin for an unsafe request, bearer shape.
     const foreignOrigin = await call({

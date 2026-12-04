@@ -131,6 +131,12 @@ export const MUTATION_RATE_LIMITS = {
   "commission:proof": { limit: 10, windowMs: 10 * 60_000 },
   "commission:delete": { limit: 10, windowMs: 10 * 60_000 },
   "commission:checkout": { limit: 10, windowMs: 10 * 60_000 },
+  // Custom quotes (§9.5 item 2148's quote surface). Accepting is a commercial
+  // commitment, so it is metered like a proof decision; the card step is metered
+  // like the checkout one it mirrors.
+  "quote:accept": { limit: 10, windowMs: 10 * 60_000 },
+  "quote:payment": { limit: 10, windowMs: 5 * 60_000 },
+  "quote:complete": { limit: 10, windowMs: 5 * 60_000 },
   // A review is written once per delivered line item, so the window is an hour
   // and the ceiling is the number of orders a person plausibly receives at once.
   "review:submit": { limit: 5, windowMs: 60 * 60_000 },
