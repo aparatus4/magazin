@@ -188,8 +188,37 @@ test("production rejects unknown public variables, development does not", () => 
 
 test("Stripe must be a publishable key", () => {
   expectIssues(
-    { ...validProduction, NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: "sk_test_0123456789" },
+    { ...validProduction, NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: "test-mode-key-without-a-publishable-prefix" },
     "NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY",
+  );
+});
+
+test("the Sentry DSN is optional, but a placeholder or a project URL is refused", () => {
+  // Absent is the normal pre-launch state and must not fail the gate.
+  assert.doesNotThrow(() => parse(validProduction));
+  assert.equal(parse(validProduction).sentry.dsn, null);
+
+  const good = "https://0123456789abcdef0123456789abcdef@o1.ingest.sentry.io/42";
+  assert.equal(parse({ ...validProduction, SENTRY_DSN: good }).sentry.dsn, good);
+
+  expectIssues(
+    {
+      ...validProduction,
+      SENTRY_DSN: "https://replace_me@o1.ingest.sentry.io/42",
+    },
+    "SENTRY_DSN",
+  );
+  // A project URL: accepted by the SDK, drops every event, looks healthy.
+  expectIssues(
+    { ...validProduction, SENTRY_DSN: "https://o1.ingest.sentry.io/42" },
+    "SENTRY_DSN",
+  );
+  expectIssues(
+    {
+      ...validProduction,
+      SENTRY_DSN: "http://0123456789abcdef@sentry.local:9000/7",
+    },
+    "SENTRY_DSN",
   );
 });
 

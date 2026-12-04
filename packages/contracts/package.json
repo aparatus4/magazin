@@ -45,6 +45,11 @@
       "types": "./dist/review.d.ts",
       "require": "./dist/review.js",
       "import": "./dist/review.js"
+    },
+    "./observability": {
+      "types": "./dist/observability.d.ts",
+      "require": "./dist/observability.js",
+      "import": "./dist/observability.js"
     }
   },
   "files": [

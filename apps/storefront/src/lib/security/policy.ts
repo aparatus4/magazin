@@ -140,6 +140,10 @@ export const MUTATION_RATE_LIMITS = {
   // abuse of an unauthenticated endpoint that makes one outbound request; it is
   // not a per-event guarantee.
   "analytics:event": { limit: 120, windowMs: 60_000 },
+  // Browser error reports. A broken page can loop, so the client itself caps at
+  // ten per page; this bounds an unauthenticated endpoint that makes one
+  // outbound request per accepted body.
+  "errors:report": { limit: 60, windowMs: 60_000 },
 } as const satisfies Record<string, RateRule>;
 
 export type MutationBucket = keyof typeof MUTATION_RATE_LIMITS;

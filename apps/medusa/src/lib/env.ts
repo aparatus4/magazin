@@ -162,6 +162,16 @@ export const RuntimeEnvSchema = z
     UMAMI_URL: optionalString,
     UMAMI_WEBSITE_ID: optionalString,
     UMAMI_HOSTNAME: optionalString,
+
+    /**
+     * Error reporting (§9.9). Optional and env-gated: with no DSN the Sentry SDK
+     * is never initialised and nothing is sent, so the wiring ships before the
+     * owner creates the project. Shape and placeholder rules live in
+     * `sentryDsnProblem` (`@forma/contracts/observability`), shared with the
+     * storefront so one rule judges both halves.
+     */
+    SENTRY_DSN: optionalString,
+    SENTRY_ENVIRONMENT: optionalString,
   })
   .passthrough()
 

@@ -119,8 +119,15 @@ forma logs       # follow everything; `forma logs medusa` for one service
 ```
 
 `forma cron install` puts two jobs in your crontab: a backup at 03:15 and
-`doctor` at 08:00. Both append to `deploy/backups/cron.log`. If `doctor` exits
-non-zero, something needs you — that exit code is the alert hook.
+`doctor` at 08:00. Both append to `deploy/backups/cron.log`. `doctor` now probes
+the same two URLs an external monitor polls (`https://$SITE_HOST/api/health` and
+Medusa's `/health`) and exits `2` on any failed check.
+
+**So that an exit code is not the whole alert:** set `ALERT_WEBHOOK_URL` in
+`deploy/.env` and a failing `doctor` or `backup` posts one line to it. Errors go
+to Sentry when `SENTRY_DSN` is set (storefront and Medusa share one project).
+Both are optional and both are silent when unset — `docs/observability.md` has
+the probe matrix, the account setup and exactly what is proven.
 
 ## 5. Deploying a change
 

@@ -240,6 +240,21 @@ export function getCmsConfig(): { baseUrl: string } | null {
 }
 
 /**
+ * The Sentry DSN, or null when error monitoring is off (§9.9).
+ *
+ * Server-only: the browser posts to `/api/errors`, which forwards through the
+ * server SDK, so the ingest credential never reaches a bundle.
+ */
+export function getSentryDsn(): string | null {
+  try {
+    return parseCurrentEnv().sentry.dsn;
+  } catch (error) {
+    if (error instanceof EnvironmentError) return null;
+    throw error;
+  }
+}
+
+/**
  * Strict deployment check: every production requirement is enforced, including
  * the Medusa credentials and the age of the indicative EUR rate.
  *

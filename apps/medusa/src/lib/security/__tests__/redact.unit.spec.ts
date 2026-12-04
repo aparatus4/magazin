@@ -137,4 +137,43 @@ describe("createRedactingLogger", () => {
     expect(joined).not.toContain("sk_test_51H")
     expect(joined).toContain(REDACTED)
   })
+
+  it("forwards error and panic lines to the reporter, with the original stack", () => {
+    const { base } = recording()
+    const seen: Array<{ level: string; args: unknown[] }> = []
+    const logger = createRedactingLogger(base, {
+      onError: (entry) => seen.push(entry),
+    })
+
+    const error = new Error("upload failed: https://b.example/x?X-Amz-Signature=leak")
+    logger.error("Error 500 at /store/custom/quotes", error)
+    logger.panic("panic text")
+
+    expect(seen).toHaveLength(2)
+    expect(seen[0].level).toBe("error")
+    // The report keeps the stack — `beforeSend` is what scrubs it — while the
+    // log line itself does not.
+    const forwarded = seen[0].args[1] as Error
+    expect(forwarded).toBe(error)
+    expect(typeof forwarded.stack).toBe("string")
+  })
+
+  it("does not report a non-error line, and survives a reporter that throws", () => {
+    const { base, lines } = recording()
+    const seen: string[] = []
+    const logger = createRedactingLogger(base, {
+      onError: (entry) => {
+        seen.push(entry.level)
+        throw new Error("reporter down")
+      },
+    })
+
+    logger.info("all good")
+    expect(seen).toHaveLength(0)
+
+    expect(() => logger.error("boom")).not.toThrow()
+    expect(seen).toEqual(["error"])
+    // The line still reached the real logger.
+    expect(lines.join("\n")).toContain("boom")
+  })
 })

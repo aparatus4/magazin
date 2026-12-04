@@ -3,6 +3,7 @@ import { logger as baseLogger } from "@medusajs/framework/logger"
 import { defineConfig, loadEnv } from "@medusajs/framework/utils"
 
 import { createRedactingLogger } from "./src/lib/security/redact"
+import { captureLoggedError } from "./src/lib/observability/sentry"
 
 import {
   assertRuntimeEnv,
@@ -172,7 +173,11 @@ module.exports = defineConfig({
   // which a pino redact list could not reach because Medusa takes a Logger
   // instance here rather than pino options. `logger` is a top-level key, not a
   // `projectConfig` one.
-  logger: createRedactingLogger(baseLogger as unknown as Logger),
+  logger: createRedactingLogger(baseLogger as unknown as Logger, {
+    // Every error Medusa logs — its own error handler's 5xx lines included —
+    // becomes a Sentry event when a DSN is configured (§9.9).
+    onError: captureLoggedError,
+  }),
   projectConfig: {
     databaseUrl: env.DATABASE_URL,
     http: {

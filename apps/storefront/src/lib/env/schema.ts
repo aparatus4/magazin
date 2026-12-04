@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { sentryDsnProblem } from "@forma/contracts/observability";
+
 /**
  * Pure, side-effect-free validation of the storefront's environment.
  *
@@ -57,6 +59,12 @@ export interface DeploymentEnv {
   cms: { baseUrl: string } | null;
   /** Cloudflare Turnstile site key, or null when the challenge is not configured. */
   turnstileSiteKey: string | null;
+  /**
+   * Error monitoring (§9.9), or null when no Sentry project is configured.
+   * Server-only: the browser posts errors to this site's own `/api/errors` and
+   * the route forwards them, so the SDK — and this value — stay on the server.
+   */
+  sentry: { dsn: string | null };
 }
 
 export interface PublicEnv {
@@ -135,6 +143,11 @@ const shape = z.strictObject({
   UMAMI_URL: optionalText,
   UMAMI_WEBSITE_ID: optionalText,
   UMAMI_HOSTNAME: optionalText,
+  // Error monitoring (§9.9). Server-only and optional: without it the SDK is
+  // never imported and `/api/errors` answers 202. The browser never learns it —
+  // a browser error is posted to this site's own route and forwarded from there.
+  SENTRY_DSN: optionalText,
+  SENTRY_ENVIRONMENT: optionalText,
 });
 
 type EnvShape = z.infer<typeof shape>;
@@ -475,6 +488,28 @@ export function parseDeploymentEnv(
     addIssue("NEXT_PUBLIC_TURNSTILE_SITE_KEY", "must be a Turnstile site key (0x...)");
   }
 
+  // Error monitoring (§9.9). Optional in every mode: with no DSN the SDK is
+  // never imported. When one is set it must be a real DSN — a placeholder or a
+  // truncated copy is accepted by the SDK and then drops every event, which
+  // looks exactly like a quiet, healthy project.
+  let sentryDsn: string | null = null;
+  const rawSentryDsn = env.SENTRY_DSN;
+  if (rawSentryDsn) {
+    const problem = sentryDsnProblem(rawSentryDsn, { requireHttps: production });
+    if (problem === "placeholder") {
+      addIssue("SENTRY_DSN", "still holds a placeholder value");
+    } else if (problem === "insecure") {
+      addIssue("SENTRY_DSN", "must use https in production");
+    } else if (problem !== null) {
+      addIssue(
+        "SENTRY_DSN",
+        "must be a Sentry DSN (https://<public-key>@<host>/<project-id>)",
+      );
+    } else {
+      sentryDsn = rawSentryDsn;
+    }
+  }
+
   const stripeKey = env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY;
   if (stripeKey) {
     if (PLACEHOLDER_PATTERN.test(stripeKey)) {
@@ -556,6 +591,7 @@ export function parseDeploymentEnv(
     analytics,
     cms: cmsUrl ? { baseUrl: cmsUrl.origin } : null,
     turnstileSiteKey: turnstileSiteKey ?? null,
+    sentry: { dsn: sentryDsn },
   };
 }
 

@@ -183,6 +183,9 @@ services:
       TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       RESEND_FROM: ${RESEND_FROM:-}
+      # Error monitoring (§9.9). Empty disables the SDK entirely.
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-production}
       MEDIA_RESULT_KEYS: ${MEDIA_RESULT_KEYS:-}
       R2_PRIVATE_ENDPOINT: ${R2_PRIVATE_ENDPOINT:-}
       R2_PRIVATE_REGION: ${R2_PRIVATE_REGION:-auto}
@@ -265,6 +268,10 @@ services:
       UMAMI_URL: http://umami:3000
       UMAMI_WEBSITE_ID: ${UMAMI_WEBSITE_ID:-}
       UMAMI_HOSTNAME: ${UMAMI_HOSTNAME:-}
+      # Error monitoring (§9.9). Server-only: the browser posts to /api/errors
+      # and this process forwards. Empty disables the SDK entirely.
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-production}
       PORT: "3000"
       HOSTNAME: 0.0.0.0
     expose:
