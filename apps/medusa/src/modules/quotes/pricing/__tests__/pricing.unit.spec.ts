@@ -1,6 +1,7 @@
 import {
   applyQuoteMoneyFormula,
   calculateQuotePrice,
+  quotePriceDrift,
   verifyQuoteSnapshot,
 } from "../calculate-price"
 import {
@@ -302,6 +303,92 @@ describe("verifyQuoteSnapshot", () => {
         total_minor: legacyUnit * 2,
       }),
     ).toBe(false)
+  })
+})
+
+describe("quotePriceDrift", () => {
+  const priced = () => {
+    const result = price()
+    if (!result.ok) throw new Error("fixture did not price")
+    return result.snapshot
+  }
+  const claim = {
+    process_key: "fdm",
+    material_key: "pla",
+    infill_percent: null,
+    layer_height_mm: null,
+  }
+
+  it("reproduces the accepted price exactly, including a non-round volume", () => {
+    // 123.456 cm³ is not representable exactly as a double; the engine prices
+    // the snapshot's own number, so the recomputation must still be bit-equal
+    // or every legitimate checkout would risk a false refusal.
+    const result = calculateQuotePrice(
+      {
+        currency_code: "ron",
+        quantity: 3,
+        process: PROCESS,
+        material_key: "pla",
+        infill_percent: null,
+        layer_height_mm: 0.2,
+        volume_mm3: 123_456,
+        bounds_mm: { x: 100, y: 100, z: 100 },
+      },
+      rules(),
+    )
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(quotePriceDrift(result.snapshot, claim, rules())).toBeNull()
+  })
+
+  it("reports drift when a rate is edited under the same version", () => {
+    const snapshot = priced()
+    const edited = rules()
+    edited.processes[0]!.materials[0]!.price_minor_per_kilogram = 13_000
+    expect(quotePriceDrift(snapshot, claim, edited)).toBe("PRICE_DRIFT")
+  })
+
+  it("reports drift when the machine rate is edited under the same version", () => {
+    const snapshot = priced()
+    const edited = rules()
+    edited.processes[0]!.machine_rate_minor_per_hour = 7200
+    expect(quotePriceDrift(snapshot, claim, edited)).toBe("PRICE_DRIFT")
+  })
+
+  it("reports drift when a fee the owner changed reaches the total", () => {
+    const snapshot = priced()
+    for (const field of ["setup_minor", "postprocess_minor", "margin_bps"] as const) {
+      const edited = rules()
+      edited[field] = edited[field] + 1
+      expect(quotePriceDrift(snapshot, claim, edited)).toBe("PRICE_DRIFT")
+    }
+  })
+
+  it("reports drift when the estimator changed under the same version", () => {
+    const snapshot = priced()
+    const edited = rules()
+    edited.processes[0]!.estimator.machine_seconds_per_cm3 = 0.6
+    expect(quotePriceDrift(snapshot, claim, edited)).toBe("PRICE_DRIFT")
+  })
+
+  it("refuses a book that cannot price the quote at all", () => {
+    const snapshot = priced()
+    const edited = rules()
+    edited.processes[0]!.materials = [
+      { material_key: "petg", price_minor_per_kilogram: 1, density_g_per_cm3: 1 },
+    ]
+    expect(quotePriceDrift(snapshot, claim, edited)).toBe("MATERIAL_NOT_PRICED")
+  })
+
+  it("finds nothing for a version the book no longer carries", () => {
+    const book = QuotePricingBookSchema.parse({
+      schema_version: 1,
+      rules: [{ ...rules(), pricing_version: "test.2026-01" }],
+    })
+    expect(findRulesByVersion(book, "test.2026-01")?.pricing_version).toBe(
+      "test.2026-01",
+    )
+    expect(findRulesByVersion(book, "test.2026-99")).toBeNull()
   })
 })
 

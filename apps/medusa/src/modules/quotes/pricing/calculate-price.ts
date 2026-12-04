@@ -148,6 +148,23 @@ export type QuotePriceResult =
     }
   | { ok: false; code: QuotePriceRefusalCode }
 
+/**
+ * The engine's inputs once a volume is already measured in cm³.
+ *
+ * This is what the snapshot carries, so it is also what conversion-time
+ * revalidation can rebuild without the parser's bounds — see
+ * `calculateQuotePriceFromVolume`.
+ */
+export type QuoteVolumePricingInput = {
+  currency_code: string
+  quantity: number
+  process_key: string
+  material_key: string
+  infill_percent: number | null
+  layer_height_mm: number | null
+  volume_cm3: number
+}
+
 /* ------------------------------------------------------------------------- *
  * The formula, shared by the engine and by snapshot re-verification
  * ------------------------------------------------------------------------- */
@@ -240,12 +257,63 @@ export function calculateQuotePrice(
     return { ok: false, code: "BUILD_ENVELOPE_EXCEEDED" }
   }
 
-  const processPricing = findProcessPricing(rules, input.process.key)
+  return calculateQuotePriceFromVolume(
+    {
+      currency_code: input.currency_code,
+      quantity: input.quantity,
+      process_key: input.process.key,
+      material_key: input.material_key,
+      infill_percent: input.infill_percent,
+      layer_height_mm: input.layer_height_mm,
+      /**
+       * The snapshot's own number is what gets priced, not the raw millimetre
+       * volume: rounding the intermediate to a double here is what makes a
+       * later recomputation from `snapshot.volume_cm3` **bit-identical**
+       * instead of merely close, and a drift check that fires on the last bit
+       * of a float would be a false refusal at a customer's checkout.
+       */
+      volume_cm3: new Decimal(input.volume_mm3).dividedBy(1000).toNumber(),
+    },
+    rules,
+  )
+}
+
+/**
+ * The engine's core, from a measured volume.
+ *
+ * Split out so conversion-time revalidation (§9.7 item 2596) runs *the same*
+ * arithmetic as pricing rather than a second implementation of it: the stored
+ * snapshot carries `volume_cm3`, and the rules book carries everything else, so
+ * a re-run here either reproduces the accepted price exactly or the price
+ * moved.
+ *
+ * It deliberately does not check the build envelope: that lives in the
+ * capability document, not the price book, and it was checked when the quote
+ * was priced.
+ */
+export function calculateQuotePriceFromVolume(
+  input: QuoteVolumePricingInput,
+  rules: QuotePricingRules,
+): QuotePriceResult {
+  if (rules.currency_code !== input.currency_code) {
+    return { ok: false, code: "RULES_CURRENCY_MISMATCH" }
+  }
+  if (!Number.isInteger(input.quantity) || input.quantity < 1) {
+    return { ok: false, code: "QUANTITY_OUT_OF_RANGE" }
+  }
+  if (input.quantity > rules.max_quantity) {
+    return { ok: false, code: "QUANTITY_OUT_OF_RANGE" }
+  }
+  if (!isFinitePositive(input.volume_cm3)) {
+    return { ok: false, code: "INVALID_GEOMETRY" }
+  }
+
+  const processPricing = findProcessPricing(rules, input.process_key)
   if (!processPricing) return { ok: false, code: "PROCESS_NOT_PRICED" }
   const materialPricing = findMaterialPricing(processPricing, input.material_key)
   if (!materialPricing) return { ok: false, code: "MATERIAL_NOT_PRICED" }
 
-  const volumeCm3 = new Decimal(input.volume_mm3).dividedBy(1000)
+  const volumeCm3 = new Decimal(input.volume_cm3)
   const machineSeconds = estimateMachineSeconds(processPricing.estimator, {
     volume_cm3: volumeCm3,
     infill_percent: input.infill_percent,
@@ -310,6 +378,52 @@ export function calculateQuotePrice(
     machine_seconds: snapshot.machine_seconds,
     minimum_applied: money.minimum_applied,
   }
+}
+
+/**
+ * Does an accepted price still exist in the book it names?
+ *
+ * This is the §9.7 item 2596 gate, and it is deliberately a *recomputation*
+ * rather than a comparison of stored numbers: the rates, fees, markup and
+ * estimator all live in the book, so a book edited in place, a version deleted
+ * while a quote still names it, or a formula change under a live version each
+ * change what comes out even though the snapshot still reproduces itself.
+ *
+ * `null` means "reproduced exactly"; anything else is a coded reason the caller
+ * refuses with. The measurement (`volume_cm3`) is taken from the snapshot
+ * because it is the measurement the customer's price was built from, and the
+ * engine's own pricing path stores the same double, so equality is exact.
+ */
+export function quotePriceDrift(
+  snapshot: QuotePriceSnapshot,
+  input: { process_key: string; material_key: string; infill_percent: number | null; layer_height_mm: number | null },
+  rules: QuotePricingRules,
+): QuotePriceRefusalCode | "PRICE_DRIFT" | null {
+  const recomputed = calculateQuotePriceFromVolume(
+    {
+      currency_code: snapshot.currency_code,
+      quantity: snapshot.quantity,
+      process_key: input.process_key,
+      material_key: input.material_key,
+      infill_percent: input.infill_percent,
+      layer_height_mm: input.layer_height_mm,
+      volume_cm3: snapshot.volume_cm3,
+    },
+    rules,
+  )
+  if (!recomputed.ok) return recomputed.code
+
+  const next = recomputed.snapshot
+  const same =
+    next.material_minor === snapshot.material_minor &&
+    next.machine_minor === snapshot.machine_minor &&
+    next.unit_minor === snapshot.unit_minor &&
+    next.total_minor === snapshot.total_minor &&
+    next.setup_minor === snapshot.setup_minor &&
+    next.postprocess_minor === snapshot.postprocess_minor &&
+    next.minimum_minor === snapshot.minimum_minor &&
+    next.margin_bps === snapshot.margin_bps
+  return same ? null : "PRICE_DRIFT"
 }
 
 /* ------------------------------------------------------------------------- *

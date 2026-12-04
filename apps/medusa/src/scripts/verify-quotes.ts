@@ -1213,6 +1213,75 @@ export default async function verifyQuotes({ container }: ExecArgs) {
     }
   })
 
+  await check("a book that moved under an accepted price refuses the conversion", async () => {
+    const previousBook = process.env.QUOTE_PRICING_RULES_JSON
+    process.env.QUOTE_PRICING_RULES_JSON = JSON.stringify(ENGINE_BOOK)
+    clearQuotePricingBookCache()
+    try {
+      const fixture = await driveToProcessing("engine-drift")
+      await run(acceptAnalysisResultWorkflow as any, {
+        result: analysisFor(fixture, {}),
+      })
+      const priced = await service.retrieveQuoteOrThrow(fixture.id)
+      if (priced.status !== "estimated") throw new Error(`status ${priced.status}`)
+
+      // Staff send the engine's own snapshot; the customer accepts it.
+      const sent = await run(staffReviseQuoteWorkflow as any, {
+        quote_id: fixture.id,
+        actor: finance,
+        snapshot: priced.pricing_snapshot,
+        expires_at: new Date(Date.now() + 86_400_000).toISOString(),
+        expected_aggregate_version: priced.aggregate_version,
+      })
+      const accepted = await run(acceptQuoteWorkflow as any, {
+        quote_id: fixture.id,
+        actor: customer,
+        request: {
+          expected_aggregate_version: sent.quote.aggregate_version,
+          accepted_spec_revision: sent.quote.spec_revision,
+          snapshot_sha256: sent.snapshot_sha256,
+        },
+      })
+      if (accepted.quote.status !== "accepted") {
+        throw new Error(`status ${accepted.quote.status}`)
+      }
+
+      // The book is edited in place *under the same version* — the exact thing
+      // D-72 forbids, and the case the digest cannot see, because the snapshot
+      // is still perfectly self-consistent.
+      const drifted = structuredClone(ENGINE_BOOK)
+      drifted.rules[0].processes[0].materials[0].price_minor_per_kilogram = 99_000
+      process.env.QUOTE_PRICING_RULES_JSON = JSON.stringify(drifted)
+      clearQuotePricingBookCache()
+
+      await refuse(
+        "a book edited under the accepted version refuses the conversion",
+        () =>
+          run(convertQuoteToCartWorkflow as any, {
+            quote_id: fixture.id,
+            actor: customer,
+          }),
+        "PRICE_DRIFT",
+      )
+
+      // Restored, the very same acceptance converts: the refusal was about the
+      // book, not about the quote, so nothing needs re-accepting.
+      process.env.QUOTE_PRICING_RULES_JSON = JSON.stringify(ENGINE_BOOK)
+      clearQuotePricingBookCache()
+      const converted = await run(convertQuoteToCartWorkflow as any, {
+        quote_id: fixture.id,
+        actor: customer,
+      })
+      if (!converted.cart_id) throw new Error("no cart")
+      const done = await service.retrieveQuoteOrThrow(fixture.id)
+      if (done.status !== "converted") throw new Error(`status ${done.status}`)
+    } finally {
+      if (previousBook === undefined) delete process.env.QUOTE_PRICING_RULES_JSON
+      else process.env.QUOTE_PRICING_RULES_JSON = previousBook
+      clearQuotePricingBookCache()
+    }
+  })
+
   await check("a stored snapshot that does not reproduce its own sum is refused", async () => {
     const quoteRow = await service.retrieveQuoteOrThrow(quoteId)
     let refused = false

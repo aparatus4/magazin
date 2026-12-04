@@ -3,6 +3,10 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 
 import { ensureQuoteOrderLink, findQuoteByCart } from "../lib/quotes/links"
 import { resolveQuotes } from "../lib/quotes/container"
+import {
+  evaluateQuoteOrderClaim,
+  type QuoteOrderLine,
+} from "../lib/quotes/order-claim"
 
 /**
  * The Quote↔Order link, written where the order is placed (§9.7 item 2575/2576).
@@ -28,7 +32,7 @@ export const config: SubscriberConfig = {
 
 function logCode(
   container: SubscriberArgs["container"],
-  level: "info" | "warn",
+  level: "info" | "warn" | "error",
   code: string,
   fields: Record<string, string | null | undefined> = {},
 ): void {
@@ -54,10 +58,20 @@ export default async function quoteOrderLinkSubscriber({
     const query = container.resolve(ContainerRegistrationKeys.QUERY)
     const { data } = await query.graph({
       entity: "order",
-      fields: ["id", "cart.id"],
+      fields: [
+        "id",
+        "cart.id",
+        "items.id",
+        "items.unit_price",
+        "items.quantity",
+        "items.metadata",
+      ],
       filters: { id: orderId },
     })
-    const cartId = (data?.[0] as { cart?: { id?: string } } | undefined)?.cart?.id
+    const order = data?.[0] as
+      | { cart?: { id?: string } | null; items?: QuoteOrderLine[] }
+      | undefined
+    const cartId = order?.cart?.id
     if (!cartId) {
       // Only the internal commission-charge carts and some imported orders have
       // no cart; neither is a quote checkout.
@@ -84,6 +98,40 @@ export default async function quoteOrderLinkSubscriber({
       logCode(container, "info", "QUOTE_ORDER_LINKED", {
         quote_id: quote.id,
         order_id: orderId,
+      })
+    }
+
+    // §8.7.3 G10: the placed order must still carry the price the customer
+    // accepted, at the revision they accepted. The link above is the authority
+    // for *which* quote; the line item is only a claim, so it is checked rather
+    // than believed. A mismatch is never silent: it is an error line, which the
+    // redacting logger forwards to Sentry (§9.9), and the order stands — it is
+    // already placed and reverting it would be worse than telling a person.
+    const snapshot = quote.pricing_snapshot
+    if (!snapshot) {
+      logCode(container, "error", "QUOTE_ORDER_PRICE_MISMATCH", {
+        quote_id: quote.id,
+        order_id: orderId,
+        reason: "PRICING_SNAPSHOT_MISSING",
+      })
+      return
+    }
+    const verdict = evaluateQuoteOrderClaim(
+      {
+        quote_id: quote.id,
+        spec_revision: quote.spec_revision,
+        unit_minor: snapshot.unit_minor,
+      },
+      order?.items ?? [],
+    )
+    if (!verdict.ok) {
+      logCode(container, "error", "QUOTE_ORDER_PRICE_MISMATCH", {
+        quote_id: quote.id,
+        order_id: orderId,
+        line_id: verdict.line_id,
+        reason: verdict.code,
+        expected_unit_minor: String(snapshot.unit_minor),
+        expected_revision: String(quote.spec_revision),
       })
     }
   } catch (error) {

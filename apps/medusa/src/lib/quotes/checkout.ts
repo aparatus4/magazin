@@ -21,7 +21,12 @@ import {
 } from "./links"
 import { resolveQuotes } from "./container"
 import { digestsMatch, quoteSnapshotSha256 } from "./snapshot"
-import { verifyQuoteSnapshot } from "../../modules/quotes/pricing"
+import {
+  findRulesByVersion,
+  loadQuotePricingBook,
+  quotePriceDrift,
+  verifyQuoteSnapshot,
+} from "../../modules/quotes/pricing"
 import {
   CUSTOM_PRINT_PRODUCT_HANDLE,
   CUSTOM_PRINT_VARIANT_SKU,
@@ -112,7 +117,10 @@ async function resolveCustomPrintVariant(
 }
 
 /** The stored, accepted snapshot — re-hashed before a single unit is priced. */
-function trustSnapshot(quote: QuoteRow): QuotePriceSnapshot {
+function trustSnapshot(
+  container: MedusaContainer,
+  quote: QuoteRow,
+): QuotePriceSnapshot {
   if (!quote.pricing_snapshot || !quote.snapshot_sha256) conflict("PRICE_MISSING")
   if (!quote.total_minor || quote.total_minor <= 0) conflict("PRICE_MISSING")
   const digest = quoteSnapshotSha256(quote.pricing_snapshot)
@@ -122,6 +130,47 @@ function trustSnapshot(quote: QuoteRow): QuotePriceSnapshot {
   // owner's document contradicts; the engine's re-verification is the honest
   // invariant (§9.7 item 2577).
   if (!verifyQuoteSnapshot(quote.pricing_snapshot)) conflict("PRICE_DRIFT")
+
+  // §9.7 item 2596: recompute at the version the customer accepted.
+  //
+  // The digest above proves the snapshot was not edited; this proves the book
+  // still says what it said. Both are needed — a snapshot can be perfectly
+  // self-consistent and still describe a price the studio no longer charges,
+  // because a published version was edited in place, removed, or the formula
+  // changed under it (D-72: a published version is immutable; new numbers mean
+  // a new version). The accepted price is never silently replaced: the
+  // conversion refuses and a person looks.
+  //
+  // With no book configured there is nothing to drift against — the studio is
+  // staff-pricing every quote — so the check is skipped rather than blocking a
+  // conversion the book cannot speak to.
+  const book = loadQuotePricingBook()
+  if (book.ok) {
+    const rules = findRulesByVersion(book.book, quote.pricing_snapshot.pricing_version)
+    const reason = rules
+      ? quotePriceDrift(
+          quote.pricing_snapshot,
+          {
+            process_key: quote.process_key,
+            material_key: quote.material_key,
+            infill_percent: quote.infill_percent,
+            layer_height_mm: quote.layer_height_mm,
+          },
+          rules,
+        )
+      : "PRICING_VERSION_MISSING"
+    if (reason) {
+      // The customer gets one code; the operator gets the reason, because this
+      // is a price-book deployment error and nobody should discover it from a
+      // customer. Error level reaches Sentry through the redacting logger.
+      container.resolve(ContainerRegistrationKeys.LOGGER).error(
+        `QUOTE_PRICE_REVALIDATION_FAILED reason=${reason} quote_id=${quote.id} ` +
+          `pricing_version=${quote.pricing_snapshot.pricing_version}`,
+      )
+      conflict("PRICE_DRIFT")
+    }
+  }
+
   return quote.pricing_snapshot
 }
 
@@ -151,12 +200,11 @@ export async function buildQuoteCheckout(
     }
     if (quote.status !== "accepted") conflict("QUOTE_NOT_ACCEPTED")
 
-    const snapshot = trustSnapshot(quote)
-    // §9.7 item 2592 asks for a recomputation against the stored pricing
-    // version before conversion. The engine that would recompute is item 2573,
-    // and the accepted snapshot is already server-set and digest-checked; until
-    // the engine exists the digest is the guard, and the recompute is added
-    // here rather than trusting a client value.
+    // §9.7 item 2596's recomputation now lives inside `trustSnapshot`: the
+    // snapshot is digest-checked, arithmetic-checked, and re-priced against the
+    // book at its own `pricing_version` before a single unit is charged. What
+    // reaches this point is a price the studio still stands behind.
+    const snapshot = trustSnapshot(container, quote)
 
     const query = container.resolve(ContainerRegistrationKeys.QUERY)
 

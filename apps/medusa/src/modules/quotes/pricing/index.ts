@@ -46,10 +46,13 @@ export {
   QUOTE_PRICE_REFUSAL_CODES,
   applyQuoteMoneyFormula,
   calculateQuotePrice,
+  calculateQuotePriceFromVolume,
+  quotePriceDrift,
   verifyQuoteSnapshot,
   type QuoteMoneyComponents,
   type QuoteMoneyResult,
   type QuotePriceRefusalCode,
   type QuotePriceResult,
   type QuotePricingInput,
+  type QuoteVolumePricingInput,
 } from "./calculate-price"
