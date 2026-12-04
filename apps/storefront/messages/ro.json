@@ -453,6 +453,17 @@
     "careCopy": "Șterge praful cu o perie moale. Evită lumina directă și umezeala pentru piesele din rășină.",
     "cta": "Vezi obiectele"
   },
+  "Explore": {
+    "linksLabel": "Continuați explorarea",
+    "relatedLabel": "Din atelier",
+    "relatedTitle": "Alte obiecte din magazin",
+    "shop": "Toate obiectele",
+    "materials": "Materiale și îngrijire",
+    "projects": "Lucrări din atelier",
+    "customPrinting": "Comandă ceva asemănător",
+    "allProjects": "Toate proiectele",
+    "category": "Mai multe în {name}"
+  },
   "ReviewsPage": {
     "label": "Recenzii",
     "title": "Verificate, nu <em>inventate</em>.",

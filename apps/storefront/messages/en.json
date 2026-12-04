@@ -453,6 +453,17 @@
     "careCopy": "Dust with a soft brush. Keep resin parts away from direct light and moisture.",
     "cta": "View the objects"
   },
+  "Explore": {
+    "linksLabel": "Keep exploring",
+    "relatedLabel": "From the studio",
+    "relatedTitle": "More objects from the shop",
+    "shop": "All objects",
+    "materials": "Materials and care",
+    "projects": "Work from the studio",
+    "customPrinting": "Commission something similar",
+    "allProjects": "All projects",
+    "category": "More in {name}"
+  },
   "ReviewsPage": {
     "label": "Reviews",
     "title": "Verified, not <em>invented</em>.",

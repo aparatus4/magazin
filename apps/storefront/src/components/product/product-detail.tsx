@@ -3,7 +3,10 @@ import Image from "next/image";
 import { connection } from "next/server";
 import { getTranslations } from "next-intl/server";
 import { AddToCartForm } from "@/components/cart/add-to-cart-form";
+import { RelatedProducts } from "@/components/product/related-products";
+import { ExploreLinks } from "@/components/site/explore-links";
 import { reportPageView } from "@/lib/analytics/page-view";
+import { materialAnchor } from "@/lib/catalog/related";
 import { JsonLd } from "@/components/seo/json-ld";
 import { RatingStars } from "@/components/reviews/rating-stars";
 import { Breadcrumbs } from "@/components/ui/breadcrumbs";
@@ -43,6 +46,7 @@ export async function ProductDetail({
   const tCommon = await getTranslations("Common");
   const tCategories = await getTranslations("Categories");
   const tNav = await getTranslations("Nav");
+  const tExplore = await getTranslations("Explore");
 
   await connection();
 
@@ -143,230 +147,258 @@ export async function ProductDetail({
   await reportPageView({ name: "view_item", data: { product_handle: product.handle } });
 
   return (
-    <section className="section">
-      <JsonLd
-        data={productJsonLd({
-          siteUrl: getSiteUrl(),
-          locale,
-          handle: product.handle,
-          title: product.title,
-          description: product.description ?? product.subtitle,
-          sku,
-          images: image ? [image] : [],
-          priceMinor: pricedMinor.length ? Math.min(...pricedMinor) : null,
-          priceHighMinor: pricedMinor.length ? Math.max(...pricedMinor) : null,
-          pricedVariantCount: pricedMinor.length,
-          availability: product.availability,
-          isProvisional: product.isProvisional,
-          rating:
-            rating.count > 0 && rating.average !== null
-              ? { average: rating.average, count: rating.count }
-              : null,
-        })}
-      />
-      <div className="container product-detail">
-        <Breadcrumbs
-          locale={locale}
-          items={crumbs}
-          label={tCommon("breadcrumb")}
-          className="breadcrumbs--grid"
+    <>
+      <section className="section">
+        <JsonLd
+          data={productJsonLd({
+            siteUrl: getSiteUrl(),
+            locale,
+            handle: product.handle,
+            title: product.title,
+            description: product.description ?? product.subtitle,
+            sku,
+            images: image ? [image] : [],
+            priceMinor: pricedMinor.length ? Math.min(...pricedMinor) : null,
+            priceHighMinor: pricedMinor.length ? Math.max(...pricedMinor) : null,
+            pricedVariantCount: pricedMinor.length,
+            availability: product.availability,
+            isProvisional: product.isProvisional,
+            rating:
+              rating.count > 0 && rating.average !== null
+                ? { average: rating.average, count: rating.count }
+                : null,
+          })}
         />
-        <div>
-          <div className="product-detail__media">
-            {imageSrc ? (
-              <Image
-                src={imageSrc}
-                alt={alt}
-                fill
-                priority
-                sizes="(max-width: 1080px) 100vw, 50vw"
-              />
-            ) : (
-              <span className="product-card__placeholder" aria-hidden="true">
-                forma
-              </span>
-            )}
+        <div className="container product-detail">
+          <Breadcrumbs
+            locale={locale}
+            items={crumbs}
+            label={tCommon("breadcrumb")}
+            className="breadcrumbs--grid"
+          />
+          <div>
+            <div className="product-detail__media">
+              {imageSrc ? (
+                <Image
+                  src={imageSrc}
+                  alt={alt}
+                  fill
+                  priority
+                  sizes="(max-width: 1080px) 100vw, 50vw"
+                />
+              ) : (
+                <span className="product-card__placeholder" aria-hidden="true">
+                  forma
+                </span>
+              )}
+            </div>
           </div>
-        </div>
 
-        <div className="product-detail__info">
-          <Link className="link-arrow product-detail__back" href="/shop">
-            {t("back")}
-          </Link>
+          <div className="product-detail__info">
+            <Link className="link-arrow product-detail__back" href="/shop">
+              {t("back")}
+            </Link>
 
-          {categoryName ? <p className="section-label">{categoryName}</p> : null}
+            {categoryName ? <p className="section-label">{categoryName}</p> : null}
 
-          <h1 className="product-detail__title">{product.title}</h1>
-          {product.subtitle ? (
-            <p className="product-detail__subtitle">{product.subtitle}</p>
-          ) : null}
-
-          {rating.count > 0 ? (
-            <p className="product-detail__rating">
-              <RatingStars
-                rating={rating.average}
-                count={rating.count}
-                label={t("reviewsStars", { rating: rating.average ?? 0 })}
-              />
-              <Link className="link-arrow" href="/reviews">
-                {t("reviewsLink", { count: rating.count })}
-              </Link>
-            </p>
-          ) : null}
-
-          <div className="product-detail__price">
-            {price ? (
-              <>
-                {product.priceVaries ? <em>{tProduct("from")}</em> : null}
-                {price}
-              </>
-            ) : (
-              tProduct("priceOnRequest")
-            )}
-            {indicativeEur ? (
-              <em>{t("indicativeEur", { amount: indicativeEur })}</em>
+            <h1 className="product-detail__title">{product.title}</h1>
+            {product.subtitle ? (
+              <p className="product-detail__subtitle">{product.subtitle}</p>
             ) : null}
-          </div>
 
-          <p className="product-detail__note">
-            {tAvailability(product.availability)}
-            {leadTime ? ` · ${leadTime}` : ""}
-          </p>
+            {rating.count > 0 ? (
+              <p className="product-detail__rating">
+                <RatingStars
+                  rating={rating.average}
+                  count={rating.count}
+                  label={t("reviewsStars", { rating: rating.average ?? 0 })}
+                />
+                <Link className="link-arrow" href="/reviews">
+                  {t("reviewsLink", { count: rating.count })}
+                </Link>
+              </p>
+            ) : null}
 
-          {purchasableVariants.length > 0 ? (
-            <AddToCartForm
-              locale={locale}
-              productHandle={product.handle}
-              variants={purchasableVariants}
-              labels={{
-                add: t("addToBag"),
-                adding: t("adding"),
-                variant: t("variantLabel"),
-                errors: {
-                  errorUnavailable: tCart("errorUnavailable"),
-                  errorQuantity: tCart("errorQuantity"),
-                  errorLimit: tCart("errorLimit"),
-                  errorStale: tCart("errorStale"),
-                  errorGeneric: tCart("errorGeneric"),
-                },
-              }}
-            />
-          ) : (
-            <>
-              {product.variants.length ? (
-                <ul className="variant-list" aria-label={t("variants")}>
-                  {product.variants.map((variant, index) => (
-                    <li
-                      key={variant.id}
-                      className="variant"
-                      data-selected={index === 0 ? "true" : "false"}
-                    >
-                      {variant.title ?? variant.sku ?? "—"}
-                      {variant.priceMinor === null ? (
-                        <span className="variant__note">{t("variantUnavailable")}</span>
-                      ) : null}
-                    </li>
-                  ))}
-                </ul>
+            <div className="product-detail__price">
+              {price ? (
+                <>
+                  {product.priceVaries ? <em>{tProduct("from")}</em> : null}
+                  {price}
+                </>
+              ) : (
+                tProduct("priceOnRequest")
+              )}
+              {indicativeEur ? (
+                <em>{t("indicativeEur", { amount: indicativeEur })}</em>
               ) : null}
+            </div>
 
-              <p className="purchase-note">{t("purchaseNote")}</p>
-            </>
-          )}
+            <p className="product-detail__note">
+              {tAvailability(product.availability)}
+              {leadTime ? ` · ${leadTime}` : ""}
+            </p>
 
-          {purchaseChatLinks.length ? (
-            <aside className="purchase-chat" aria-labelledby="purchase-chat-title">
-              <h2 id="purchase-chat-title" className="purchase-chat__title">
-                {t("chatHeading")}
-              </h2>
-              <p className="purchase-chat__copy">{t("chatCopy")}</p>
-              <div className="purchase-chat__actions">
-                {purchaseChatLinks.map((link) => (
-                  <a
-                    key={link.channel}
-                    className="btn btn--light btn--small"
-                    href={link.href}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    <span>
-                      {link.channel === "whatsapp"
-                        ? t("chatWhatsApp")
-                        : t("chatMessenger")}
-                    </span>
-                    <ArrowUpRight size={13} strokeWidth={1.7} aria-hidden="true" />
-                  </a>
-                ))}
-              </div>
-            </aside>
-          ) : null}
+            {purchasableVariants.length > 0 ? (
+              <AddToCartForm
+                locale={locale}
+                productHandle={product.handle}
+                variants={purchasableVariants}
+                labels={{
+                  add: t("addToBag"),
+                  adding: t("adding"),
+                  variant: t("variantLabel"),
+                  errors: {
+                    errorUnavailable: tCart("errorUnavailable"),
+                    errorQuantity: tCart("errorQuantity"),
+                    errorLimit: tCart("errorLimit"),
+                    errorStale: tCart("errorStale"),
+                    errorGeneric: tCart("errorGeneric"),
+                  },
+                }}
+              />
+            ) : (
+              <>
+                {product.variants.length ? (
+                  <ul className="variant-list" aria-label={t("variants")}>
+                    {product.variants.map((variant, index) => (
+                      <li
+                        key={variant.id}
+                        className="variant"
+                        data-selected={index === 0 ? "true" : "false"}
+                      >
+                        {variant.title ?? variant.sku ?? "—"}
+                        {variant.priceMinor === null ? (
+                          <span className="variant__note">{t("variantUnavailable")}</span>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
 
-          <div className="spec-grid">
-            {leadTime ? (
+                <p className="purchase-note">{t("purchaseNote")}</p>
+              </>
+            )}
+
+            {purchaseChatLinks.length ? (
+              <aside className="purchase-chat" aria-labelledby="purchase-chat-title">
+                <h2 id="purchase-chat-title" className="purchase-chat__title">
+                  {t("chatHeading")}
+                </h2>
+                <p className="purchase-chat__copy">{t("chatCopy")}</p>
+                <div className="purchase-chat__actions">
+                  {purchaseChatLinks.map((link) => (
+                    <a
+                      key={link.channel}
+                      className="btn btn--light btn--small"
+                      href={link.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      <span>
+                        {link.channel === "whatsapp"
+                          ? t("chatWhatsApp")
+                          : t("chatMessenger")}
+                      </span>
+                      <ArrowUpRight size={13} strokeWidth={1.7} aria-hidden="true" />
+                    </a>
+                  ))}
+                </div>
+              </aside>
+            ) : null}
+
+            <div className="spec-grid">
+              {leadTime ? (
+                <div className="spec">
+                  <span className="spec__label">{t("leadTime")}</span>
+                  <span className="spec__value">{leadTime}</span>
+                </div>
+              ) : null}
               <div className="spec">
-                <span className="spec__label">{t("leadTime")}</span>
-                <span className="spec__value">{leadTime}</span>
+                <span className="spec__label">{t("materials")}</span>
+                <span className="spec__value">
+                  {product.materials.map((material, index) => {
+                    const anchor = materialAnchor(material);
+
+                    return (
+                      <span key={material}>
+                        {index > 0 ? ", " : null}
+                        {anchor ? (
+                          <Link href={`/materials#${anchor}`}>{material}</Link>
+                        ) : (
+                          material
+                        )}
+                      </span>
+                    );
+                  })}
+                </span>
+              </div>
+              <div className="spec">
+                <span className="spec__label">{t("finishes")}</span>
+                <span className="spec__value">{product.finishes.join(", ")}</span>
+              </div>
+              <div className="spec">
+                <span className="spec__label">{t("dimensions")}</span>
+                <span className="spec__value">
+                  {formatDimensions(product.dimensions, locale)}
+                </span>
+              </div>
+              <div className="spec">
+                <span className="spec__label">{t("weight")}</span>
+                <span className="spec__value">
+                  {formatWeight(product.weightGrams, locale)} g
+                </span>
+              </div>
+              {product.edition ? (
+                <div className="spec">
+                  <span className="spec__label">{t("edition")}</span>
+                  <span className="spec__value">{product.edition}</span>
+                </div>
+              ) : null}
+            </div>
+
+            {product.description ? (
+              <div className="prose-block">
+                <h2>{t("detailsLabel")}</h2>
+                <p>{product.description}</p>
               </div>
             ) : null}
-            <div className="spec">
-              <span className="spec__label">{t("materials")}</span>
-              <span className="spec__value">{product.materials.join(", ")}</span>
-            </div>
-            <div className="spec">
-              <span className="spec__label">{t("finishes")}</span>
-              <span className="spec__value">{product.finishes.join(", ")}</span>
-            </div>
-            <div className="spec">
-              <span className="spec__label">{t("dimensions")}</span>
-              <span className="spec__value">
-                {formatDimensions(product.dimensions, locale)}
-              </span>
-            </div>
-            <div className="spec">
-              <span className="spec__label">{t("weight")}</span>
-              <span className="spec__value">
-                {formatWeight(product.weightGrams, locale)} g
-              </span>
-            </div>
-            {product.edition ? (
-              <div className="spec">
-                <span className="spec__label">{t("edition")}</span>
-                <span className="spec__value">{product.edition}</span>
+
+            {product.designerNote ? (
+              <div className="prose-block">
+                <h2>{t("designerNote")}</h2>
+                <p>{product.designerNote}</p>
               </div>
             ) : null}
+
+            {product.care ? (
+              <div className="prose-block">
+                <h2>{t("care")}</h2>
+                <p>{product.care}</p>
+              </div>
+            ) : null}
+
+            {product.isProvisional ? (
+              <p className="product-detail__note">{t("provisionalNote")}</p>
+            ) : null}
+
+            <Link className="link-arrow" href="/shop" style={{ marginTop: 28 }}>
+              {t("back")}
+              <ArrowUpRight size={13} strokeWidth={1.7} />
+            </Link>
           </div>
-
-          {product.description ? (
-            <div className="prose-block">
-              <h2>{t("detailsLabel")}</h2>
-              <p>{product.description}</p>
-            </div>
-          ) : null}
-
-          {product.designerNote ? (
-            <div className="prose-block">
-              <h2>{t("designerNote")}</h2>
-              <p>{product.designerNote}</p>
-            </div>
-          ) : null}
-
-          {product.care ? (
-            <div className="prose-block">
-              <h2>{t("care")}</h2>
-              <p>{product.care}</p>
-            </div>
-          ) : null}
-
-          {product.isProvisional ? (
-            <p className="product-detail__note">{t("provisionalNote")}</p>
-          ) : null}
-
-          <Link className="link-arrow" href="/shop" style={{ marginTop: 28 }}>
-            {t("back")}
-            <ArrowUpRight size={13} strokeWidth={1.7} />
-          </Link>
         </div>
-      </div>
-    </section>
+      </section>
+
+      <RelatedProducts product={product} locale={locale} />
+
+      <ExploreLinks
+        label={tExplore("linksLabel")}
+        links={[
+          { href: "/materials", label: tExplore("materials") },
+          { href: "/projects", label: tExplore("projects") },
+          { href: "/custom-printing/quote", label: tExplore("customPrinting") },
+        ]}
+      />
+    </>
   );
 }

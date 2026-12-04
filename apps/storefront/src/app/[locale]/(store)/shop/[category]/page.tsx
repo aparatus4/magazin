@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { getTranslations } from "next-intl/server";
 import { CategoryResults } from "@/components/shop/category-results";
+import { ExploreLinks } from "@/components/site/explore-links";
 import { ShopGridFallback } from "@/components/ui/fallbacks";
 import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import { PageHero } from "@/components/ui/page-hero";
@@ -50,6 +51,7 @@ export default async function CategoryPage({
   const tCategories = await getTranslations("Categories");
   const tNav = await getTranslations("Nav");
   const tCommon = await getTranslations("Common");
+  const tExplore = await getTranslations("Explore");
   const name = tCategories.has(category) ? tCategories(category) : category;
 
   return (
@@ -75,6 +77,15 @@ export default async function CategoryPage({
           </Suspense>
         </div>
       </section>
+
+      <ExploreLinks
+        label={tExplore("linksLabel")}
+        links={[
+          { href: "/projects", label: tExplore("projects") },
+          { href: "/materials", label: tExplore("materials") },
+          { href: "/custom-printing/quote", label: tExplore("customPrinting") },
+        ]}
+      />
     </>
   );
 }

@@ -44,6 +44,7 @@ const PRODUCT_FIELDS = [
   "metadata",
   "*images",
   "*categories",
+  "*collection",
   "variants.title",
   "variants.sku",
   "*variants.calculated_price",

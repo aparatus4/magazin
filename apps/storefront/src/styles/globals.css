@@ -1270,6 +1270,45 @@ ol {
   margin-top: 10px;
 }
 
+/* Cross-links (§9.8 item 8) ---------------------------------------------- */
+
+.explore-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 0;
+  list-style: none;
+}
+
+.explore-links__link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.4);
+  color: var(--ink);
+  font-size: 0.9rem;
+  text-decoration: none;
+  transition:
+    border-color 0.2s var(--ease-soft),
+    background 0.2s var(--ease-soft);
+}
+
+.explore-links__link:hover,
+.explore-links__link:focus-visible {
+  border-color: var(--ink);
+  background: var(--paper-deep);
+}
+
+/* A material section is a jump target from a product's spec list, so it must
+   clear the sticky header instead of hiding under it. */
+.material-card {
+  scroll-margin-top: calc(var(--nav-height) + 24px);
+}
+
 /* Cart ------------------------------------------------------------------- */
 
 .cart-layout {

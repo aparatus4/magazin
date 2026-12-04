@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { ArrowUpRight } from "lucide-react";
 import { getTranslations } from "next-intl/server";
 import { PageHero } from "@/components/ui/page-hero";
+import { ExploreLinks } from "@/components/site/explore-links";
 import { Link } from "@/i18n/navigation";
 
 const MATERIALS = [
@@ -30,6 +31,7 @@ export async function generateMetadata({
 
 export default async function MaterialsPage() {
   const t = await getTranslations("MaterialsPage");
+  const tExplore = await getTranslations("Explore");
 
   return (
     <>
@@ -46,7 +48,8 @@ export default async function MaterialsPage() {
           <div className="card-grid card-grid--three">
             {MATERIALS.map(({ key, tone }, index) => (
               <article
-                className="info-card"
+                className="info-card material-card"
+                id={key}
                 key={key}
                 style={{ background: tone, borderColor: "transparent" }}
               >
@@ -67,6 +70,15 @@ export default async function MaterialsPage() {
           </div>
         </div>
       </section>
+
+      <ExploreLinks
+        label={tExplore("linksLabel")}
+        links={[
+          { href: "/shop", label: tExplore("shop") },
+          { href: "/projects", label: tExplore("projects") },
+          { href: "/custom-printing/quote", label: tExplore("customPrinting") },
+        ]}
+      />
     </>
   );
 }

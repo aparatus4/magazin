@@ -175,6 +175,20 @@ export async function settle(page, path) {
   // Fonts and images, each bounded on the Node side: an image whose request
   // was aborted never fires load *or* error, and an unbounded await there hangs
   // the suite with no output. Eight seconds is longer than any seeded asset.
+  //
+  // `next/image` ships `loading="lazy"`, so an image below the fold is never
+  // requested at all and the wait below would stall for its whole timeout — a
+  // full-page capture then shows empty cards. Asking for every image up front
+  // is cheap here (the seeded renders are a few hundred KB) and makes a visual
+  // baseline show what a reader sees after scrolling.
+  await page
+    .evaluate(() => {
+      for (const image of Array.from(document.images)) {
+        if (image.loading === "lazy") image.loading = "eager";
+      }
+    })
+    .catch(() => {});
+
   await Promise.race([
     page.evaluate(async () => {
       await document.fonts?.ready;

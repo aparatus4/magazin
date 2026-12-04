@@ -3,6 +3,7 @@ import Image from "next/image";
 import { notFound, unstable_rethrow } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 import { Breadcrumbs } from "@/components/ui/breadcrumbs";
+import { ExploreLinks } from "@/components/site/explore-links";
 import { PageHero } from "@/components/ui/page-hero";
 import { Link } from "@/i18n/navigation";
 import { CMS_CONTENT_LOCALE, getProjectBySlug } from "@/lib/cms/client";
@@ -94,6 +95,7 @@ export default async function ProjectPage({
   const tNav = await getTranslations("Nav");
   const tCommon = await getTranslations("Common");
   const tPage = await getTranslations("ProjectsPage");
+  const tExplore = await getTranslations("Explore");
 
   const project = await getProjectBySlug(locale, slug);
   if (!project) notFound();
@@ -203,6 +205,15 @@ export default async function ProjectPage({
           </div>
         </div>
       </section>
+
+      <ExploreLinks
+        label={tExplore("linksLabel")}
+        links={[
+          { href: "/shop", label: tExplore("shop") },
+          { href: "/materials", label: tExplore("materials") },
+          { href: "/projects", label: tExplore("allProjects") },
+        ]}
+      />
     </>
   );
 }
