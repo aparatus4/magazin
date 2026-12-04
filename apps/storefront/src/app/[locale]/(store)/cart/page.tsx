@@ -241,6 +241,10 @@ async function CartRoute({
 
                 <p className="cart-totals__note">{t("checkoutNote")}</p>
 
+                <Link className="btn btn--dark btn--small" href="/checkout">
+                  {t("checkout")}
+                </Link>
+
                 <Link className="link-arrow" href="/shop">
                   {t("cta")}
                   <ArrowUpRight size={13} strokeWidth={1.7} aria-hidden="true" />

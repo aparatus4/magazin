@@ -35,7 +35,13 @@ function patchHistory() {
       ...args: Parameters<History["pushState"]>
     ) {
       const result = original.apply(this, args);
-      window.dispatchEvent(new Event(LOCATION_EVENT));
+      // Next's router calls `pushState` from inside a layout/insertion effect.
+      // Dispatching synchronously would notify the store while React is still
+      // running insertion effects, which React reports as "useInsertionEffect
+      // must not schedule updates" (and in production is an update React
+      // cannot batch). A microtask keeps the notification in the same task,
+      // before paint, after React's work.
+      queueMicrotask(() => window.dispatchEvent(new Event(LOCATION_EVENT)));
       return result;
     } as History["pushState"];
   }
