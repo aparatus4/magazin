@@ -1,7 +1,15 @@
 import "server-only";
 import {
+  QuoteAssetDtoSchema,
+  QuoteCapabilitiesSchema,
   QuoteDtoSchema,
   QuoteSummaryDtoSchema,
+  UploadIntentSchema,
+  type CreateQuoteInput,
+  type CreateUploadIntentInput,
+  type FinalizeQuoteUpload,
+  type QuoteAssetDto,
+  type QuoteCapabilities,
   type QuoteDto,
   type QuoteSummaryDto,
 } from "@forma/contracts/quote";
@@ -262,4 +270,93 @@ export async function completeQuotePayment(
     body: {},
     timeoutMs: QUOTE_PAYMENT_TIMEOUT_MS,
   });
+}
+
+/* ------------------------------------------------------------------------- *
+ * Starting a quote (§9.7's quote-surface box, the create/upload half)
+ *
+ * Three calls, in order: create the quote (options + quantity + notes), ask for
+ * one signed upload intent, then finalize with the measured bytes. Medusa owns
+ * every key, the ceiling and the state; nothing here can widen the intake.
+ * ------------------------------------------------------------------------- */
+
+const CapabilitiesResponseSchema = z.object({
+  capabilities: QuoteCapabilitiesSchema,
+});
+
+const UploadIntentResponseSchema = z.object({
+  asset: QuoteAssetDtoSchema,
+  upload_intent: UploadIntentSchema,
+});
+
+const FinalizeResponseSchema = z.object({
+  asset: QuoteAssetDtoSchema,
+  quote: QuoteSummaryDtoSchema,
+  already_finalized: z.boolean(),
+  job_id: z.string().nullable(),
+  queued: z.boolean(),
+});
+
+export type QuoteUploadIntent = z.infer<typeof UploadIntentResponseSchema>["upload_intent"];
+export type QuoteFinalizeResult = z.infer<typeof FinalizeResponseSchema>;
+
+/** The menu the start form may offer. Server-owned configuration, never invented. */
+export async function getQuoteCapabilities(
+  token: string,
+): Promise<QuoteApiResult<QuoteCapabilities>> {
+  const result = await request(
+    CapabilitiesResponseSchema,
+    "/store/custom/quotes/capabilities",
+    token,
+  );
+  if (!result.ok) return result;
+  return { ok: true, data: result.data.capabilities };
+}
+
+export async function createQuote(
+  token: string,
+  input: CreateQuoteInput,
+): Promise<QuoteApiResult<{ quote: QuoteDto }>> {
+  return request(DetailResponseSchema, "/store/custom/quotes", token, {
+    method: "POST",
+    body: input,
+  });
+}
+
+export async function createQuoteUploadIntent(
+  token: string,
+  id: string,
+  input: CreateUploadIntentInput,
+): Promise<QuoteApiResult<{ asset: QuoteAssetDto; upload_intent: QuoteUploadIntent }>> {
+  if (!isQuoteId(id)) {
+    return { ok: false, failure: { status: 404, code: "QUOTE_NOT_FOUND" } };
+  }
+  return request(
+    UploadIntentResponseSchema,
+    `/store/custom/quotes/${id}/assets/upload-intents`,
+    token,
+    { method: "POST", body: input },
+  );
+}
+
+/**
+ * Hands Medusa the browser's *claim* about the object it just PUT (bytes and
+ * SHA-256). The server measures the stored object itself; a disagreement is a
+ * refusal, not a correction.
+ */
+export async function finalizeQuoteUpload(
+  token: string,
+  id: string,
+  assetId: string,
+  input: FinalizeQuoteUpload,
+): Promise<QuoteApiResult<QuoteFinalizeResult>> {
+  if (!isQuoteId(id)) {
+    return { ok: false, failure: { status: 404, code: "QUOTE_NOT_FOUND" } };
+  }
+  return request(
+    FinalizeResponseSchema,
+    `/store/custom/quotes/${id}/assets/${assetId}/finalize`,
+    token,
+    { method: "POST", body: input },
+  );
 }

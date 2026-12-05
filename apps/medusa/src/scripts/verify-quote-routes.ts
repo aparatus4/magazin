@@ -477,6 +477,46 @@ export default async function verifyQuoteRoutes({ container }: ExecArgs) {
       ownerFilter.text.slice(0, 160),
     )
 
+    // The start form's menu: the same document the create route validates.
+    const capabilitiesAnonymous = await call({
+      method: "GET",
+      path: "/store/custom/quotes/capabilities",
+      ip: ipAnon,
+    })
+    assertEqual(
+      "capabilities are not readable anonymously",
+      capabilitiesAnonymous.status,
+      401,
+    )
+
+    const capabilities = await call({
+      method: "GET",
+      path: "/store/custom/quotes/capabilities",
+      token: mintToken(customerA),
+      ip: ipAnon,
+    })
+    assertEqual("a customer reads the capabilities document", capabilities.status, 200)
+    const parsedCapabilities = QuoteCapabilitiesSchema.safeParse(
+      capabilities.body?.capabilities,
+    )
+    assert(
+      "the served capabilities satisfy the contract",
+      parsedCapabilities.success,
+      parsedCapabilities.success
+        ? ""
+        : (parsedCapabilities.error.issues[0]?.message ?? "invalid"),
+    )
+
+    const notOffered = await call({
+      method: "POST",
+      path: "/store/custom/quotes",
+      token: mintToken(customerB),
+      ip: ipFor(97),
+      body: { ...(createBody ?? {}), process_key: "not-a-process" },
+    })
+    assertEqual("an option the menu does not offer is 400", notOffered.status, 400)
+    assertEqual("the refusal names the process", codeOf(notOffered), "UNKNOWN_PROCESS")
+
     // 2. Exact Origin for an unsafe request, bearer shape.
     const foreignOrigin = await call({
       method: "POST",

@@ -131,9 +131,14 @@ export const MUTATION_RATE_LIMITS = {
   "commission:proof": { limit: 10, windowMs: 10 * 60_000 },
   "commission:delete": { limit: 10, windowMs: 10 * 60_000 },
   "commission:checkout": { limit: 10, windowMs: 10 * 60_000 },
-  // Custom quotes (§9.5 item 2148's quote surface). Accepting is a commercial
-  // commitment, so it is metered like a proof decision; the card step is metered
-  // like the checkout one it mirrors.
+  // Custom quotes (§9.5 item 2148's quote surface). Starting one is a brief, so
+  // it is metered like a commission brief; the upload pair mirrors the
+  // commission uploader's two halves. Accepting is a commercial commitment, so
+  // it is metered like a proof decision; the card step is metered like the
+  // checkout one it mirrors.
+  "quote:create": { limit: 5, windowMs: 60 * 60_000 },
+  "quote:upload": { limit: 20, windowMs: 10 * 60_000 },
+  "quote:finalize": { limit: 30, windowMs: 10 * 60_000 },
   "quote:accept": { limit: 10, windowMs: 10 * 60_000 },
   "quote:payment": { limit: 10, windowMs: 5 * 60_000 },
   "quote:complete": { limit: 10, windowMs: 5 * 60_000 },

@@ -1,7 +1,7 @@
 import "server-only";
-import type { QuoteDto, QuoteSummaryDto } from "@forma/contracts/quote";
+import type { QuoteCapabilities, QuoteDto, QuoteSummaryDto } from "@forma/contracts/quote";
 import { getCustomerSession } from "../auth/session";
-import { getQuote, listQuotes } from "./api";
+import { getQuote, getQuoteCapabilities, listQuotes } from "./api";
 
 /**
  * The page-facing reads for the quote surface.
@@ -58,4 +58,34 @@ export async function getMyQuote(id: string): Promise<MyQuote> {
   }
 
   return { status: "found", quote: result.data.quote };
+}
+
+export type QuoteCapabilitiesRead =
+  | { status: "ok"; capabilities: QuoteCapabilities }
+  | { status: "signed_out" }
+  | { status: "unavailable" };
+
+/**
+ * The menu the start form may offer.
+ *
+ * `signed_out` is not a failure: the page renders a sign-in invitation, because
+ * creating a quote needs the customer the owner is derived from. `unavailable`
+ * is a deployment gap (no capabilities document, or Medusa unreachable) and is
+ * said plainly rather than replaced by invented options.
+ */
+export async function getQuoteCapabilitiesForCustomer(): Promise<QuoteCapabilitiesRead> {
+  const session = await getCustomerSession();
+  if (!session) return { status: "signed_out" };
+
+  const result = await getQuoteCapabilities(session.token);
+  if (!result.ok) {
+    if (result.failure.status !== 401) {
+      console.warn(`[quotes] Capabilities read failed (${result.failure.status}).`);
+    }
+    return result.failure.status === 401
+      ? { status: "signed_out" }
+      : { status: "unavailable" };
+  }
+
+  return { status: "ok", capabilities: result.data };
 }
