@@ -10,6 +10,7 @@
  */
 
 import type { HttpTypes } from "@medusajs/types";
+import { fromMedusaAmount } from "@forma/contracts/money";
 import { z } from "zod";
 
 /** Romania-only launch. An EU region is a later, deliberate change. */
@@ -183,10 +184,11 @@ export function summarizeShippingOptions(
     if (!name || name.length > 80) continue;
 
     const amount = option.amount;
-    if (typeof amount !== "number" || !Number.isInteger(amount) || amount < 0) continue;
+    if (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0) continue;
 
     seen.add(option.id);
-    summaries.push({ id: option.id, name, amount });
+    // Medusa answers major units (25.00); the page and the VAT row are bani.
+    summaries.push({ id: option.id, name, amount: fromMedusaAmount(amount) });
   }
 
   return summaries

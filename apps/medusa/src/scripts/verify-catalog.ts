@@ -4,6 +4,7 @@ import { ContainerRegistrationKeys, ProductStatus } from "@medusajs/framework/ut
 import catalogData from "../data/catalog.json"
 import categoriesData from "../data/categories.json"
 import collectionsData from "../data/collections.json"
+import { toMedusaAmount } from "@forma/contracts/money"
 import { validateSeedData } from "../data/schema"
 
 const failures: string[] = []
@@ -146,8 +147,8 @@ export default async function verifyCatalog({ container }: ExecArgs) {
           `${expectedVariant.sku}: expected one RON price, found ${ronPrices.length}`,
         )
         check(
-          ronPrices[0]?.amount === expectedVariant.price_ron_minor,
-          `${expectedVariant.sku}: price ${ronPrices[0]?.amount}, expected ${expectedVariant.price_ron_minor}`,
+          ronPrices[0]?.amount === toMedusaAmount(expectedVariant.price_ron_minor),
+          `${expectedVariant.sku}: price ${ronPrices[0]?.amount}, expected ${toMedusaAmount(expectedVariant.price_ron_minor)}`,
         )
       }
     }
@@ -293,9 +294,9 @@ export default async function verifyCatalog({ container }: ExecArgs) {
   const shippingPrices = shippingOption?.price_set_link?.price_set?.prices ?? []
   check(
     shippingPrices.some(
-      (price) => price?.currency_code === "ron" && price?.amount === 2500,
+      (price) => price?.currency_code === "ron" && price?.amount === 25,
     ),
-    "shipping option is not 2500 RON",
+    "shipping option is not 25.00 RON",
   )
 
   // --- Inventory -----------------------------------------------------------

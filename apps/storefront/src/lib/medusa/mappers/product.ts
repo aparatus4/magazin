@@ -1,4 +1,5 @@
 import type { HttpTypes } from "@medusajs/types";
+import { fromMedusaAmount } from "@forma/contracts/money";
 import { ProductMetaV1Schema, type ProductMetaV1 } from "@forma/contracts/product";
 
 export interface CatalogVariant {
@@ -63,7 +64,12 @@ export function mapStoreProduct(
     id: variant.id,
     title: variant.title ?? null,
     sku: variant.sku ?? null,
-    priceMinor: variant.calculated_price?.calculated_amount ?? null,
+    // Medusa answers a major-unit amount (111.00); every component downstream
+    // formats bani (`formatRon`). One boundary, here.
+    priceMinor:
+      typeof variant.calculated_price?.calculated_amount === "number"
+        ? fromMedusaAmount(variant.calculated_price.calculated_amount)
+        : null,
   }));
 
   const prices = variants
@@ -129,7 +135,8 @@ export function readLowestPriceMinor(
 ): number | null {
   const prices = (product.variants ?? [])
     .map((variant) => variant.calculated_price?.calculated_amount)
-    .filter((price): price is number => typeof price === "number");
+    .filter((price): price is number => typeof price === "number")
+    .map((amount) => fromMedusaAmount(amount));
 
   return prices.length ? Math.min(...prices) : null;
 }

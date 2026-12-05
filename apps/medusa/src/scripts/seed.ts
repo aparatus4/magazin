@@ -16,6 +16,7 @@ import {
   linkSalesChannelsToStockLocationWorkflow,
   updateRegionsWorkflow,
   updateProductsWorkflow,
+  updateShippingOptionsWorkflow,
   updateStoresWorkflow,
 } from "@medusajs/medusa/core-flows"
 
@@ -23,6 +24,7 @@ import catalogData from "../data/catalog.json"
 import categoriesData from "../data/categories.json"
 import collectionsData from "../data/collections.json"
 import { validateSeedData } from "../data/schema"
+import { toMedusaAmount } from "@forma/contracts/money"
 import {
   COMMISSION_CHARGE_MINIMUM_MINOR,
   COMMISSION_CHARGE_PRODUCT_HANDLE,
@@ -56,7 +58,12 @@ const STOCK_LOCATION_NAME = "FORMA Studio"
 const FULFILLMENT_SET_NAME = "FORMA Romania delivery"
 const SHIPPING_PROFILE_NAME = "FORMA default shipping profile"
 const SHIPPING_OPTION_NAME = "Standard delivery (Romania)"
-const SHIPPING_AMOUNT = 2500
+/**
+ * 25.00 RON. FORMA's own data is in bani; Medusa prices are major units, so the
+ * value is converted where it is written (PLAN.md §11 D-73). Seeding 2500 here
+ * made standard delivery 2,500 RON.
+ */
+const SHIPPING_AMOUNT_MINOR = 2500
 const PUBLISHABLE_KEY_TITLE = "FORMA Storefront"
 const ASSET_BASE_URL = (process.env.PUBLIC_ASSET_BASE_URL ?? "http://localhost:3000").replace(
   /\/+$/,
@@ -312,7 +319,7 @@ export default async function seedFormaData({ container }: ExecArgs) {
             description: "Tracked delivery within Romania (provisional rate).",
             code: "standard-ro",
           },
-          prices: [{ region_id: region.id, amount: SHIPPING_AMOUNT }],
+          prices: [{ region_id: region.id, amount: toMedusaAmount(SHIPPING_AMOUNT_MINOR) }],
           rules: [
             { attribute: "enabled_in_store", value: "true", operator: "eq" },
             { attribute: "is_return", value: "false", operator: "eq" },
@@ -552,7 +559,7 @@ export default async function seedFormaData({ container }: ExecArgs) {
             : {
                 prices: [
                   {
-                    amount: variant.price_ron_minor,
+                    amount: toMedusaAmount(variant.price_ron_minor),
                     currency_code: CURRENCY_CODE,
                   },
                 ],
@@ -642,7 +649,7 @@ export default async function seedFormaData({ container }: ExecArgs) {
                 allow_backorder: true,
                 prices: [
                   {
-                    amount: COMMISSION_CHARGE_MINIMUM_MINOR,
+                    amount: toMedusaAmount(COMMISSION_CHARGE_MINIMUM_MINOR),
                     currency_code: CURRENCY_CODE,
                   },
                 ],
@@ -717,7 +724,7 @@ export default async function seedFormaData({ container }: ExecArgs) {
                 allow_backorder: true,
                 prices: [
                   {
-                    amount: CUSTOM_PRINT_MINIMUM_MINOR,
+                    amount: toMedusaAmount(CUSTOM_PRINT_MINIMUM_MINOR),
                     currency_code: CURRENCY_CODE,
                   },
                 ],
@@ -775,6 +782,128 @@ export default async function seedFormaData({ container }: ExecArgs) {
         "FORMA seed: attached the shipping profile to the hidden custom-print product.",
       )
     }
+  }
+
+  // --- Price sync (PLAN.md §11 D-73) ---------------------------------------
+  //
+  // The unit boundary changed: a FORMA amount is bani, a Medusa price is a
+  // major-unit decimal. Products created before the fix still carry the bani
+  // number as lei — a 550.00 RON ring stored as 55,000.00 — and the create
+  // paths above never touch an existing row, so the corrected amount is
+  // written here. `verify:catalog` asserts the absolute amount per variant,
+  // which is what makes this pass part of the fix rather than a convenience.
+  //
+  // `updatePriceSets` treats the incoming list as the complete set for that
+  // price set (anything omitted is deleted), so every existing amount is sent
+  // back with its id and only the RON one is changed.
+  const expectedPriceMinor = new Map<string, number>()
+  for (const product of seed.products) {
+    for (const variant of product.variants) {
+      if (variant.price_ron_minor !== null) {
+        expectedPriceMinor.set(variant.sku, variant.price_ron_minor)
+      }
+    }
+  }
+  expectedPriceMinor.set(COMMISSION_CHARGE_VARIANT_SKU, COMMISSION_CHARGE_MINIMUM_MINOR)
+  expectedPriceMinor.set(CUSTOM_PRINT_VARIANT_SKU, CUSTOM_PRINT_MINIMUM_MINOR)
+
+  type PriceRow = {
+    id: string
+    amount: number | string
+    currency_code: string
+    region_id?: string | null
+  }
+  const priceSetTargets: { label: string; priceSetId: string; expectedMinor: number; prices: PriceRow[] }[] = []
+
+  const { data: variantPriceRows } = await query.graph({
+    entity: "product_variant",
+    fields: [
+      "id",
+      "sku",
+      "price_set.id",
+      "price_set.prices.id",
+      "price_set.prices.amount",
+      "price_set.prices.currency_code",
+      "price_set.prices.region_id",
+    ],
+    filters: { sku: [...expectedPriceMinor.keys()] },
+  })
+  for (const row of variantPriceRows as {
+    sku?: string | null
+    price_set?: { id?: string; prices?: PriceRow[] } | null
+  }[]) {
+    const expectedMinor = row.sku ? expectedPriceMinor.get(row.sku) : undefined
+    if (!row.sku || expectedMinor === undefined || !row.price_set?.id) continue
+    priceSetTargets.push({
+      label: row.sku,
+      priceSetId: row.price_set.id,
+      expectedMinor,
+      prices: row.price_set.prices ?? [],
+    })
+  }
+
+  // The shipping option prices are not reachable through `price_set` in the
+  // query graph (the fulfilment module exposes them as `prices`), so they are
+  // updated through the fulfilment workflow instead.
+  const { data: shippingPriceRows } = await query.graph({
+    entity: "shipping_option",
+    fields: ["id", "name", "prices.id", "prices.amount", "prices.currency_code"],
+    filters: { name: SHIPPING_OPTION_NAME },
+  })
+  const expectedShippingAmount = toMedusaAmount(SHIPPING_AMOUNT_MINOR)
+  for (const row of shippingPriceRows as {
+    id: string
+    name?: string
+    prices?: { id: string; amount: number | string; currency_code?: string }[] | null
+  }[]) {
+    const ron =
+      (row.prices ?? []).find((price) => price.currency_code === CURRENCY_CODE) ??
+      (row.prices ?? [])[0]
+    if (!ron || Number(ron.amount) === expectedShippingAmount) continue
+
+    await updateShippingOptionsWorkflow(container).run({
+      input: [
+        {
+          id: row.id,
+          prices: [{ id: ron.id, amount: expectedShippingAmount }],
+        },
+      ],
+    })
+    logger.info(
+      `FORMA seed: repriced ${row.name ?? "shipping option"} to ${expectedShippingAmount} ${CURRENCY_CODE.toUpperCase()} (was ${Number(ron.amount)}).`,
+    )
+  }
+
+  let pricesUpdated = 0
+  for (const target of priceSetTargets) {
+    const expectedAmount = toMedusaAmount(target.expectedMinor)
+    const ron = target.prices.find((price) => price.currency_code === CURRENCY_CODE)
+    if (ron && Number(ron.amount) === expectedAmount) continue
+
+    const prices = target.prices.map((price) => ({
+      id: price.id,
+      amount: price.id === ron?.id ? expectedAmount : Number(price.amount),
+      currency_code: price.currency_code,
+      ...(price.region_id ? { region_id: price.region_id } : {}),
+    }))
+    if (!ron) {
+      prices.push({
+        id: "",
+        amount: expectedAmount,
+        currency_code: CURRENCY_CODE,
+      } as (typeof prices)[number])
+    }
+    await pricingService.updatePriceSets(target.priceSetId, {
+      // The empty id marks a new price; the whole list must be present.
+      prices: prices.map((price) => (price.id ? price : { ...price, id: undefined })),
+    })
+    pricesUpdated += 1
+    logger.info(
+      `FORMA seed: repriced ${target.label} to ${expectedAmount} ${CURRENCY_CODE.toUpperCase()} (was ${ron ? Number(ron.amount) : "unset"}).`,
+    )
+  }
+  if (pricesUpdated === 0) {
+    logger.info("FORMA seed: prices already carry the major-unit amount.")
   }
 
   // --- Inventory levels ----------------------------------------------------

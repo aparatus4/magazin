@@ -21,7 +21,8 @@ const EXPECTATION = {
 function line(overrides: Partial<QuoteOrderLine> = {}): QuoteOrderLine {
   return {
     id: "item_1",
-    unit_price: 26_000,
+    // Medusa carries the major-unit amount for 26,000 bani.
+    unit_price: 260,
     quantity: 2,
     metadata: { quote_id: "quote_1", accepted_spec_revision: 3 },
     ...overrides,
@@ -69,10 +70,18 @@ describe("evaluateQuoteOrderClaim", () => {
     ).toEqual({ ok: false, code: "QUOTE_LINE_PRICE_MISMATCH", line_id: "item_1" })
   })
 
+  it("refuses the price written in bani — the 100× defect", () => {
+    // What the old conversion did: it stored the snapshot's 26,000 bani as a
+    // 26,000.00 RON line. The claim must refuse that, not celebrate it.
+    expect(
+      evaluateQuoteOrderClaim(EXPECTATION, [line({ unit_price: 26_000 })]),
+    ).toEqual({ ok: false, code: "QUOTE_LINE_PRICE_MISMATCH", line_id: "item_1" })
+  })
+
   it("refuses a stale revision before it looks at the price", () => {
     expect(
       evaluateQuoteOrderClaim(EXPECTATION, [
-        line({ unit_price: 26_000, metadata: { quote_id: "quote_1", accepted_spec_revision: 2 } }),
+        line({ unit_price: 260, metadata: { quote_id: "quote_1", accepted_spec_revision: 2 } }),
       ]),
     ).toEqual({
       ok: false,

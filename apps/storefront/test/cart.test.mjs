@@ -28,9 +28,10 @@ const line = (overrides = {}) => ({
   variant_title: "Porcelain",
   thumbnail: null,
   quantity: 2,
-  unit_price: 42000,
-  total: 84000,
-  subtotal: 69421,
+  // Medusa amounts are major units (420.00 RON); the summary is bani.
+  unit_price: 420,
+  total: 840,
+  subtotal: 694.21,
   ...overrides,
 });
 
@@ -216,13 +217,13 @@ test("stored totals must agree with the lines", () => {
   assert.ok(
     !violations(
       cartWithLine(
-        { unit_price: 75500, total: 75500, subtotal: 62396.694214876035 },
+        { unit_price: 755, total: 755, subtotal: 623.96694214876035 },
         {
-          item_total: 75500,
-          item_subtotal: 62396.694214876035,
-          subtotal: 62396.694214876035,
-          tax_total: 13103.305785123966,
-          total: 75500,
+          item_total: 755,
+          item_subtotal: 623.96694214876035,
+          subtotal: 623.96694214876035,
+          tax_total: 131.03305785123966,
+          total: 755,
         },
       ),
     ).includes("invalid_totals"),
@@ -238,10 +239,10 @@ test("stored totals must agree with the lines", () => {
   );
 
   const withShipping = cartWithLine({}, {
-    shipping_total: 2500,
-    shipping_subtotal: 2066,
-    subtotal: 69421 + 2066,
-    total: 84000 + 2500,
+    shipping_total: 25,
+    shipping_subtotal: 20.66,
+    subtotal: 694.21 + 20.66,
+    total: 840 + 25,
   });
   assert.deepEqual(violations(withShipping), []);
 });
@@ -252,10 +253,10 @@ test("basket-wide caps are enforced", () => {
   );
   const oversized = cart({
     items: lines,
-    item_total: 6 * MAX_LINE_QUANTITY * 42000,
-    item_subtotal: 6 * MAX_LINE_QUANTITY * 69421,
-    subtotal: 6 * MAX_LINE_QUANTITY * 69421,
-    total: 6 * MAX_LINE_QUANTITY * 42000,
+    item_total: 6 * MAX_LINE_QUANTITY * 420,
+    item_subtotal: 6 * MAX_LINE_QUANTITY * 694.21,
+    subtotal: 6 * MAX_LINE_QUANTITY * 694.21,
+    total: 6 * MAX_LINE_QUANTITY * 420,
   });
 
   assert.ok(

@@ -7,6 +7,8 @@
  * here lets `node --test` exercise the guard without a live backend.
  */
 
+import { fromMedusaAmount } from "@forma/contracts/money"
+
 /** Opaque Medusa cart id. `HttpOnly`, so the browser can never read or edit it. */
 export const CART_COOKIE_NAME = "forma_cart";
 export const CART_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
@@ -368,8 +370,10 @@ export function summarizeCart(cart: CartLike): CartSummary | null {
       handle: line.product_handle ?? null,
       thumbnail: line.thumbnail ?? null,
       quantity: line.quantity as number,
-      unitPrice: line.unit_price,
-      lineTotal: total,
+      // Medusa carries major-unit amounts; the summary and every formatter are
+      // bani. The guard above already ran on Medusa's own numbers.
+      unitPrice: fromMedusaAmount(line.unit_price),
+      lineTotal: fromMedusaAmount(total),
     });
   }
 
@@ -378,7 +382,14 @@ export function summarizeCart(cart: CartLike): CartSummary | null {
     currencyCode: "RON",
     itemCount: lines.reduce((sum, line) => sum + line.quantity, 0),
     lines,
-    totals: { itemTotal, itemSubtotal, taxTotal, discountTotal, shippingTotal, total },
+    totals: {
+      itemTotal: fromMedusaAmount(itemTotal),
+      itemSubtotal: fromMedusaAmount(itemSubtotal),
+      taxTotal: fromMedusaAmount(taxTotal),
+      discountTotal: fromMedusaAmount(discountTotal),
+      shippingTotal: fromMedusaAmount(shippingTotal),
+      total: fromMedusaAmount(total),
+    },
   };
 }
 

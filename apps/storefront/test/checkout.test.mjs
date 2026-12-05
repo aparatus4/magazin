@@ -106,14 +106,15 @@ test("toMedusaAddress maps to the Store API shape with no client ids", () => {
 const option = (overrides = {}) => ({
   id: "so_01HXFLATRATE000000000",
   name: "Standard delivery",
-  amount: 2500,
+  // Medusa answers major units; the summary is bani.
+  amount: 25,
   insufficient_inventory: false,
   ...overrides,
 });
 
-test("summarizeShippingOptions sorts by price and keeps integer RON amounts", () => {
+test("summarizeShippingOptions sorts by price and returns bani", () => {
   const summaries = summarizeShippingOptions([
-    option({ id: "so_01HXEXPRESS00000000", name: "Express", amount: 4500 }),
+    option({ id: "so_01HXEXPRESS00000000", name: "Express", amount: 45 }),
     option(),
     option({ id: "so_01HXPICKUP000000000", name: "Pickup", amount: 0 }),
   ]);
@@ -131,7 +132,7 @@ test("summarizeShippingOptions sorts by price and keeps integer RON amounts", ()
 test("summarizeShippingOptions drops unusable options", () => {
   const summaries = summarizeShippingOptions([
     option({ id: null }),
-    option({ id: "so_01HXBROKEN000000000", amount: 25.5 }),
+    option({ id: "so_01HXBROKEN000000000", amount: Number.NaN }),
     option({ id: "so_01HXNEGATIVE0000000", amount: -1 }),
     option({ id: "so_01HXOUTOFSTOCK00000", insufficient_inventory: true }),
     option({ id: "so_01HXNONAME000000000", name: "   " }),

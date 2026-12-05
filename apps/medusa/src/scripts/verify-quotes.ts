@@ -13,6 +13,7 @@ import {
 } from "@forma/contracts/quote"
 
 import { QUOTES_MODULE } from "../modules/quotes"
+import { fromMedusaAmount, toMedusaAmount } from "@forma/contracts/money"
 import { QUOTE_TRANSITION_GUARDS } from "../modules/quotes/service"
 import { clearQuoteCapabilitiesCache } from "../lib/quotes/capabilities"
 import { clearQuotePricingBookCache } from "../modules/quotes/pricing"
@@ -545,12 +546,20 @@ export default async function verifyQuotes({ container }: ExecArgs) {
     if (!converted.cart_id) throw new Error("no cart")
     const { data } = await (container.resolve(ContainerRegistrationKeys.QUERY) as any).graph({
       entity: "cart",
-      fields: ["id", "items.unit_price", "items.quantity", "items.metadata"],
+      fields: ["id", "item_total", "items.unit_price", "items.quantity", "items.metadata"],
       filters: { id: converted.cart_id },
     })
-    const item = data[0]?.items?.[0]
+    const item = data[0]?.items?.find((row: { metadata?: Record<string, unknown> }) => row.metadata?.quote_id === quoteId)
     if (!item) throw new Error("no line item")
-    if (item.unit_price !== PRICE.unit_minor) throw new Error(`unit ${item.unit_price}`)
+    // Absolute: the line is the accepted unit price in Medusa's major units,
+    // and the cart's item total reproduces the accepted total (unit × quantity
+    // plus the one-off setup line).
+    if (fromMedusaAmount(item.unit_price) !== PRICE.unit_minor) {
+      throw new Error(`unit ${fromMedusaAmount(item.unit_price)} bani, expected ${PRICE.unit_minor}`)
+    }
+    if (fromMedusaAmount(data[0].item_total) !== PRICE.total_minor) {
+      throw new Error(`item total ${fromMedusaAmount(data[0].item_total)}, expected ${PRICE.total_minor}`)
+    }
     if (item.metadata?.quote_id !== quoteId) throw new Error("metadata quote_id missing")
     if (item.metadata?.accepted_spec_revision !== 2) throw new Error("metadata revision wrong")
   })

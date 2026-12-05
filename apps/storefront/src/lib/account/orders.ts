@@ -1,5 +1,6 @@
 import "server-only";
 import type { HttpTypes } from "@medusajs/types";
+import { fromMedusaAmount } from "@forma/contracts/money";
 import { getMedusaClient } from "../medusa/sdk.server";
 import { customerAuthHeaders, type CustomerSession } from "../auth/session";
 import { ORDER_HISTORY_LIMIT, isAccountOrderId } from "../auth/policy";
@@ -81,6 +82,9 @@ export interface AccountOrderDetail extends AccountOrderSummary {
 const numberOrZero = (value: unknown): number =>
   typeof value === "number" && Number.isFinite(value) ? value : 0;
 
+/** Medusa answers major units; every page formats bani. */
+const moneyOrZero = (value: unknown): number => fromMedusaAmount(numberOrZero(value));
+
 const textOrNull = (value: unknown): string | null =>
   typeof value === "string" && value.length > 0 ? value : null;
 
@@ -96,7 +100,7 @@ function toSummary(order: HttpTypes.StoreOrder): AccountOrderSummary {
         ? order.created_at.toISOString()
         : String(order.created_at),
     currencyCode: order.currency_code,
-    total: numberOrZero(order.total),
+    total: moneyOrZero(order.total),
   };
 }
 
@@ -148,16 +152,16 @@ export async function getOrder(
     return {
       ...toSummary(order),
       email: textOrNull(order.email),
-      subtotal: numberOrZero(order.subtotal),
-      taxTotal: numberOrZero(order.tax_total),
-      shippingTotal: numberOrZero(order.shipping_total),
+      subtotal: moneyOrZero(order.subtotal),
+      taxTotal: moneyOrZero(order.tax_total),
+      shippingTotal: moneyOrZero(order.shipping_total),
       items: (order.items ?? []).map((item) => ({
         id: item.id,
         title: item.product_title ?? item.title,
         variantTitle: textOrNull(item.variant_title),
         quantity: numberOrZero(item.quantity),
-        unitPrice: numberOrZero(item.unit_price),
-        total: numberOrZero(item.total),
+        unitPrice: moneyOrZero(item.unit_price),
+        total: moneyOrZero(item.total),
         thumbnail: textOrNull(item.thumbnail),
         handle: textOrNull(item.product_handle),
       })),

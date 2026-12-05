@@ -12,6 +12,7 @@ import {
 } from "@medusajs/medusa/core-flows"
 
 import type { QuotePriceSnapshot } from "@forma/contracts/quote"
+import { fromMedusaAmount, toMedusaAmount } from "@forma/contracts/money"
 
 import {
   createQuoteCartLink,
@@ -250,6 +251,18 @@ export async function buildQuoteCheckout(
       },
     })
 
+    // The per-order setup fee (and, when it applies, the minimum top-up) has no
+    // place inside a per-piece unit price — the owner's own formula is
+    // `total = setup + unit × quantity` — so it is one second line, and the
+    // cart's item total then reproduces the accepted total exactly. It carries
+    // no `quote_id`: the claim at `order.placed` is about the priced line, and a
+    // second claiming line is refused as ambiguous.
+    const adjustmentMinor =
+      snapshot.total_minor - snapshot.unit_minor * snapshot.quantity
+    if (!Number.isInteger(adjustmentMinor) || adjustmentMinor < 0) {
+      conflict("PRICE_DRIFT")
+    }
+
     await addToCartWorkflow(container).run({
       input: {
         cart_id: cart.id,
@@ -258,8 +271,11 @@ export async function buildQuoteCheckout(
             variant_id: variant.id,
             quantity: snapshot.quantity,
             // The accepted snapshot is the only price authority; a request
-            // body never carries a unit price (§9.7 item 2575).
-            unit_price: snapshot.unit_minor,
+            // body never carries a unit price (§9.7 item 2575). The snapshot is
+            // bani and Medusa stores major units, so it crosses the one RON
+            // boundary here — writing `snapshot.unit_minor` straight in turned a
+            // 61.00 RON line into 6,100.00 RON and an 860,000 bani PaymentIntent.
+            unit_price: toMedusaAmount(snapshot.unit_minor),
             is_tax_inclusive: true,
             requires_shipping: true,
             // Only these two facts: the order link is resolved through the
@@ -269,9 +285,78 @@ export async function buildQuoteCheckout(
               accepted_spec_revision: quote.spec_revision,
             },
           },
+          ...(adjustmentMinor > 0
+            ? [
+                {
+                  variant_id: variant.id,
+                  quantity: 1,
+                  title: "Setup & minimum",
+                  subtitle: "One-off, charged once per order",
+                  unit_price: toMedusaAmount(adjustmentMinor),
+                  is_tax_inclusive: true,
+                  requires_shipping: false,
+                  metadata: {
+                    quote_adjustment_for: quote.id,
+                    accepted_spec_revision: quote.spec_revision,
+                  },
+                },
+              ]
+            : []),
         ],
       },
     })
+
+    // The write is checked, not assumed. This line is where the 100× defect
+    // lived, and `verify:quote-checkout` could not see it because it compared
+    // amounts to each other: the proof is an absolute read-back of what Medusa
+    // actually stored, in bani, against the snapshot.
+    const { data: writtenCarts } = await query.graph({
+      entity: "cart",
+      fields: [
+        "id",
+        "item_total",
+        "items.id",
+        "items.unit_price",
+        "items.quantity",
+        "items.metadata",
+      ],
+      filters: { id: cart.id },
+    })
+    const written = writtenCarts[0] as
+      | { item_total?: number | string | null; items?: unknown[] }
+      | undefined
+    const writtenItems = (written?.items ?? []) as {
+      unit_price?: number | string | null
+      quantity?: number | null
+      metadata?: Record<string, unknown> | null
+    }[]
+    const writtenLine = writtenItems.find(
+      (item) => item.metadata?.quote_id === quote.id,
+    )
+    const writtenUnitMinor =
+      writtenLine?.unit_price === null || writtenLine?.unit_price === undefined
+        ? null
+        : fromMedusaAmount(writtenLine.unit_price)
+    const writtenItemTotalMinor =
+      written?.item_total === null || written?.item_total === undefined
+        ? null
+        : fromMedusaAmount(written.item_total)
+    if (
+      writtenUnitMinor !== snapshot.unit_minor ||
+      writtenLine?.quantity !== snapshot.quantity ||
+      writtenItemTotalMinor !== snapshot.total_minor
+    ) {
+      container.resolve(ContainerRegistrationKeys.LOGGER).error(
+        `QUOTE_CART_PRICE_MISMATCH quote_id=${quote.id} ` +
+          `expected_unit_minor=${snapshot.unit_minor} ` +
+          `stored_unit_price=${String(writtenLine?.unit_price)} ` +
+          `expected_quantity=${snapshot.quantity} ` +
+          `stored_quantity=${String(writtenLine?.quantity)} ` +
+          `expected_item_total_minor=${snapshot.total_minor} ` +
+          `stored_item_total=${String(written?.item_total)}`,
+      )
+      conflict("CART_PRICE_MISMATCH")
+    }
 
     await createQuoteCartLink(container, quote.id, cart.id)
 

@@ -13,6 +13,8 @@
  * testing without a database.
  */
 
+import { fromMedusaAmount } from "@forma/contracts/money"
+
 export type QuoteOrderLine = {
   id: string
   unit_price: number | null
@@ -77,7 +79,11 @@ export function evaluateQuoteOrderClaim(
   if (claim.revision !== expectation.spec_revision) {
     return { ok: false, code: "QUOTE_LINE_REVISION_MISMATCH", line_id: line.id }
   }
-  if (line.unit_price !== expectation.unit_minor) {
+  if (line.unit_price === null) {
+    return { ok: false, code: "QUOTE_LINE_PRICE_MISMATCH", line_id: line.id }
+  }
+  // The line carries Medusa's major-unit amount; the expectation is bani.
+  if (fromMedusaAmount(line.unit_price) !== expectation.unit_minor) {
     return { ok: false, code: "QUOTE_LINE_PRICE_MISMATCH", line_id: line.id }
   }
   return { ok: true, line_id: line.id }

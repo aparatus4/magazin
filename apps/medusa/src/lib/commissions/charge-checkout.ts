@@ -13,6 +13,7 @@ import {
   type CommissionPriceSnapshot,
   type CommissionStatus,
 } from "@forma/contracts/commission"
+import { fromMedusaAmount, toMedusaAmount } from "@forma/contracts/money"
 
 import { COMMISSIONS_MODULE } from "../../modules/commissions"
 import { hasMatchingCustomerLink } from "./customer-link"
@@ -199,7 +200,10 @@ async function balanceAmount(
     if (!charge.payment_collection_id) continue
     const truth = await readPaymentTruth(container, charge.payment_collection_id)
     if (!truth) conflict("DEPOSIT_NOT_CAPTURED")
-    netCaptured += truth.totals.captured_amount - truth.totals.refunded_amount
+    // Medusa's collection totals are major units; the approved split is bani.
+    netCaptured += fromMedusaAmount(
+      truth.totals.captured_amount - truth.totals.refunded_amount
+    )
   }
   const remaining = snapshot.total_minor - netCaptured
   // Any disagreement with the approved split — an un-captured or refunded
@@ -352,8 +356,9 @@ async function buildCheckout(
           variant_id: variant.id,
           quantity: 1,
           // Medusa's sanctioned custom item pricing: the server-computed
-          // charge amount is the line item's real unit price.
-          unit_price: amountMinor,
+          // charge amount is the line item's real unit price — converted at the
+          // ONE RON boundary (`amountMinor` is bani, Medusa stores lei).
+          unit_price: toMedusaAmount(amountMinor),
           // The region's prices are tax-inclusive; without this the 21% VAT
           // would be added on top of the charge instead of inside it.
           is_tax_inclusive: true,

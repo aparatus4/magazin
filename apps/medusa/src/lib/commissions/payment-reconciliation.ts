@@ -3,6 +3,7 @@ import {
   ContainerRegistrationKeys,
   MedusaError,
 } from "@medusajs/framework/utils"
+import { fromMedusaAmount } from "@forma/contracts/money"
 
 import type {
   CommissionActor,
@@ -190,24 +191,24 @@ export async function resolveCollectionByCharge(
  * ------------------------------------------------------------------------- */
 
 /**
- * Medusa stores every amount in the currency's minor units, and the guard
- * below only ever compares amounts of the *same* currency code, so the
- * exponent normalization is: parse to a number, then require an integral
- * count of minor units. A non-integral or non-finite value is treated as an
- * amount mismatch, never as a pass.
+ * A Medusa amount is a major-unit decimal, and every FORMA row it is compared
+ * to (`charge.amount_minor`, a snapshot's `total_minor`) is bani. This was
+ * written the other way round — "Medusa stores every amount in the currency's
+ * minor units" — which was true only while the writes were also wrong, so the
+ * capture guard agreed with a 100× charge. One direction, always.
  */
 export function normalizeMinorUnits(
   value: number | string,
   field: string
 ): number {
-  const amount = typeof value === "string" ? Number(value) : value
-  if (!Number.isFinite(amount)) {
+  try {
+    return fromMedusaAmount(value)
+  } catch {
     throw new MedusaError(
       MedusaError.Types.INVALID_DATA,
       `Payment truth: ${field} is not a finite amount.`
     )
   }
-  return amount
 }
 
 export type CaptureGuardCode =

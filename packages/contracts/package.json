@@ -26,6 +26,11 @@
       "require": "./dist/quote.js",
       "import": "./dist/quote.js"
     },
+    "./money": {
+      "types": "./dist/money.d.ts",
+      "require": "./dist/money.js",
+      "import": "./dist/money.js"
+    },
     "./mesh-analysis": {
       "types": "./dist/mesh-analysis.d.ts",
       "require": "./dist/mesh-analysis.js",

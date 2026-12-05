@@ -5,6 +5,7 @@ import { ExecArgs } from "@medusajs/framework/types"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 
 import { QuotePriceSnapshotSchema, type QuotePriceSnapshot } from "@forma/contracts/quote"
+import { fromMedusaAmount, toMedusaAmount } from "@forma/contracts/money"
 
 import { QUOTES_MODULE } from "../modules/quotes"
 import { clearQuoteCapabilitiesCache } from "../lib/quotes/capabilities"
@@ -370,6 +371,8 @@ export default async function verifyQuoteCheckout({ container }: ExecArgs) {
   let quoteId = ""
   let cartId = ""
   let sessionId = ""
+  /** The cart's shipping total in bani, read back from Medusa. */
+  let checkoutShippingMinor = 0
 
   await check("an accepted quote becomes a payable cart", async () => {
     const created = await run(createQuoteWorkflow as any, {
@@ -416,8 +419,11 @@ export default async function verifyQuoteCheckout({ container }: ExecArgs) {
     sessionId = checkout.payment_session_id
 
     if (checkout.currency_code !== "ron") throw new Error(`currency ${checkout.currency_code}`)
-    if (checkout.amount <= PRICE.unit_minor) {
-      throw new Error(`amount ${checkout.amount} does not include the shipping method`)
+    // `checkout.amount` is Medusa's major-unit cart total (136.00 for a 111.00
+    // quote plus 25.00 shipping); the absolute assertions are made in bani
+    // below, after the cart is read back.
+    if (!Number.isFinite(checkout.amount) || checkout.amount <= 0) {
+      throw new Error(`amount ${checkout.amount} is not a positive total`)
     }
     if (!checkout.client_secret?.startsWith("pi_") || !checkout.client_secret.includes("_secret_")) {
       throw new Error("no Stripe PaymentIntent client secret")
@@ -426,7 +432,18 @@ export default async function verifyQuoteCheckout({ container }: ExecArgs) {
 
     const { data } = await (container.resolve(ContainerRegistrationKeys.QUERY) as any).graph({
       entity: "cart",
-      fields: ["id", "email", "shipping_address.city", "shipping_methods.id", "total"],
+      fields: [
+        "id",
+        "email",
+        "shipping_address.city",
+        "shipping_methods.id",
+        "total",
+        "item_total",
+        "shipping_total",
+        "items.unit_price",
+        "items.quantity",
+        "items.metadata",
+      ],
       filters: { id: cartId },
     })
     const cart = data[0]
@@ -434,6 +451,32 @@ export default async function verifyQuoteCheckout({ container }: ExecArgs) {
     if (cart.email !== `${owner}@example.test`) throw new Error("email not applied")
     if (cart.shipping_address?.city !== "Cluj-Napoca") throw new Error("address not applied")
     if (Number(cart.total) !== checkout.amount) throw new Error("amount is not the cart total")
+
+    // Absolute money, in bani. Every assertion here used to be relative
+    // (`amount <= unit_minor`, `total === cart.total`), which is exactly why a
+    // 100× unit error and a missing per-order setup fee both passed.
+    const items = (cart.items ?? []) as {
+      unit_price?: number | string | null
+      quantity?: number | null
+      metadata?: Record<string, unknown> | null
+    }[]
+    const priced = items.find((item) => item.metadata?.quote_id === quoteId)
+    if (!priced) throw new Error("no cart line claims the quote")
+    if (Number(priced.unit_price) !== toMedusaAmount(PRICE.unit_minor)) {
+      throw new Error(
+        `unit price ${priced.unit_price}, expected ${toMedusaAmount(PRICE.unit_minor)}`,
+      )
+    }
+    if (Number(priced.quantity) !== PRICE.quantity) {
+      throw new Error(`quantity ${priced.quantity}, expected ${PRICE.quantity}`)
+    }
+    if (fromMedusaAmount(cart.item_total) !== PRICE.total_minor) {
+      throw new Error(
+        `item total ${fromMedusaAmount(cart.item_total)} bani, expected ${PRICE.total_minor}`,
+      )
+    }
+    checkoutShippingMinor = fromMedusaAmount(cart.shipping_total)
+    if (checkoutShippingMinor <= 0) throw new Error("no shipping total on the cart")
 
     const collection = await knex("payment_session").where({ id: sessionId }).first()
     if (!collection) throw new Error("no payment session row")
@@ -500,6 +543,15 @@ export default async function verifyQuoteCheckout({ container }: ExecArgs) {
           `intent status ${confirmed.status}: ${confirmed.last_payment_error?.message ?? ""}`,
         )
       }
+      // Stripe counts in bani again. This is the number a customer's bank sees,
+      // so it is the one absolute assertion the old verifier lacked: an 86.00
+      // RON cart used to reach Stripe as 860000 because the bani snapshot was
+      // written into a major-unit amount.
+      const expectedStripeAmount = PRICE.total_minor + checkoutShippingMinor
+      if (confirmed.amount !== expectedStripeAmount) {
+        throw new Error(`intent amount ${confirmed.amount}, expected ${expectedStripeAmount}`)
+      }
+      if (confirmed.currency !== "ron") throw new Error(`intent currency ${confirmed.currency}`)
     })
 
     await check("completion places exactly one Medusa order", async () => {
@@ -508,7 +560,12 @@ export default async function verifyQuoteCheckout({ container }: ExecArgs) {
       orderId = first.order.id
       orderTotal = first.order.total
       if (first.order.currency_code !== "ron") throw new Error(`order currency ${first.order.currency_code}`)
-      if (orderTotal < PRICE.unit_minor) throw new Error(`order total ${orderTotal}`)
+      const expectedOrderMinor = PRICE.total_minor + checkoutShippingMinor
+      if (fromMedusaAmount(orderTotal) !== expectedOrderMinor) {
+        throw new Error(
+          `order total ${fromMedusaAmount(orderTotal)} bani, expected ${expectedOrderMinor}`,
+        )
+      }
 
       const links = await knex("quotes_quote_order_order").where({ quote_id: quoteId }).select("order_id")
       if (links.length !== 1) throw new Error(`${links.length} order links`)
