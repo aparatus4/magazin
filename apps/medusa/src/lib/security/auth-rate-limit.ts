@@ -66,13 +66,25 @@ const AUTH_BUCKET_PATTERNS: ReadonlyArray<{
   pattern: RegExp
   bucket: AuthRateBucket
 }> = [
-  { pattern: /^\/auth\/user\/emailpass$/, bucket: "auth:login-user" },
-  { pattern: /^\/auth\/customer\/emailpass$/, bucket: "auth:login-customer" },
-  { pattern: /^\/auth\/user\/emailpass\/register$/, bucket: "auth:register-user" },
-  { pattern: /^\/auth\/customer\/emailpass\/register$/, bucket: "auth:register-customer" },
+  // Provider-qualified credential routes first. Medusa 2.23 registers
+  // `/auth/:actor_type/:auth_provider/{register,reset-password,update}`, so the
+  // real paths carry the provider — `/auth/customer/emailpass/reset-password`,
+  // not `/auth/customer/reset-password` (a path no route serves). The reset
+  // request takes `{ identifier }`, and it is the one unauthenticated endpoint
+  // that generates a token and sends mail.
+  { pattern: /^\/auth\/user\/[^/]+\/register$/, bucket: "auth:register-user" },
+  { pattern: /^\/auth\/customer\/[^/]+\/register$/, bucket: "auth:register-customer" },
+  { pattern: /^\/auth\/(?:user|customer)\/[^/]+\/reset-password$/, bucket: "auth:reset" },
+  // `update` is token-guarded rather than authenticated, so a leaked or guessed
+  // token is spent here; it shares the reset budget.
+  { pattern: /^\/auth\/(?:user|customer)\/[^/]+\/update$/, bucket: "auth:reset" },
+  // Legacy provider-less forms kept for the storefront's own sign-in action.
   { pattern: /^\/auth\/user\/register$/, bucket: "auth:register-user" },
   { pattern: /^\/auth\/customer\/register$/, bucket: "auth:register-customer" },
-  { pattern: /^\/auth\/(?:user|customer)\/reset-password$/, bucket: "auth:reset" },
+  // The bare provider root is the login. `/auth/<actor>/providers` is a GET that
+  // lists providers and is not a credential surface.
+  { pattern: /^\/auth\/user\/(?!providers$)[^/]+$/, bucket: "auth:login-user" },
+  { pattern: /^\/auth\/customer\/(?!providers$)[^/]+$/, bucket: "auth:login-customer" },
 ]
 
 /** The bucket for a credential path, or null for every other `/auth/*` route. */
@@ -99,13 +111,19 @@ type HardenedRequest = MedusaRequest & {
   ip?: string
   originalUrl?: string
   body?: unknown
+  headers?: Record<string, string | string[] | undefined>
 }
 
 function submittedEmail(req: HardenedRequest): string | null {
   const body = req.body
   if (!body || typeof body !== "object") return null
-  const email = (body as { email?: unknown }).email
-  return typeof email === "string" && email.trim().length > 0 ? email : null
+  // `email` is the emailpass login/register field; `identifier` is what the
+  // reset request carries, and it is the identity that gets mailed a token.
+  const record = body as { email?: unknown; identifier?: unknown }
+  for (const value of [record.email, record.identifier]) {
+    if (typeof value === "string" && value.trim().length > 0) return value
+  }
+  return null
 }
 
 /**
@@ -142,7 +160,19 @@ export async function authRateLimitGuard(
     })
   }
 
-  const address = typeof req.ip === "string" && req.ip.length > 0 ? req.ip : null
+  // The address the guard keys on. `req.ip` is the *last* X-Forwarded-For hop,
+  // and behind Cloudflare → Caddy that is the Cloudflare edge, so every visitor
+  // of one edge would share a single 40-60/hour budget. `cf-connecting-ip` is
+  // written (and overwritten) by the edge and names the visitor; without it the
+  // request did not come through Cloudflare and `req.ip` is the peer Caddy saw.
+  const edge = req.headers?.["cf-connecting-ip"]
+  const forwarded = Array.isArray(edge) ? edge[0] : edge
+  const address =
+    typeof forwarded === "string" && forwarded.trim().length > 0 && forwarded.trim().length <= 64
+      ? forwarded.trim()
+      : typeof req.ip === "string" && req.ip.length > 0
+        ? req.ip
+        : null
   if (address) {
     requests.push({
       key: `${bucket}|ip:${clientAddressKey(address)}`,

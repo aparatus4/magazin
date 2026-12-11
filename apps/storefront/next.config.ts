@@ -92,6 +92,13 @@ const nextConfig: NextConfig = {
     // says `noindex` on every response, which is what Google honours even for a
     // page it found through a link. `robots.txt` carries the same decision; the
     // header covers the URLs a crawler reaches without reading it.
+    //
+    // Both halves are decided at **build** time: Next writes these rules into
+    // routes-manifest.json and `next start` serves them from there, so a runtime
+    // env change cannot weaken or strengthen them. That is why the value is a
+    // compose build arg (and declared in Dockerfile.storefront) rather than an
+    // `environment:` entry — and it is the property that keeps the header and
+    // robots.txt from ever disagreeing, which a split would allow.
     const indexable = (process.env.SITE_INDEXABLE ?? "").trim().toLowerCase() === "true";
 
     return [

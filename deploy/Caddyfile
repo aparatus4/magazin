@@ -21,13 +21,16 @@
 	# second value to every asset, so Cloudflare bypassed the edge cache for the
 	# whole JS bundle (cf-cache-status: BYPASS). The proxy shapes transport, not
 	# cache policy.
-	reverse_proxy storefront:3000
+	reverse_proxy storefront:3000 {
+		header_up X-Real-IP {remote_host}
+	}
 }
 
 {$API_HOST} {
 	encode zstd gzip
 	# Webhooks are Stripe's POSTs; never buffer or retry them here.
 	reverse_proxy medusa:9000 {
+		header_up X-Real-IP {remote_host}
 		flush_interval -1
 		transport http {
 			read_timeout 120s

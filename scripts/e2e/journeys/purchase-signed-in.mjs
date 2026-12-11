@@ -57,7 +57,7 @@ async function signInOrRegister() {
   await settle(page);
 }
 
-await check(
+const signedIn = await check(
   "the customer is signed in (not a guest run wearing a session)",
   async () => {
     await signInOrRegister();
@@ -73,6 +73,17 @@ await check(
   },
   150_000,
 );
+
+if (!signedIn) {
+  // Every check below asserts a signed-in customer, and on a guest run those same
+  // steps pass by design — that is the guest journey. Continuing would print PASS
+  // for exactly the regression this journey exists to catch, so stop with the one
+  // real failure.
+  console.log("\nABORT  the session was never established; the checks below would prove nothing");
+  suite.finish();
+  await suite.browser.close();
+  process.exit(1);
+}
 
 await check("adding to the bag lands on the bag, with the cart bound", async () => {
   await settle(page, PRODUCT);

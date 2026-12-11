@@ -17,8 +17,19 @@ describe("auth rate limits", () => {
     expect(authBucketFor("/auth/customer/emailpass/register")).toBe("auth:register-customer")
     expect(authBucketFor("/auth/user/register")).toBe("auth:register-user")
     expect(authBucketFor("/auth/customer/register")).toBe("auth:register-customer")
-    expect(authBucketFor("/auth/user/reset-password")).toBe("auth:reset")
-    expect(authBucketFor("/auth/customer/reset-password")).toBe("auth:reset")
+    // Medusa 2.23 registers these under `:actor_type/:auth_provider`, so the
+    // provider is in the path. The provider-less form matched nothing on the wire
+    // and left the reset endpoint — the one that mints a token and sends mail —
+    // unthrottled.
+    expect(authBucketFor("/auth/user/emailpass/reset-password")).toBe("auth:reset")
+    expect(authBucketFor("/auth/customer/emailpass/reset-password")).toBe("auth:reset")
+    expect(authBucketFor("/auth/customer/emailpass/update")).toBe("auth:reset")
+    // Not a registered route (the provider is missing), but it still reaches the
+    // generic `/auth/:actor/:provider` handler as an unknown provider, so a
+    // bucket is harmless and an exclusion would be a second list to keep in sync.
+    expect(authBucketFor("/auth/user/reset-password")).toBe("auth:login-user")
+    // Providers other than emailpass take the same routes.
+    expect(authBucketFor("/auth/customer/google")).toBe("auth:login-customer")
   })
 
   it("matches the shapes Express actually serves", () => {
@@ -36,8 +47,11 @@ describe("auth rate limits", () => {
     expect(authBucketFor("/auth/token/refresh")).toBeNull()
     expect(authBucketFor("/auth")).toBeNull()
     expect(authBucketFor("/store/custom/commissions")).toBeNull()
-    // A path that merely starts with the word is not the endpoint.
-    expect(authBucketFor("/auth/user/emailpassXYZ")).toBeNull()
+    // The provider list is a GET, not a credential surface. Any other provider
+    // name is bucketed on purpose: Medusa serves `/auth/:actor/:provider`
+    // generically, so an unknown name reaches the same handler and costs a 400.
+    expect(authBucketFor("/auth/user/providers")).toBeNull()
+    expect(authBucketFor("/auth/user/emailpassXYZ")).toBe("auth:login-user")
   })
 
   it("keys the attempted identity without keeping the address", () => {

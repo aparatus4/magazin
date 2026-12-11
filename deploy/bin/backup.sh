@@ -55,9 +55,15 @@ info "dumping $POSTGRES_DB"
   || { rm -f "$out"; die "pg_dump failed"; }
 
 info "verifying the archive"
-# Two checks, because `--list` alone proves syntax, not content: a correctly
-# formed dump of the wrong or an empty database lists cleanly and would upload,
-# prune and satisfy doctor while the shop had no backup at all.
+# Two checks, because `--list` alone proves syntax, not content: a truncated or
+# corrupt archive fails to list and is deleted, and a dump of the *wrong*
+# database is caught by the expected tables and by the table count.
+#
+# Known limit, recorded rather than papered over: `pg_restore --list` emits a
+# TABLE DATA entry for every table whether or not it holds a row, so a freshly
+# migrated, zero-row database passes this floor. Emptiness is observable where it
+# actually matters — the live database, which `doctor` and the storefront's env
+# gate read — not inside the archive.
 if ! listing="$("${COMPOSE[@]}" exec -T postgres pg_restore --list < "$out")"; then
   rm -f "$out"
   die "dump failed verification and was deleted"
@@ -113,14 +119,20 @@ if (( upload )); then
   if (( prune_remote )); then
     info "pruning remote dumps older than ${BACKUP_KEEP_DAYS:-14} days"
     cutoff="$(date -u -d "-${BACKUP_KEEP_DAYS:-14} days" +%Y%m%d)"
-    docker run --rm \
+    # The listing is captured before it is filtered. `grep` exits 1 when nothing
+    # matches — a fresh bucket, or a night after everything was pruned — and with
+    # `set -e` + `pipefail` that killed the script mid-prune and reported
+    # "backup FAILED" for a dump that had already uploaded. A real `s3 ls`
+    # failure must still fail the run, so only grep's status is tolerated.
+    remote_listing="$(docker run --rm \
       -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY \
       -e AWS_DEFAULT_REGION="${BACKUP_R2_REGION:-auto}" \
       amazon/aws-cli:latest \
       --endpoint-url "$BACKUP_R2_ENDPOINT" \
-      s3 ls "s3://$BACKUP_R2_BUCKET/$REMOTE_PREFIX/" \
-    | awk '{print $4}' | grep -E '^forma-[0-9]{8}T' \
-    | while read -r key; do
+      s3 ls "s3://$BACKUP_R2_BUCKET/$REMOTE_PREFIX/")"
+    remote_keys="$(printf '%s\n' "$remote_listing" | awk '{print $4}' | grep -E '^forma-[0-9]{8}T' || true)"
+    while IFS= read -r key; do
+        [ -n "$key" ] || continue
         keydate="${key#forma-}"; keydate="${keydate%%T*}"
         if [[ "$keydate" < "$cutoff" ]]; then
           docker run --rm \
@@ -131,7 +143,7 @@ if (( upload )); then
             s3 rm "s3://$BACKUP_R2_BUCKET/$REMOTE_PREFIX/$key" --only-show-errors
           printf '  removed %s\n' "$key"
         fi
-      done
+      done <<< "$remote_keys"
   fi
 else
   info "no bucket configured — keeping the dump locally only"

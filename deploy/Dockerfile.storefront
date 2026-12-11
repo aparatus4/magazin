@@ -34,6 +34,11 @@ ARG NEXT_PUBLIC_TURNSTILE_SITE_KEY
 ARG MEDUSA_BACKEND_URL
 ARG MEDUSA_PUBLISHABLE_KEY
 ARG MEDUSA_SALES_CHANNEL_ID
+# Crawl policy. robots.txt is prerendered by this build and next.config's
+# header rules are written into routes-manifest at the same moment, so both
+# halves are decided here — an undeclared arg is silently dropped by Docker and
+# would leave the site permanently `Disallow: /` however deploy/.env is set.
+ARG SITE_INDEXABLE=false
 ENV NEXT_PUBLIC_MEDUSA_URL=$NEXT_PUBLIC_MEDUSA_URL \
     NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY=$NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY \
     NEXT_PUBLIC_SITE_URL=$NEXT_PUBLIC_SITE_URL \
@@ -43,6 +48,7 @@ ENV NEXT_PUBLIC_MEDUSA_URL=$NEXT_PUBLIC_MEDUSA_URL \
     MEDUSA_BACKEND_URL=$MEDUSA_BACKEND_URL \
     MEDUSA_PUBLISHABLE_KEY=$MEDUSA_PUBLISHABLE_KEY \
     MEDUSA_SALES_CHANNEL_ID=$MEDUSA_SALES_CHANNEL_ID \
+    SITE_INDEXABLE=$SITE_INDEXABLE \
     NEXT_TELEMETRY_DISABLED=1
 
 RUN pnpm --filter @forma/contracts build \

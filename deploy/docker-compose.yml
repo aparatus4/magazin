@@ -277,9 +277,10 @@ services:
       MEDUSA_PUBLISHABLE_KEY: ${MEDUSA_PUBLISHABLE_KEY:-}
       MEDUSA_SALES_CHANNEL_ID: ${MEDUSA_SALES_CHANNEL_ID:-}
       NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL}
-      # Runtime half of the crawl policy: next.config turns this into
-      # X-Robots-Tag: noindex on every response when it is not "true".
-      SITE_INDEXABLE: ${SITE_INDEXABLE:-false}
+      # SITE_INDEXABLE is deliberately not set here: it is a *build* argument
+      # (see the build block above), because robots.txt is prerendered and
+      # next.config's header rules are frozen into routes-manifest at the same
+      # moment. A runtime value would do nothing and read like a second switch.
       REVALIDATE_SECRET: ${REVALIDATE_SECRET:-}
       EUR_TO_RON_DISPLAY_RATE: ${EUR_TO_RON_DISPLAY_RATE:-}
       EUR_TO_RON_DISPLAY_RATE_DATE: ${EUR_TO_RON_DISPLAY_RATE_DATE:-}

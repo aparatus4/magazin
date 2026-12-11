@@ -499,7 +499,7 @@ export default defineMiddlewares({
       // the attempted email (ten an hour) and, loosely, by address — a studio or
       // a mobile carrier puts many people behind one IP, so the address budget
       // must never be the thing that locks a real user out.
-      matcher: /^\/auth\/(?:user|customer)\/(?:emailpass(?:\/register)?|register|reset-password)(?:\/+)?$/i,
+      matcher: /^\/auth\/(?:user|customer)\/(?!providers(?:\/|$))[^/]+(?:\/(?:register|reset-password|update))?(?:\/+)?$/i,
       methods: ["POST"],
       middlewares: [authRateLimitGuard],
     },

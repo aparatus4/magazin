@@ -127,12 +127,14 @@ test("a window resets once its interval has elapsed", () => {
   assert.equal(next.window.resetAt, 120_000);
 });
 
-test("clientAddress prefers Cloudflare's header, then the first forwarded hop, then the real ip", () => {
+test("clientAddress prefers Cloudflare's header, then the nearest forwarded hop, then the real ip", () => {
   // Cloudflare overwrites `cf-connecting-ip` at the edge, so it is the only
-  // address in the chain a visitor cannot choose — and the first XFF hop is
-  // whatever they sent, because both Cloudflare and Caddy append.
+  // address in the chain a visitor cannot choose. The *last* XFF hop is the one
+  // the nearest proxy appended; the first is whatever the client sent, so
+  // trusting it was a bypass that cost one header.
   assert.equal(clientAddress("1.2.3.4, 203.0.113.9", "10.0.0.1", "198.51.100.7"), "198.51.100.7");
-  assert.equal(clientAddress("203.0.113.9, 10.0.0.1", null), "203.0.113.9");
+  assert.equal(clientAddress("203.0.113.9, 10.0.0.1", null), "10.0.0.1");
+  assert.equal(clientAddress("6.6.6.6, 203.0.113.9", null), "203.0.113.9");
   assert.equal(clientAddress(" 203.0.113.9 ", "10.0.0.1"), "203.0.113.9");
   assert.equal(clientAddress(null, "10.0.0.1"), "10.0.0.1");
   assert.equal(clientAddress(null, null), null);
