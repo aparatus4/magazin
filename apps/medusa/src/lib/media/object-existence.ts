@@ -191,6 +191,13 @@ export const QUOTE_REQUIREMENTS: ObjectExistenceRequirements = {
   erased: new Set(["deleted", "expired", "abandoned"]),
 }
 
+/** The commission tuple, named so the prefix default has something to point at. */
+export const COMMISSION_REQUIREMENTS: ObjectExistenceRequirements = {
+  staging: STAGING_REQUIRED,
+  quarantine: QUARANTINE_REQUIRED,
+  erased: ERASED_STATES,
+}
+
 const asTime = (value: Date | string | null): number | null => {
   if (value === null) return null
   const time = value instanceof Date ? value.getTime() : new Date(value).getTime()
@@ -200,12 +207,18 @@ const asTime = (value: Date | string | null): number | null => {
 export function planObjectReconciliation(input: ObjectExistenceInput): ObjectExistenceReport {
   const prefix = input.prefix ?? COMMISSION_OBJECT_PREFIX
   const now = input.now.getTime()
-  // Module-specific lifecycle rules; commissions are the default so every
-  // existing caller keeps its behaviour.
-  const stagingRequired: ReadonlySet<string> = input.requirements?.staging ?? STAGING_REQUIRED
+  // Module-specific lifecycle rules. The default follows the *prefix*, not the
+  // caller: the two modules share the buckets but not their state tuples, so a
+  // caller that names `v1/quotes/` and forgets the rule set would otherwise
+  // demand nothing for an `accepted` quote row and certify an empty bucket as
+  // safe — the exact failure the gate exists to catch.
+  const requirements =
+    input.requirements ??
+    (prefix === QUOTE_OBJECT_PREFIX ? QUOTE_REQUIREMENTS : COMMISSION_REQUIREMENTS)
+  const stagingRequired: ReadonlySet<string> = requirements.staging ?? STAGING_REQUIRED
   const quarantineRequired: ReadonlySet<string> =
-    input.requirements?.quarantine ?? QUARANTINE_REQUIRED
-  const erasedStates: ReadonlySet<string> = input.requirements?.erased ?? ERASED_STATES
+    requirements.quarantine ?? QUARANTINE_REQUIRED
+  const erasedStates: ReadonlySet<string> = requirements.erased ?? ERASED_STATES
 
   const buckets: MediaBucket[] = ["staging", "quarantine"]
   const present: Record<MediaBucket, Set<string>> = {

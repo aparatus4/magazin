@@ -554,19 +554,24 @@ class CommissionsModuleService extends MedusaService({
   }
 
   /**
-   * One page of every asset row, for the object-existence reconciler (§9.6 item
-   * 2357). Ordered by id so a caller can page with `skip` without repeats, and
-   * capped so a script cannot pull the whole table into memory by accident.
+   * Every asset row, paged by keyset (`id > after_id`), for the restore gate.
+   *
+   * Keyset rather than skip/limit: the sweep can delete a row between two pages,
+   * and with an offset that shifts a live row past the window — the reconciler
+   * then reads an object whose row it skipped and calls it an orphan.
    */
   @InjectManager()
   async listAssetsForReconciliation(
-    input: { take?: number; skip?: number } = {},
+    input: { take?: number; after_id?: string } = {},
     @MedusaContext() context: Context<EntityManager> = {}
   ): Promise<CommissionAssetRow[]> {
     const take = Math.min(Math.max(input.take ?? 500, 1), 1000)
-    const skip = Math.max(input.skip ?? 0, 0)
     return await this.commissionAssetRepository_.find(
-      { orderBy: { id: "ASC" }, take, skip },
+      {
+        ...(input.after_id ? { where: { id: { $gt: input.after_id } } } : {}),
+        orderBy: { id: "ASC" },
+        take,
+      },
       context
     )
   }
@@ -1085,6 +1090,15 @@ class CommissionsModuleService extends MedusaService({
    * they wait for this transaction, and the verdict `assertDepositCaptured_` /
    * `assertAllChargesSettled_` reach is the verdict at commit time rather than
    * one from before a hold landed.
+   *
+   * Known limit: `FOR UPDATE` locks the rows that exist. A charge INSERT that
+   * commits while this transaction is open is invisible to the sum, so the
+   * "verdict at commit" holds for every charge that already existed and not for
+   * one created concurrently. `createCommissionCharge` is reached only through
+   * `runChargeCheckout`, whose policy requires `deposit_pending`/`balance_pending`,
+   * and the sum-guarded edges are not reachable from those states — so no
+   * production path exploits it. A direct caller could; closing that needs
+   * SERIALIZABLE or a commission-level lock in every writer.
    */
   private async lockChargePrecondition_(
     pre: TransitionGuard["pre"],
@@ -1101,11 +1115,15 @@ class CommissionsModuleService extends MedusaService({
 
     const manager = context.transactionManager as EntityManager
     // Knex-style binding; the table name is the DML model's own.
-    await manager
-      .getConnection()
-      .execute("select id from commission_charge where commission_id = ? for update", [
-        commissionId,
-      ])
+    //
+    // `manager.execute`, not `manager.getConnection().execute`: the latter runs
+    // on a pooled connection with no transaction context (MikroORM only applies
+    // `.transacting(ctx)` when the ctx is passed), so the row locks were released
+    // the moment the statement returned and the race this exists to close stayed
+    // open. `SqlEntityManager.execute` forwards the active transaction context.
+    await manager.execute("select id from commission_charge where commission_id = ? for update", [
+      commissionId,
+    ])
   }
 
   private async assertPrecondition_(
@@ -1356,6 +1374,12 @@ class CommissionsModuleService extends MedusaService({
     if (!input.actor.roles.some((role) => guard.roles!.includes(role))) {
       throw new MedusaError(MedusaError.Types.NOT_ALLOWED, "FORBIDDEN_ROLE")
     }
+    // `sculpting > proof_sent` is written here as well as through
+    // `transitionCommission_`, and its guard is charge-derived
+    // (`deposit_and_latest_proof`). Without the same lock a hold or dispute that
+    // commits between the read and the CAS still sends the proof on a disputed
+    // deposit.
+    await this.lockChargePrecondition_("deposit_and_latest_proof", current.id, context)
     await this.assertDepositCaptured_(current, context)
 
     const asset = await this.retrieveAssetOrThrow(input.asset_id, context)
@@ -2231,9 +2255,10 @@ class CommissionsModuleService extends MedusaService({
       const owner = (
         await this.retrieveCommissionOrThrow(input.commission_id, context)
       ).owner_customer_id
-      await manager
-        .getConnection()
-        .execute("select pg_advisory_xact_lock(hashtextextended(?, 0))", [owner])
+      // `manager.execute` keeps the advisory lock inside this transaction — see
+      // the note in `lockChargePrecondition_`; `getConnection().execute` would
+      // run it on a pooled connection and release the lock at statement end.
+      await manager.execute("select pg_advisory_xact_lock(hashtextextended(?, 0))", [owner])
       const usage = await this.ownerUploadUsage(
         { owner_customer_id: owner, since: quotaWindowStart(input.enforce_quota.now) },
         context

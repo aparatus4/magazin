@@ -409,20 +409,24 @@ export default async function verifyObjectExistence({ container, args }: ExecArg
 
     const readCommissionRows = async (): Promise<CommissionAssetRow[]> => {
       const rows: CommissionAssetRow[] = []
-      for (let skip = 0; ; skip += PAGE_SIZE) {
-        const page = await commissions.listAssetsForReconciliation({ take: PAGE_SIZE, skip })
+      let after: string | undefined
+      for (;;) {
+        const page = await commissions.listAssetsForReconciliation({ take: PAGE_SIZE, after_id: after })
         rows.push(...page)
         if (page.length < PAGE_SIZE) break
+        after = page[page.length - 1].id
       }
       return rows
     }
 
     const readQuoteRows = async (): Promise<QuoteAssetRow[]> => {
       const rows: QuoteAssetRow[] = []
-      for (let skip = 0; ; skip += PAGE_SIZE) {
-        const page = await quotes.listAssetsForReconciliation({ take: PAGE_SIZE, skip })
+      let after: string | undefined
+      for (;;) {
+        const page = await quotes.listAssetsForReconciliation({ take: PAGE_SIZE, after_id: after })
         rows.push(...page)
         if (page.length < PAGE_SIZE) break
+        after = page[page.length - 1].id
       }
       return rows
     }

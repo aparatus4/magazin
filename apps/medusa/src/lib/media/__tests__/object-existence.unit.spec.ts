@@ -335,4 +335,21 @@ describe("quote requirements (§9.7)", () => {
     expect(report.listed_objects).toBe(0)
     expect(report.orphans).toHaveLength(0)
   })
+
+  it("derives the rule set from the prefix when the caller omits it", () => {
+    // `requirements` is optional, and defaulting it to the commission tuple meant
+    // a caller that named the quote prefix and forgot the rules demanded nothing
+    // for an `accepted` row — a silent pass on an empty bucket. The default now
+    // follows the prefix, so the omission is no longer load-bearing.
+    const row = asset({ id: "q5", state: "accepted", quarantine_key: quoteKey("forgot") })
+
+    const forgot = plan([row], {}, { prefix: QUOTE_OBJECT_PREFIX })
+    expect(forgot.required_objects).toBe(1)
+    expect(forgot.safe).toBe(false)
+
+    const present = plan([row], { quarantine: listing(quoteKey("forgot")) }, {
+      prefix: QUOTE_OBJECT_PREFIX,
+    })
+    expect(present.safe).toBe(true)
+  })
 })

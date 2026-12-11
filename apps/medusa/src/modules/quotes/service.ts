@@ -191,7 +191,7 @@ export const QUOTE_TRANSITION_GUARDS: Record<string, TransitionGuard> = {
   "sent>accepted": { actors: ["customer"] },
   "sent>expired": { actors: ["system"] },
   "sent>cancelled": { actors: ["user"], roles: ["finance", "admin"] },
-  "accepted>converted": { actors: ["customer", "system"] },
+  "accepted>converted": { actors: ["customer"] },
   "accepted>cancelled": { actors: ["user"], roles: ["finance", "admin"] },
 }
 
@@ -352,13 +352,16 @@ class QuotesModuleService extends MedusaService({
    */
   @InjectManager()
   async listAssetsForReconciliation(
-    input: { take?: number; skip?: number } = {},
+    input: { take?: number; after_id?: string } = {},
     @MedusaContext() context: Context<EntityManager> = {},
   ): Promise<QuoteAssetRow[]> {
     const take = Math.min(Math.max(input.take ?? 500, 1), 1000)
-    const skip = Math.max(input.skip ?? 0, 0)
     return await this.quoteAssetRepository_.find(
-      { orderBy: { id: "ASC" }, take, skip },
+      {
+        ...(input.after_id ? { where: { id: { $gt: input.after_id } } } : {}),
+        orderBy: { id: "ASC" },
+        take,
+      },
       context,
     )
   }
@@ -1937,16 +1940,17 @@ class QuotesModuleService extends MedusaService({
   ): Promise<{ quote: QuoteRow; event: QuoteEventRow }> {
     const quote = await this.retrieveQuoteOrThrow(input.quote_id, context)
 
-    // The guard table allows this edge for `customer | system` only, but the
-    // service enforced neither — and this is the edge that publishes money: it
-    // turns an accepted price into a cart. A customer must own the quote (a
-    // foreign one answers the same 404 as a missing one, decided before any
-    // status comparison so it cannot be used as an oracle), and any other actor
-    // kind is refused outright rather than inheriting an unauthenticated convert.
-    if (input.actor.kind !== "customer" && input.actor.kind !== "system") {
+    // The guard table allows this edge for a customer only, and this is the edge
+    // that publishes money: it turns an accepted price into a cart. The actor
+    // must be that customer (a foreign one answers the same 404 as a missing
+    // one, decided before any status comparison so it cannot be used as an
+    // oracle). A `system` allowance is deliberately absent — no production
+    // caller converts as system, and granting it would let any internal actor
+    // convert a stranger's quote by id.
+    if (input.actor.kind !== "customer") {
       throw new MedusaError(MedusaError.Types.NOT_ALLOWED, "FORBIDDEN_ACTOR")
     }
-    if (input.actor.kind === "customer" && input.actor.id !== quote.owner_customer_id) {
+    if (input.actor.id !== quote.owner_customer_id) {
       notFound("QUOTE_NOT_FOUND")
     }
 
