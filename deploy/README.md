@@ -198,10 +198,28 @@ Two things that are **not** a restart:
 ## 6. Backups and the restore drill
 
 `forma backup` dumps Postgres in custom format, **verifies the archive with
-`pg_restore --list`**, writes a SHA-256 beside it, uploads both to R2 when a
-bucket is configured, and prunes local dumps after `BACKUP_KEEP_DAYS` (14).
-A dump that fails verification is deleted rather than uploaded, because an
-unverified backup is worse than none.
+`pg_restore --list`**, writes a SHA-256 beside it, uploads both to the configured
+S3-compatible bucket (R2, Supabase Storage, B2, MinIO — see the `BACKUP_R2_*` block
+in `.env.example`), and prunes dumps after `BACKUP_KEEP_DAYS` (30, locally and,
+with `--prune-remote`, off-box too). A dump that fails verification is deleted
+rather than uploaded, because an unverified backup is worse than none.
+
+**`forma doctor` fails while this is not working** — no bucket configured, a bucket
+that will not list, or a newest remote object older than 36 hours. That is
+deliberate: from cron's point of view an upload that silently stopped looks exactly
+like one that works. Verify the round trip by hand once (a backup you have never
+read back is a hope):
+
+```bash
+docker run --rm -v "$PWD/backups:/b" -e AWS_ACCESS_KEY_ID="$BACKUP_R2_ACCESS_KEY_ID" \
+  -e AWS_SECRET_ACCESS_KEY="$BACKUP_R2_SECRET_ACCESS_KEY" -e AWS_S3_ADDRESSING_STYLE=path \
+  amazon/aws-cli:latest --endpoint-url "$BACKUP_R2_ENDPOINT" \
+  s3 cp "s3://$BACKUP_R2_BUCKET/$BACKUP_R2_PREFIX/<stamp>.dump" /b/pulled.dump
+sha256sum backups/<stamp>.dump backups/pulled.dump     # must match
+```
+
+Restoring *from the bucket* is the same drill with one extra step — pull the dump
+with `s3 cp` as above, then `forma restore backups/pulled.dump`.
 
 What this does not cover, on purpose: object storage. R2 keeps the photographs;
 Postgres keeps the rows that point at them. That is why `verify:object-existence`

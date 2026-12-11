@@ -429,7 +429,9 @@ cmd_cron() {
   mkdir -p "$BACKUP_DIR"
   {
     printf '%s\n' "$current"
-    printf '15 3 * * * %s/bin/forma backup >> %s/cron.log 2>&1 %s\n' "$DEPLOY_DIR" "$BACKUP_DIR" "$mark"
+    # --prune-remote keeps the off-box copy inside BACKUP_KEEP_DAYS too; without it
+    # the remote bucket grows forever (small, but nobody ever goes back to delete it).
+    printf '15 3 * * * %s/bin/forma backup --prune-remote >> %s/cron.log 2>&1 %s\n' "$DEPLOY_DIR" "$BACKUP_DIR" "$mark"
     printf '0 8 * * * %s/bin/forma doctor >> %s/cron.log 2>&1 %s\n' "$DEPLOY_DIR" "$BACKUP_DIR" "$mark"
   } | crontab -
   ok "installed: nightly backup 03:15, doctor 08:00 (see $BACKUP_DIR/cron.log)"
