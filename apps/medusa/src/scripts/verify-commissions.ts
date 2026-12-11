@@ -2389,6 +2389,205 @@ export default async function verifyCommissions({ container }: ExecArgs) {
     }
   })
 
+  await check("a transition waits for a lock on its charge rows", async () => {
+    // The payment precondition is derived from `commission_charge` rows, while
+    // the status CAS covers only the commission row. Holding those rows must
+    // therefore block the edge: without the lock the transition reads the
+    // charges, commits while a hold/refund lands, and production starts on a
+    // disputed deposit (or goods ship with an open hold).
+    const fixture = await makeCancellable("lock_wait")
+    // The edge needs the deposit precondition to *pass* once the lock is free,
+    // so the commission is priced to the same split the charge claims.
+    const priced = await service.setCommissionPrice({
+      id: fixture.commission.id,
+      expected_aggregate_version: fixture.commission.aggregate_version,
+      snapshot: {
+        schema_version: 1 as const,
+        pricing_version: "verify-lock",
+        currency_code: CURRENCY,
+        total_minor: TOTAL,
+        deposit_minor: DEPOSIT,
+        balance_minor: BALANCE,
+      },
+      snapshot_sha256: snapshotSha256({
+        schema_version: 1 as const,
+        pricing_version: "verify-lock",
+        currency_code: CURRENCY,
+        total_minor: TOTAL,
+        deposit_minor: DEPOSIT,
+        balance_minor: BALANCE,
+      }),
+      actor: finance,
+    })
+    await service.attachChargePaymentCollection({
+      charge_id: fixture.charge.id,
+      payment_collection_id: "paycol_verify_lock",
+      payment_session_id: "payses_verify_lock",
+    })
+    await service.claimChargeCapture({
+      charge_id: fixture.charge.id,
+      payment_collection_id: "paycol_verify_lock",
+      payment_id: "pay_verify_lock",
+      amount_minor: DEPOSIT,
+      currency_code: CURRENCY,
+      payment_event_key: `verify:lock:${Date.now()}`,
+      actor: system,
+    })
+
+    let release!: () => void
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+
+    const holder = knex.transaction(async (trx: any) => {
+      await trx.raw("select id from commission_charge where commission_id = ? for update", [
+        fixture.commission.id,
+      ])
+      await held
+    })
+
+    // Give the holder a moment to actually acquire the lock.
+    await new Promise((resolve) => setTimeout(resolve, 150))
+
+    const transition = service.transitionCommission({
+      id: fixture.commission.id,
+      expected_status: "deposit_pending",
+      expected_aggregate_version: priced.aggregate_version,
+      to_status: "sculpting",
+      actor: system,
+    })
+
+    const first = await Promise.race([
+      transition.then(
+        () => "finished",
+        (error) => `failed: ${(error as Error).message}`
+      ),
+      new Promise((resolve) => setTimeout(() => resolve("blocked"), 1_000)),
+    ])
+
+    release()
+    await holder
+
+    const second =
+      first === "blocked"
+        ? await transition.then(
+            () => "finished",
+            (error) => `failed: ${(error as Error).message}`
+          )
+        : first
+
+    if (first !== "blocked") {
+      throw new Error(`the transition did not wait for the charge lock (${first})`)
+    }
+    if (second !== "finished") {
+      throw new Error(`the transition did not complete after the lock was released (${second})`)
+    }
+  })
+
+  await check("two concurrent worker results cannot both settle an asset", async () => {
+    // Two results can both read `processing`; only one CAS can match. Without a
+    // state predicate on the write, both commit and the last one wins — with a
+    // contradiction in the audit trail and one verdict silently overwriting the
+    // other.
+    const ownerId = `${OWNER_PREFIX}_race_${Date.now()}`
+    const customerActor = { kind: "customer" as const, id: ownerId, roles: [] as any[] }
+    const created = await service.createCommission({
+      owner_customer_id: ownerId,
+      subject_type: "person",
+      style_key: "classical",
+      size_key: "24cm",
+      finish_key: "sandstone",
+      consent_version: SOURCE_PHOTO_CONSENT.version,
+      actor: customerActor,
+    })
+
+    // Direct service creation skips the link the create workflow writes, and the
+    // upload path refuses an unlinked commission.
+    await createCommissionCustomerLink(container, created.id, ownerId)
+
+    const { result, errors } = await createUploadIntentWorkflow(container).run({
+      input: {
+        commission_id: created.id,
+        actor: customerActor,
+        request: {
+          role: "source_photo",
+          content_type: "image/png",
+          display_filename: "race.png",
+          claimed_byte_size: PHOTO.byteLength,
+        },
+        source_photo_consent: { consent_version: SOURCE_PHOTO_CONSENT.version },
+        marketing_consent: null,
+      },
+      throwOnError: false,
+    })
+    if (!result) throw new Error((errors?.[0]?.error as Error)?.message ?? "intent failed")
+
+    const row = await knex("commission_asset").select("*").where({ id: result.intent.asset_id }).first()
+    memoryStorage.simulateBrowserUpload({
+      key: row.staging_key,
+      body: PHOTO,
+      contentType: "image/png",
+      intentToken: result.intent.upload_token,
+      claimedByteSize: PHOTO.byteLength,
+    })
+    const { result: queued, errors: finalizeErrors } = await finalizeUploadWorkflow(
+      container
+    ).run({
+      input: {
+        commission_id: created.id,
+        asset_id: row.id,
+        actor: customerActor,
+        claim: { claimed_byte_size: PHOTO.byteLength, client_sha256_claim: PHOTO_SHA },
+      },
+      throwOnError: false,
+    })
+    if (!queued) {
+      throw new Error((finalizeErrors?.[0]?.error as Error)?.message ?? "finalize failed")
+    }
+
+    const settle = (outcome: "clean" | "rejected") =>
+      service.applyWorkerResult({
+        asset_id: row.id,
+        outcome,
+        reason_code: outcome === "clean" ? null : "E_RACE",
+        byte_size: PHOTO.byteLength,
+        sha256: PHOTO_SHA,
+        object_key: row.quarantine_key,
+        scanner_version: "verify-race",
+      })
+
+    // Force the race instead of hoping for one: hold the asset row so both calls
+    // pass their pre-read (`processing`) and then block on the write. Released,
+    // they run in sequence — and only a `state` predicate on the write keeps the
+    // second from overwriting the first.
+    let releaseRow!: () => void
+    const rowHeld = new Promise<void>((resolve) => {
+      releaseRow = resolve
+    })
+    const rowHolder = knex.transaction(async (trx: any) => {
+      await trx.raw("select id from commission_asset where id = ? for update", [row.id])
+      await rowHeld
+    })
+    await new Promise((resolve) => setTimeout(resolve, 150))
+
+    const resultsPromise = Promise.allSettled([settle("clean"), settle("rejected")])
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    releaseRow()
+    await rowHolder
+
+    const results = await resultsPromise
+    const settled = results.filter((entry) => entry.status === "fulfilled").length
+    const refused = results.filter((entry) => entry.status === "rejected").length
+    if (settled !== 1 || refused !== 1) {
+      throw new Error(`${settled} settled, ${refused} refused`)
+    }
+
+    const final = await knex("commission_asset").select("state").where({ id: row.id }).first()
+    if (!["available", "rejected"].includes(final.state)) {
+      throw new Error(`state ${final.state}`)
+    }
+  })
+
   await check("fixtures removed", async () => {
     clearInjectedMediaServices()
     injectMediaObjectReader(null)

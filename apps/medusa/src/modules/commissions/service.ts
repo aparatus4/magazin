@@ -861,6 +861,18 @@ class CommissionsModuleService extends MedusaService({
       )
     }
 
+    // Serialise the payment side of this edge before it is evaluated. The guard
+    // that decides `deposit_captured` / `all_charges_settled` reads
+    // `commission_charge` rows, while the status CAS below covers only the
+    // commission row — and the charge writers (`setChargeHold_`,
+    // `flagChargeMismatch_`, `applyChargeRefundState_`) never touch that row. A
+    // hold or dispute that committed between the read and the CAS was therefore
+    // invisible to both, so `deposit_pending > sculpting` could start production
+    // on a disputed deposit and `finishing > shipped` could ship with an open
+    // hold. Locking the charge rows makes those writers wait for this
+    // transaction, so the verdict read under the lock is the verdict at commit.
+    await this.lockChargePrecondition_(guard.pre, input.id, context)
+
     await this.assertPrecondition_(guard.pre, current, input, context)
 
     const nextVersion = input.expected_aggregate_version + 1
@@ -1058,6 +1070,37 @@ class CommissionsModuleService extends MedusaService({
         updated_at: new Date(),
       }
     )
+  }
+
+  /**
+   * `SELECT … FOR UPDATE` over the charge rows a payment precondition depends
+   * on, taken before that precondition is read.
+   *
+   * The lock is what closes the window: the charge writers update these rows, so
+   * they wait for this transaction, and the verdict `assertDepositCaptured_` /
+   * `assertAllChargesSettled_` reach is the verdict at commit time rather than
+   * one from before a hold landed.
+   */
+  private async lockChargePrecondition_(
+    pre: TransitionGuard["pre"],
+    commissionId: string,
+    context: Context<EntityManager>
+  ): Promise<void> {
+    if (
+      pre !== "deposit_captured" &&
+      pre !== "deposit_and_latest_proof" &&
+      pre !== "all_charges_settled"
+    ) {
+      return
+    }
+
+    const manager = context.transactionManager as EntityManager
+    // Knex-style binding; the table name is the DML model's own.
+    await manager
+      .getConnection()
+      .execute("select id from commission_charge where commission_id = ? for update", [
+        commissionId,
+      ])
   }
 
   private async assertPrecondition_(
@@ -2319,7 +2362,9 @@ class CommissionsModuleService extends MedusaService({
 
     // One writer, and only from `processing`. A result for an asset that already
     // reached a decision is a replay (same evidence) or a contradiction; writing
-    // it again would let a second, different verdict overwrite the first.
+    // it again would let a second, different verdict overwrite the first. The
+    // write itself is a CAS on `state` (below), so two results that both read
+    // `processing` cannot both commit.
     if (asset.state === "available" || asset.state === "rejected") {
       const sameOutcome =
         (asset.state === "available" && input.outcome === "clean") ||
@@ -2356,27 +2401,32 @@ class CommissionsModuleService extends MedusaService({
       if (asset.sha256 && asset.sha256 !== input.sha256) {
         conflict("WORKER_RESULT_HASH_MISMATCH")
       }
-      const [updated] = await this.commissionAssetRepository_.update(
-        [
-          {
-            entity: asset,
-            update: {
-              state: "available",
-              object_key: input.object_key,
-              byte_size: input.byte_size,
-              sha256: input.sha256,
-              // The derivative is private until a publish gate says otherwise
-              // (§9.6 item 2355, D-39). `public_derivative_key` stays null: it
-              // is publication state, not "a preview exists".
-              preview_key: input.preview_key ?? null,
-              virus_scan_state: "clean",
-              virus_scanner_version: input.scanner_version ?? null,
-              virus_scan_completed_at: new Date(),
-            },
-          },
-        ],
-        context
+      const manager = context.transactionManager as EntityManager
+      // The CAS, not the pre-read, is what makes this one writer: two results can
+      // both read `processing`, and only the one whose `state` predicate still
+      // matches commits. The read above decides *how* to answer a duplicate
+      // (replay returns silently, a contradiction is refused); it cannot decide
+      // whether to write.
+      const affected: number = await manager.nativeUpdate(
+        "commission_asset",
+        { id: asset.id, state: "processing" },
+        {
+          state: "available",
+          object_key: input.object_key,
+          byte_size: input.byte_size,
+          sha256: input.sha256,
+          // The derivative is private until a publish gate says otherwise
+          // (§9.6 item 2355, D-39). `public_derivative_key` stays null: it
+          // is publication state, not "a preview exists".
+          preview_key: input.preview_key ?? null,
+          virus_scan_state: "clean",
+          virus_scanner_version: input.scanner_version ?? null,
+          virus_scan_completed_at: new Date(),
+          updated_at: new Date(),
+        }
       )
+      if (affected !== 1) conflict("WORKER_RESULT_STALE")
+      const updated = await this.retrieveAssetOrThrow(asset.id, context)
       await audit(
         "asset_scan_clean",
         `worker: ${asset.role} asset ${asset.public_asset_id} scanned clean (${input.byte_size} bytes)`,
@@ -2385,20 +2435,20 @@ class CommissionsModuleService extends MedusaService({
       return updated
     }
 
-    const [updated] = await this.commissionAssetRepository_.update(
-      [
-        {
-          entity: asset,
-          update: {
-            state: "rejected",
-            virus_scan_state: input.outcome === "rejected" ? "infected" : "error",
-            virus_scanner_version: input.scanner_version ?? null,
-            virus_scan_completed_at: new Date(),
-          },
-        },
-      ],
-      context
+    const manager = context.transactionManager as EntityManager
+    const affected: number = await manager.nativeUpdate(
+      "commission_asset",
+      { id: asset.id, state: "processing" },
+      {
+        state: "rejected",
+        virus_scan_state: input.outcome === "rejected" ? "infected" : "error",
+        virus_scanner_version: input.scanner_version ?? null,
+        virus_scan_completed_at: new Date(),
+        updated_at: new Date(),
+      }
     )
+    if (affected !== 1) conflict("WORKER_RESULT_STALE")
+    const updated = await this.retrieveAssetOrThrow(asset.id, context)
     await audit(
       "asset_scan_rejected",
       `worker: ${asset.role} asset ${asset.public_asset_id} rejected (${input.reason_code ?? input.outcome})`,
