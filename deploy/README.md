@@ -213,6 +213,25 @@ immutable`, and the storefront emits its CSP/HSTS/COOP/Permissions-Policy from
 of replacing the first — which is how a QA deploy once closed the edge cache on
 the whole JS bundle and duplicated `referrer-policy`.
 
+### Recreating one service by hand
+
+The images are tagged by release (`forma/medusa:<sha>`, `forma/storefront:<sha>`)
+and compose resolves `${RELEASE:-local}`. `forma deploy` exports `RELEASE`; a
+hand-run `docker compose up -d --no-deps medusa` does not, so it silently starts
+`forma/medusa:local` — a stale image that restart-loops on
+`Could not find index.html in the admin build directory`, which reads like a
+build defect rather than a wrong tag. Carry the tag:
+
+```bash
+RELEASE=$(git rev-parse --short HEAD) docker compose --project-name forma-app \
+  --env-file deploy/.env -f deploy/docker-compose.yml up -d --force-recreate --no-deps medusa
+```
+
+And note the difference the other way: a **bind-mounted** file (the Caddyfile,
+`deploy/caddy/aop`) is not part of the service definition, so changing it needs
+`docker compose restart <service>`; `up -d` sees no change and leaves the old
+process running.
+
 ### Origin pulls (Authenticated Origin Pulls)
 
 The origin refuses any TLS connection that does not come through Cloudflare, and
