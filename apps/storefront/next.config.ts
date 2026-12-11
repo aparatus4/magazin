@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 import createNextIntlPlugin from "next-intl/plugin";
 import { REVIEW_PHOTO_LIMITS } from "@forma/contracts/review";
+import { storefrontSecurityHeaders } from "./src/lib/security/headers";
 
 const assetBaseUrl = process.env.NEXT_PUBLIC_ASSET_BASE_URL;
 // The Payload CMS serves project/journal media from its own origin
@@ -78,6 +79,26 @@ const nextConfig: NextConfig = {
      * storefront reads its CMS on a public origin, where the guard stays armed.
      */
     dangerouslyAllowLocalIP: process.env.NODE_ENV !== "production",
+  },
+  /**
+   * Every response carries the storefront policy (PLAN.md §8.7.3 L). It lives
+   * here rather than in Caddy so the same headers are exercised in dev, the
+   * E2E journeys and the deployed origin; `storefrontSecurityHeaders` is a pure
+   * module with its own tests, and D-81 records why the script policy is not
+   * nonce-based (PPR and nonces are incompatible in Next 16).
+   */
+  async headers() {
+    return [
+      {
+        source: "/:path*",
+        headers: storefrontSecurityHeaders({
+          isProduction: process.env.NODE_ENV === "production",
+          siteUrl: process.env.NEXT_PUBLIC_SITE_URL,
+          medusaUrl: process.env.NEXT_PUBLIC_MEDUSA_URL,
+          assetBaseUrl: process.env.NEXT_PUBLIC_ASSET_BASE_URL,
+        }),
+      },
+    ];
   },
 };
 

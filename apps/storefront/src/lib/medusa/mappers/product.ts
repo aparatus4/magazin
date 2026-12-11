@@ -159,6 +159,22 @@ export function resolveLeadTimeLabel(
   return product.leadTimeLabel;
 }
 
+/**
+ * Product imagery is stored as an absolute URL by the seed, built from
+ * `PUBLIC_ASSET_BASE_URL` (default `http://localhost:3000`). Two shapes must
+ * become same-origin paths before they reach `next/image`:
+ *
+ * 1. a URL on this site's own origin (`NEXT_PUBLIC_SITE_URL`) — the normal case;
+ * 2. a loopback `/renders/…` URL — the seed's dev default. A deployed browser
+ *    cannot load `http://localhost:3000`, so the Next optimizer answers 400 and
+ *    every card is blank (found on staging, 2026-12-11). Serving the path from
+ *    the storefront's own `public/` is the only sane reading of that data.
+ *
+ * A loopback URL outside `/renders/` is left alone on purpose: it is a bug worth
+ * seeing, not one to rewrite silently.
+ */
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+
 export function resolveImageSrc(url: string | null): string | null {
   if (!url) return null;
 
@@ -171,6 +187,10 @@ export function resolveImageSrc(url: string | null): string | null {
       if (parsed.origin === siteUrl.origin) {
         return `${parsed.pathname}${parsed.search}`;
       }
+    }
+
+    if (LOOPBACK_HOSTS.has(parsed.hostname) && parsed.pathname.startsWith("/renders/")) {
+      return `${parsed.pathname}${parsed.search}`;
     }
 
     return url;

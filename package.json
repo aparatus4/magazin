@@ -25,7 +25,10 @@
     "test:visual": "node scripts/e2e/visual.mjs",
     "test:visual:update": "node scripts/e2e/visual.mjs --update",
     "test:visual:self": "node scripts/e2e/visual.mjs --self-test",
-    "test:workflows": "node scripts/e2e/workflows.mjs"
+    "test:workflows": "node scripts/e2e/workflows.mjs",
+    "qa:crawl": "node scripts/qa/crawl-staging.mjs",
+    "qa:a11y": "node scripts/qa/a11y-staging.mjs",
+    "load:read": "node scripts/load/read-paths.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.64.1",

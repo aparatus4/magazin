@@ -10,7 +10,7 @@
  * blocks its dev resources on the IP literal, the page never hydrates, and every
  * client-side check then fails for the wrong reason (PLAN.md §1.5).
  */
-import { chromium } from "playwright-core";
+import { chromium, firefox } from "playwright-core";
 
 import { resolveChromePath } from "../../browser-path.mjs";
 
@@ -20,13 +20,26 @@ export const BASE = (
   "http://localhost:3000"
 ).replace(/\/$/, "");
 
+/**
+ * Engine selection for cross-browser runs. Chromium uses the system Chrome
+ * (the checkout journey's Stripe Element is proven there); `firefox` uses the
+ * Playwright-bundled build. WebKit is deliberately absent: Playwright ships an
+ * Ubuntu fallback build whose sonames (libicu74, libxml2.so.2, libjxl.so.0.8)
+ * do not exist on this Arch box, so it cannot launch without replacing system
+ * libraries — recorded in docs/qa/2026-12-11-qa-run.md, not silently skipped.
+ */
+export const ENGINE = (process.env.E2E_BROWSER ?? "chromium").toLowerCase();
+
+if (!["chromium", "firefox"].includes(ENGINE)) {
+  throw new Error(
+    `E2E_BROWSER=${ENGINE} is not runnable here (supported: chromium, firefox)`,
+  );
+}
+
 /** Console noise that is not a defect. */
 const CONSOLE_NOISE = [
   // React's dev-only hint, printed on every dev page.
   "Download the React DevTools",
-  // The browser's own favicon request; the app has no icon route yet and the
-  // gap is tracked separately in PLAN.md.
-  "status of 404 (Not Found)",
 ];
 
 const firstLine = (error) =>
@@ -55,11 +68,14 @@ const withTimeout = async (fn, ms, label) => {
  * check runner plus the console-error collector.
  */
 export async function createSuite(name, { viewport, clockTime } = {}) {
-  const browser = await chromium.launch({
-    executablePath: resolveChromePath(),
-    headless: true,
-    args: ["--disable-dev-shm-usage"],
-  });
+  const browser =
+    ENGINE === "firefox"
+      ? await firefox.launch({ headless: true })
+      : await chromium.launch({
+          executablePath: resolveChromePath(),
+          headless: true,
+          args: ["--disable-dev-shm-usage"],
+        });
 
   const context = await browser.newContext({
     viewport: viewport ?? { width: 1440, height: 1000 },
@@ -79,6 +95,11 @@ export async function createSuite(name, { viewport, clockTime } = {}) {
 
   page.on("console", (message) => {
     if (message.type() !== "error") return;
+    // The browser's own favicon request has no icon route and is tracked in
+    // PLAN.md; filtering by URL is precise, while the message text differs per
+    // engine ("status of 404 (Not Found)" in Chrome, "status of 404 ()" on the
+    // deployed origin) and once hid a real broken link behind the noise.
+    if ((message.location()?.url ?? "").includes("favicon.ico")) return;
     consoleErrors.push(`${currentStep} :: ${message.text()}`);
   });
   page.on("pageerror", (error) => {

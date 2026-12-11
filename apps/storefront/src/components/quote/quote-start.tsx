@@ -210,7 +210,7 @@ export function QuoteStart({
       <div className="quote-start">
         <p className="section-label">{labels.signInTitle}</p>
         <p>{labels.signInBody}</p>
-        <a className="btn btn--dark btn--small" href={`/${locale}/account/sign-in?next=/${locale}/custom-printing/quote`}>
+        <a className="btn btn--dark btn--small" href={`/${locale}/account/login?next=/${locale}/custom-printing/quote`}>
           {labels.signIn}
         </a>
       </div>

@@ -1,0 +1,198 @@
+{
+  "base": "https://www.3dprintstudio.ro",
+  "at": "2026-12-11T07:00:16.715Z",
+  "report": [
+    {
+      "route": "/ro",
+      "viewport": "desktop",
+      "violations": [],
+      "overflowPx": 0
+    },
+    {
+      "route": "/en",
+      "viewport": "desktop",
+      "violations": [],
+      "overflowPx": 0
+    },
+    {
+      "route": "/ro/shop",
+      "viewport": "desktop",
+      "violations": [],
+      "overflowPx": 0
+    },
+    {
+      "route": "/ro/shop/home-living",
+      "viewport": "desktop",
+      "violations": [],
+      "overflowPx": 0
+    },
+    {
+      "route": "/ro/search?q=vas",
+      "viewport": "desktop",
+      "violations": [],
+      "overflowPx": 0
+    },
+    {
+      "route": "/ro/search?q=zzzzzz",
+      "viewport": "desktop",
+      "violations": [],
+      "overflowPx": 0
+    },
+    {
+      "route": "/ro/products/halo-lamp",
+      "viewport": "desktop",
+      "violations": [],
+      "overflowPx": 0
+    },
+    {
+      "route": "/ro/collections",
+      "viewport": "desktop",
+      "violations": [],
+      "overflowPx": 0
+    },
+    {
+      "route": "/ro/portrait-studio",
+      "viewport": "desktop",
+      "violations": [],
+      "overflowPx": 0
+    },
+    {
+      "route": "/ro/custom-printing",
+      "viewport": "desktop",
+      "violations": [],
+      "overflowPx": 0
+    },
+    {
+      "route": "/ro/custom-printing/quote",
+      "viewport": "desktop",
+      "violations": [],
+      "overflowPx": 0
+    },
+    {
+      "route": "/ro/materials",
+      "viewport": "desktop",
+      "violations": [],
+      "overflowPx": 0
+    },
+    {
+      "route": "/ro/projects",
+      "viewport": "desktop",
+      "violations": [],
+      "overflowPx": 0
+    },
+    {
+      "route": "/ro/reviews",
+      "viewport": "desktop",
+      "violations": [],
+      "overflowPx": 0
+    },
+    {
+      "route": "/ro/about",
+      "viewport": "desktop",
+      "violations": [],
+      "overflowPx": 0
+    },
+    {
+      "route": "/ro/account/login",
+      "viewport": "desktop",
+      "violations": [],
+      "overflowPx": 0
+    },
+    {
+      "route": "/ro",
+      "viewport": "mobile",
+      "violations": [],
+      "overflowPx": 0
+    },
+    {
+      "route": "/en",
+      "viewport": "mobile",
+      "violations": [],
+      "overflowPx": 0
+    },
+    {
+      "route": "/ro/shop",
+      "viewport": "mobile",
+      "violations": [],
+      "overflowPx": 0
+    },
+    {
+      "route": "/ro/shop/home-living",
+      "viewport": "mobile",
+      "violations": [],
+      "overflowPx": 0
+    },
+    {
+      "route": "/ro/search?q=vas",
+      "viewport": "mobile",
+      "violations": [],
+      "overflowPx": 0
+    },
+    {
+      "route": "/ro/search?q=zzzzzz",
+      "viewport": "mobile",
+      "violations": [],
+      "overflowPx": 0
+    },
+    {
+      "route": "/ro/products/halo-lamp",
+      "viewport": "mobile",
+      "violations": [],
+      "overflowPx": 0
+    },
+    {
+      "route": "/ro/collections",
+      "viewport": "mobile",
+      "violations": [],
+      "overflowPx": 0
+    },
+    {
+      "route": "/ro/portrait-studio",
+      "viewport": "mobile",
+      "violations": [],
+      "overflowPx": 0
+    },
+    {
+      "route": "/ro/custom-printing",
+      "viewport": "mobile",
+      "violations": [],
+      "overflowPx": 0
+    },
+    {
+      "route": "/ro/custom-printing/quote",
+      "viewport": "mobile",
+      "violations": [],
+      "overflowPx": 0
+    },
+    {
+      "route": "/ro/materials",
+      "viewport": "mobile",
+      "violations": [],
+      "overflowPx": 0
+    },
+    {
+      "route": "/ro/projects",
+      "viewport": "mobile",
+      "violations": [],
+      "overflowPx": 0
+    },
+    {
+      "route": "/ro/reviews",
+      "viewport": "mobile",
+      "violations": [],
+      "overflowPx": 0
+    },
+    {
+      "route": "/ro/about",
+      "viewport": "mobile",
+      "violations": [],
+      "overflowPx": 0
+    },
+    {
+      "route": "/ro/account/login",
+      "viewport": "mobile",
+      "violations": [],
+      "overflowPx": 0
+    }
+  ]
+}

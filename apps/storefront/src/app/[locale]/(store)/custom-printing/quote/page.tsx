@@ -121,7 +121,7 @@ export default async function QuotePage({
                   <p>{t("signInBody")}</p>
                   <Link
                     className="btn btn--dark btn--small"
-                    href={`/account/sign-in?next=${encodeURIComponent("/custom-printing/quote")}`}
+                    href={`/account/login?next=${encodeURIComponent(`/${locale}/custom-printing/quote`)}`}
                   >
                     {t("signIn")}
                   </Link>

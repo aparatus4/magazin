@@ -98,11 +98,23 @@ const checkBaseline = (label, headers, { admin = false } = {}) => {
       scriptSrc || 'missing script-src',
     )
   } else {
+    // D-81: a nonce cannot coexist with Partial Prerendering in Next 16 (the
+    // prerendered shell has no request, so no nonce), so the storefront ships
+    // `'unsafe-inline'` and the residual XSS surface is recorded rather than
+    // hidden. Either shape passes; a policy with neither fails.
+    const strictDynamic = includes(scriptSrc, "'strict-dynamic'")
+    const inline = includes(scriptSrc, "'unsafe-inline'")
     check(
-      `${label}: CSP script-src strict-dynamic`,
-      includes(scriptSrc, "'strict-dynamic'"),
+      `${label}: CSP script-src strict-dynamic or documented unsafe-inline (D-81)`,
+      strictDynamic || inline,
       scriptSrc || 'missing script-src',
     )
+    if (!strictDynamic && inline) {
+      console.warn(
+        `WARN ${label}: script-src falls back to 'unsafe-inline' — D-81 keeps PPR; ` +
+          `switch to a nonce only together with a decision to drop PPR.`,
+      )
+    }
     check(
       `${label}: CSP frame-src Stripe`,
       includes(csp, 'frame-src https://js.stripe.com'),
