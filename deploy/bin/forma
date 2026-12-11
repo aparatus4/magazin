@@ -416,6 +416,32 @@ cmd_doctor() {
     warn "curl is not installed; health endpoints were not probed"
   fi
 
+  info "edge (Authenticated Origin Pulls)"
+  # The origin must refuse anything that did not come through Cloudflare, and the
+  # only mechanism that survives the platform gateway's source NAT is the client
+  # certificate. Two checks: the configuration is present, and a direct request
+  # does not complete a handshake.
+  if [[ -f "$DEPLOY_DIR/caddy/aop/rootca.crt" ]] && grep -q "import origin_pull" "$DEPLOY_DIR/Caddyfile"; then
+    ok "the Caddyfile requires Cloudflare's client certificate"
+  else
+    warn "origin pulls are not configured — anyone who finds the IP gets a handshake"
+    failures=$((failures+1)); problems+=("origin pulls")
+  fi
+  if command -v curl >/dev/null && [[ -n "${SITE_HOST:-}" ]]; then
+    local egress direct
+    egress="$(curl -fsS -m 5 https://api.ipify.org 2>/dev/null || true)"
+    if [[ -z "$egress" ]]; then
+      warn "could not determine the egress address — direct-request probe skipped"
+    else
+      direct="$(curl -s -o /dev/null -w '%{http_code}' -m 8 --resolve "$SITE_HOST:443:$egress" "https://$SITE_HOST/" 2>/dev/null || true)"
+      case "$direct" in
+        ""|000) ok "a direct TLS connection from $egress did not complete a handshake" ;;
+        *)      warn "the origin answered $direct to a direct request from $egress — origin pulls are not enforced"
+                failures=$((failures+1)); problems+=("origin open to direct traffic") ;;
+      esac
+    fi
+  fi
+
   info "storefront environment"
   # The storefront fails *closed*: a bad production env renders pages with empty
   # catalogue sections and a 200, so a healthy container proves nothing. Its own

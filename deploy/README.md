@@ -213,6 +213,29 @@ immutable`, and the storefront emits its CSP/HSTS/COOP/Permissions-Policy from
 of replacing the first — which is how a QA deploy once closed the edge cache on
 the whole JS bundle and duplicated `referrer-policy`.
 
+### Origin pulls (Authenticated Origin Pulls)
+
+The origin refuses any TLS connection that does not come through Cloudflare, and
+the mechanism is a **client certificate**, not an address list: the platform
+gateway rewrites the inbound source address, so a `remote_ip` allowlist refuses
+real visitors (it was tried; everything answered 403).
+
+Two halves, and both must exist:
+
+- **Cloudflare**: SSL/TLS → Origin Server → Authenticated Origin Pulls →
+  **Zone-level** on, with `deploy/caddy/aop/client.crt` and its private key
+  uploaded. A zone-level toggle with **no certificate uploaded** presents nothing
+  and is indistinguishable from "off" — that state cost one outage.
+- **Origin**: `deploy/caddy/aop/rootca.crt` is mounted read-only and trusted
+  through `trust_pool`; the `origin_pull` snippet is imported by all three sites.
+
+Re-issuing the certificate (it expires 2028-12) means a new leaf signed by the
+same CA (`deploy/caddy/aop/rootca.key`, gitignored, mode 600 — back it up) and a
+fresh upload; the CA only changes if that key is lost.
+
+Verify by pairing: the public URL answers 200 **and** a direct request from the
+box's own egress address does not complete a handshake. `forma doctor` runs both.
+
 ## 6. Backups and the restore drill
 
 `forma backup` dumps Postgres in custom format, **verifies the archive with
