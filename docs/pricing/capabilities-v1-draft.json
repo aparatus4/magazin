@@ -1,0 +1,102 @@
+{
+  "schema_version": 1,
+  "capabilities_version": "v1",
+  "processes": [
+    {
+      "key": "fdm",
+      "label": "depunere de fir topit",
+      "extensions": ["stl", "obj", "3mf"],
+      "build_envelope_mm": { "x_mm": 340, "y_mm": 340, "z_mm": 340 },
+      "max_triangles": 750000,
+      "materials": [
+        {
+          "key": "pla",
+          "label": "Polylactic Acid (Printare prin filament)",
+          "finishes": [
+            { "key": "vopsit", "label": "vopsit" },
+            { "key": "slefuit", "label": "șlefuit" },
+            { "key": "brut", "label": "brut" }
+          ]
+        },
+        {
+          "key": "petg",
+          "label": "Polyethylene Terephthalate Glycol (Printare prin Filament)",
+          "finishes": [
+            { "key": "vopsit", "label": "vopsit" },
+            { "key": "slefuit", "label": "șlefuit" },
+            { "key": "brut", "label": "brut" }
+          ]
+        },
+        {
+          "key": "abs",
+          "label": "Acrylonitrile Butadiene Styrene (Printare prin Filament)",
+          "finishes": [
+            { "key": "vopsit", "label": "vopsit" },
+            { "key": "slefuit", "label": "șlefuit" },
+            { "key": "brut", "label": "brut" }
+          ]
+        },
+        {
+          "key": "tpu",
+          "label": "Thermoplastic Polyurethane (Printare prin Filament)",
+          "finishes": [
+            { "key": "vopsit", "label": "vopsit" },
+            { "key": "slefuit", "label": "șlefuit" },
+            { "key": "brut", "label": "brut" }
+          ]
+        }
+      ],
+      "infill_percent": null,
+      "layer_height_mm": null,
+      "turnaround_business_days": 7
+    },
+    {
+      "key": "sla",
+      "label": "Printare cu Rasina (Fara dungi)",
+      "extensions": ["stl", "obj", "3mf"],
+      "build_envelope_mm": { "x_mm": 300, "y_mm": 300, "z_mm": 180 },
+      "max_triangles": 750000,
+      "materials": [
+        {
+          "key": "rasina-standard",
+          "label": "Standard",
+          "finishes": [
+            { "key": "vopsit", "label": "vopsit" },
+            { "key": "slefuit", "label": "șlefuit" },
+            { "key": "brut", "label": "brut" }
+          ]
+        },
+        {
+          "key": "rasina-tare",
+          "label": "Tare",
+          "finishes": [
+            { "key": "vopsit", "label": "vopsit" },
+            { "key": "slefuit", "label": "șlefuit" },
+            { "key": "brut", "label": "brut" }
+          ]
+        },
+        {
+          "key": "rasina-abs-like-v2",
+          "label": "ABS-like",
+          "finishes": [
+            { "key": "vopsit", "label": "vopsit" },
+            { "key": "slefuit", "label": "șlefuit" },
+            { "key": "brut", "label": "brut" }
+          ]
+        },
+        {
+          "key": "rasina-high-clear",
+          "label": "High Clear",
+          "finishes": [
+            { "key": "vopsit", "label": "vopsit" },
+            { "key": "slefuit", "label": "șlefuit" },
+            { "key": "brut", "label": "brut" }
+          ]
+        }
+      ],
+      "infill_percent": null,
+      "layer_height_mm": null,
+      "turnaround_business_days": 10
+    }
+  ]
+}
