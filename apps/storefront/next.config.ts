@@ -1,5 +1,6 @@
 import type { NextConfig } from "next";
 import createNextIntlPlugin from "next-intl/plugin";
+import { REVIEW_PHOTO_LIMITS } from "@forma/contracts/review";
 
 const assetBaseUrl = process.env.NEXT_PUBLIC_ASSET_BASE_URL;
 // The Payload CMS serves project/journal media from its own origin
@@ -51,6 +52,14 @@ const nextConfig: NextConfig = {
   partialPrefetching: true,
   experimental: {
     globalNotFound: true,
+    /**
+     * A review may carry three 5 MB photos, and the Server Action body is the
+     * form itself. The ceiling is the contract's own intake budget plus the
+     * envelope, so the parser and `REVIEW_PHOTO_LIMITS` cannot disagree. Every
+     * action still validates its own fields; this is a transport bound, not a
+     * permission.
+     */
+    serverActions: { bodySizeLimit: `${REVIEW_PHOTO_LIMITS.count * 5 + 5}mb` },
   },
   images: {
     /**

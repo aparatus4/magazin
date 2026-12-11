@@ -2,9 +2,14 @@
 
 import { revalidatePath } from "next/cache";
 import { hasLocale } from "next-intl";
+import { REVIEW_PHOTO_LIMITS } from "@forma/contracts/review";
 import { routing } from "@/i18n/routing";
 import { getCustomerSession } from "@/lib/auth/session";
-import { submitReview, type ReviewApiFailure } from "@/lib/reviews/api";
+import {
+  submitReview,
+  uploadReviewPhoto,
+  type ReviewApiFailure,
+} from "@/lib/reviews/api";
 import { mutationErrorKey } from "@/lib/security/policy";
 import { guardMutation } from "@/lib/security/request";
 
@@ -21,9 +26,43 @@ import { guardMutation } from "@/lib/security/request";
 export type ReviewActionState =
   | { status: "idle" }
   | { status: "error"; key: string }
-  | { status: "submitted"; reviewId: string | null };
+  | {
+      status: "submitted";
+      reviewId: string | null;
+      /** Null when the customer attached no photo at all. */
+      photos: { uploaded: number; failed: number } | null;
+    };
 
 const ID_PATTERN = /^[A-Za-z0-9_]{1,128}$/;
+
+/**
+ * The photo files the form carried, already bounded by the contract.
+ *
+ * A Server Action POST is a public endpoint, so this list is validated here: the
+ * count, the declared type and the byte size are all re-checked, and Medusa
+ * re-checks the bytes and re-encodes them. `rights` is not read from the form —
+ * the action sends `rights: true` only after the customer ticked the box, and the
+ * form will not submit with photos and no tick.
+ */
+function readPhotos(formData: FormData): { files: File[]; error: string | null } {
+  const files = formData
+    .getAll("photos")
+    .filter((entry): entry is File => entry instanceof File && entry.size > 0);
+
+  if (files.length === 0) return { files: [], error: null };
+  if (files.length > REVIEW_PHOTO_LIMITS.count) {
+    return { files: [], error: "formPhotoLimit" };
+  }
+  for (const file of files) {
+    if (!(REVIEW_PHOTO_LIMITS.types as readonly string[]).includes(file.type)) {
+      return { files: [], error: "formPhotoType" };
+    }
+    if (file.size > REVIEW_PHOTO_LIMITS.bytes) {
+      return { files: [], error: "formPhotoTooLarge" };
+    }
+  }
+  return { files, error: null };
+}
 
 const resolveLocale = (value: FormDataEntryValue | null) =>
   typeof value === "string" && hasLocale(routing.locales, value) ? value : null;
@@ -69,6 +108,7 @@ export async function submitReviewAction(
   const title = readField(formData, "title");
   const body = readField(formData, "body");
   const rating = Number(readField(formData, "rating"));
+  const photos = readPhotos(formData);
 
   if (!ID_PATTERN.test(orderId) || !ID_PATTERN.test(lineItemId)) {
     return { status: "error", key: "errorGeneric" };
@@ -81,6 +121,9 @@ export async function submitReviewAction(
   }
   if (title.length > 120) {
     return { status: "error", key: "errorTitle" };
+  }
+  if (photos.error) {
+    return { status: "error", key: photos.error };
   }
 
   const result = await submitReview(session, {
@@ -95,11 +138,43 @@ export async function submitReviewAction(
     return { status: "error", key: reviewErrorKey(result.failure) };
   }
 
+  /**
+   * Photos are uploaded here, inside the action, rather than from the browser
+   * after it returns.
+   *
+   * A Server Action's response re-renders the page it was called from, so the
+   * order page flips to its "already reviewed" state the moment this action
+   * resolves — a client-side upload scheduled after that never runs, which the
+   * browser proof caught as a review with no photo. Uploading before returning
+   * makes the review and its images one outcome. A failed photo does not fail
+   * the review: the words are already written and are worth keeping, and the
+   * count is reported so the page can say what happened.
+   */
+  let photoReport: { uploaded: number; failed: number } | null = null;
+
+  if (photos.files.length > 0) {
+    let uploaded = 0;
+    let failed = 0;
+
+    for (const [position, file] of photos.files.entries()) {
+      const data = Buffer.from(await file.arrayBuffer()).toString("base64");
+      const upload = await uploadReviewPhoto(session, result.data.id, {
+        position,
+        data,
+        content_type: file.type,
+      });
+      if (upload.ok) uploaded += 1;
+      else failed += 1;
+    }
+
+    photoReport = { uploaded, failed };
+  }
+
   // The account page shows the thank-you state; `/reviews` only changes once a
   // staff decision publishes the row, so it is revalidated for freshness rather
   // than to promise the review is visible.
   revalidatePath(`/${locale}/account/orders/${orderId}`);
   revalidatePath(`/${locale}/reviews`);
 
-  return { status: "submitted", reviewId: result.data.id };
+  return { status: "submitted", reviewId: result.data.id, photos: photoReport };
 }

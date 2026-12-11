@@ -144,10 +144,8 @@ export const MUTATION_RATE_LIMITS = {
   "quote:complete": { limit: 10, windowMs: 5 * 60_000 },
   // A review is written once per delivered line item, so the window is an hour
   // and the ceiling is the number of orders a person plausibly receives at once.
+  // Its photos travel in the same submission and are covered by this budget.
   "review:submit": { limit: 5, windowMs: 60 * 60_000 },
-  // Three photos per review, with a delete-and-repick loop allowed. The window
-  // matches the server's own bucket, so a retry that works here works there.
-  "review:photo": { limit: 12, windowMs: 60 * 60_000 },
   // Turning analytics off is rare and must not be racy; a repeat is idempotent.
   "analytics:consent": { limit: 10, windowMs: 10 * 60_000 },
   // One beacon per funnel step, with retries and two tabs in mind. This bounds
