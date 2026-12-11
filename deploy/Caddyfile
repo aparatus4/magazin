@@ -18,10 +18,14 @@
 	# A store that renders prices must not serve a cached document to the wrong
 	# visitor: let Cloudflare cache only /_next/static and images, and tell it
 	# not to cache HTML at all.
+	#
+	# Security headers are NOT set here. The storefront emits its own policy
+	# (CSP, HSTS, COOP, Permissions-Policy, nosniff, Referrer-Policy) from
+	# `next.config.ts`; setting two of them here as well produced duplicated
+	# response fields (`referrer-policy` twice), which the deployed-header gate
+	# caught as a failure after the first QA deploy. One owner, one value.
 	header {
 		Cache-Control "no-store, must-revalidate"
-		X-Content-Type-Options "nosniff"
-		Referrer-Policy "strict-origin-when-cross-origin"
 	}
 	reverse_proxy storefront:3000
 }
