@@ -33,8 +33,15 @@ Run as a user with sudo. On a fresh Ubuntu/Debian VM:
 
 ```bash
 # 1. Your account, and no root logins
-sudo adduser --disabled-password --gecos "" forma
-sudo usermod -aG sudo,docker forma
+#
+# PidginHost images refuse root over SSH and hand out `phuser` with passwordless
+# sudo; on those boxes skip this and keep `phuser`. On an image that only gives
+# root, create a service account first:
+#
+#   sudo adduser --disabled-password --gecos "" forma
+#   sudo usermod -aG sudo,docker forma
+#
+# Everything below assumes a non-root user with sudo, whatever its name.
 
 # 2. Docker Engine + Compose plugin (official convenience script)
 curl -fsSL https://get.docker.com | sudo sh

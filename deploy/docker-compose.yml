@@ -25,6 +25,51 @@ x-logging: &default-logging
     max-file: "3"
 
 x-restart: &default-restart unless-stopped
+x-medusa-env: &medusa-env
+  NODE_ENV: production
+  # Leave V8 room to GC above the working set but below the 900m cgroup
+  # ceiling, so a leak is collected instead of being SIGKILLed abruptly.
+  NODE_OPTIONS: "--enable-source-maps --max-old-space-size=640"
+  DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+  REDIS_URL: redis://valkey:6379
+  JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in deploy/.env}
+  COOKIE_SECRET: ${COOKIE_SECRET:?set COOKIE_SECRET in deploy/.env}
+  STORE_CORS: ${STORE_CORS}
+  ADMIN_CORS: ${ADMIN_CORS}
+  AUTH_CORS: ${AUTH_CORS}
+  STRIPE_API_KEY: ${STRIPE_API_KEY:-}
+  STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+  UPLOAD_INTENT_SECRET: ${UPLOAD_INTENT_SECRET:-}
+  TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
+  RESEND_API_KEY: ${RESEND_API_KEY:-}
+  RESEND_FROM: ${RESEND_FROM:-}
+  # Error monitoring (§9.9). Empty disables the SDK entirely.
+  SENTRY_DSN: ${SENTRY_DSN:-}
+  SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-production}
+  MEDIA_RESULT_KEYS: ${MEDIA_RESULT_KEYS:-}
+  R2_PRIVATE_ENDPOINT: ${R2_PRIVATE_ENDPOINT:-}
+  R2_PRIVATE_REGION: ${R2_PRIVATE_REGION:-auto}
+  R2_UPLOAD_STAGING_BUCKET: ${R2_UPLOAD_STAGING_BUCKET:-}
+  R2_UPLOAD_STAGING_ACCESS_KEY_ID: ${R2_UPLOAD_STAGING_ACCESS_KEY_ID:-}
+  R2_UPLOAD_STAGING_SECRET_ACCESS_KEY: ${R2_UPLOAD_STAGING_SECRET_ACCESS_KEY:-}
+  R2_UPLOAD_QUARANTINE_BUCKET: ${R2_UPLOAD_QUARANTINE_BUCKET:-}
+  R2_UPLOAD_QUARANTINE_ACCESS_KEY_ID: ${R2_UPLOAD_QUARANTINE_ACCESS_KEY_ID:-}
+  R2_UPLOAD_QUARANTINE_SECRET_ACCESS_KEY: ${R2_UPLOAD_QUARANTINE_SECRET_ACCESS_KEY:-}
+  R2_DOWNLOAD_SIGNER_ACCESS_KEY_ID: ${R2_DOWNLOAD_SIGNER_ACCESS_KEY_ID:-}
+  R2_DOWNLOAD_SIGNER_SECRET_ACCESS_KEY: ${R2_DOWNLOAD_SIGNER_SECRET_ACCESS_KEY:-}
+  R2_PUBLIC_URL: ${R2_PUBLIC_URL:-}
+  # Portrait funnel analytics (§9.6 item 2341): server-side deposit, balance
+  # and approval events. Empty values simply disable the sends.
+  UMAMI_URL: http://umami:3000
+  UMAMI_WEBSITE_ID: ${UMAMI_WEBSITE_ID:-}
+  UMAMI_HOSTNAME: ${UMAMI_HOSTNAME:-}
+  PORT: "9000"
+  R2_PUBLIC_ENDPOINT: ${R2_PUBLIC_ENDPOINT:-}
+  R2_PUBLIC_REGION: ${R2_PUBLIC_REGION:-auto}
+  R2_PUBLIC_BUCKET: ${R2_PUBLIC_BUCKET:-}
+  R2_PUBLIC_ACCESS_KEY_ID: ${R2_PUBLIC_ACCESS_KEY_ID:-}
+  R2_PUBLIC_SECRET_ACCESS_KEY: ${R2_PUBLIC_SECRET_ACCESS_KEY:-}
+  QUOTE_ANALYSIS_FAILURE_KEYS: ${QUOTE_ANALYSIS_FAILURE_KEYS:-}
 
 services:
   caddy:
@@ -165,45 +210,7 @@ services:
         condition: service_healthy
       meilisearch:
         condition: service_healthy
-    environment:
-      NODE_ENV: production
-      # Leave V8 room to GC above the working set but below the 900m cgroup
-      # ceiling, so a leak is collected instead of being SIGKILLed abruptly.
-      NODE_OPTIONS: "--enable-source-maps --max-old-space-size=640"
-      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
-      REDIS_URL: redis://valkey:6379
-      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in deploy/.env}
-      COOKIE_SECRET: ${COOKIE_SECRET:?set COOKIE_SECRET in deploy/.env}
-      STORE_CORS: ${STORE_CORS}
-      ADMIN_CORS: ${ADMIN_CORS}
-      AUTH_CORS: ${AUTH_CORS}
-      STRIPE_API_KEY: ${STRIPE_API_KEY:-}
-      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
-      UPLOAD_INTENT_SECRET: ${UPLOAD_INTENT_SECRET:-}
-      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
-      RESEND_API_KEY: ${RESEND_API_KEY:-}
-      RESEND_FROM: ${RESEND_FROM:-}
-      # Error monitoring (§9.9). Empty disables the SDK entirely.
-      SENTRY_DSN: ${SENTRY_DSN:-}
-      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-production}
-      MEDIA_RESULT_KEYS: ${MEDIA_RESULT_KEYS:-}
-      R2_PRIVATE_ENDPOINT: ${R2_PRIVATE_ENDPOINT:-}
-      R2_PRIVATE_REGION: ${R2_PRIVATE_REGION:-auto}
-      R2_UPLOAD_STAGING_BUCKET: ${R2_UPLOAD_STAGING_BUCKET:-}
-      R2_UPLOAD_STAGING_ACCESS_KEY_ID: ${R2_UPLOAD_STAGING_ACCESS_KEY_ID:-}
-      R2_UPLOAD_STAGING_SECRET_ACCESS_KEY: ${R2_UPLOAD_STAGING_SECRET_ACCESS_KEY:-}
-      R2_UPLOAD_QUARANTINE_BUCKET: ${R2_UPLOAD_QUARANTINE_BUCKET:-}
-      R2_UPLOAD_QUARANTINE_ACCESS_KEY_ID: ${R2_UPLOAD_QUARANTINE_ACCESS_KEY_ID:-}
-      R2_UPLOAD_QUARANTINE_SECRET_ACCESS_KEY: ${R2_UPLOAD_QUARANTINE_SECRET_ACCESS_KEY:-}
-      R2_DOWNLOAD_SIGNER_ACCESS_KEY_ID: ${R2_DOWNLOAD_SIGNER_ACCESS_KEY_ID:-}
-      R2_DOWNLOAD_SIGNER_SECRET_ACCESS_KEY: ${R2_DOWNLOAD_SIGNER_SECRET_ACCESS_KEY:-}
-      R2_PUBLIC_URL: ${R2_PUBLIC_URL:-}
-      # Portrait funnel analytics (§9.6 item 2341): server-side deposit, balance
-      # and approval events. Empty values simply disable the sends.
-      UMAMI_URL: http://umami:3000
-      UMAMI_WEBSITE_ID: ${UMAMI_WEBSITE_ID:-}
-      UMAMI_HOSTNAME: ${UMAMI_HOSTNAME:-}
-      PORT: "9000"
+    environment: *medusa-env
     expose:
       - "9000"
     ports:
@@ -317,12 +324,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-    environment:
-      NODE_ENV: production
-      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
-      REDIS_URL: redis://valkey:6379
-      JWT_SECRET: ${JWT_SECRET}
-      COOKIE_SECRET: ${COOKIE_SECRET}
+    environment: *medusa-env
     command: ["pnpm", "--filter", "@forma/medusa", "exec", "medusa", "db:migrate"]
     restart: "no"
     logging: *default-logging
