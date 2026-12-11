@@ -194,6 +194,24 @@ Two things that are **not** a restart:
 - Dependency bumps that cross a major need `pnpm install` in the repo and a
   migration before the API restarts — which is what `forma deploy` already does
   in that order.
+- **A `deploy/Caddyfile` change needs an explicit reload.** The file is
+  bind-mounted into the Caddy container, so a `git pull` updates it on disk while
+  the running process keeps the policy it parsed at boot — and `forma deploy`
+  does not recreate a container whose compose definition did not change. After
+  pulling:
+  ```bash
+  docker compose --project-name forma-app --env-file deploy/.env \
+    -f deploy/docker-compose.yml exec -T caddy caddy validate --config /etc/caddy/Caddyfile
+  docker compose --project-name forma-app --env-file deploy/.env \
+    -f deploy/docker-compose.yml restart caddy
+  ```
+
+The proxy owns no cache or security policy of its own: Next answers HTML with
+`private, no-cache, no-store` and assets with `public, max-age=31536000,
+immutable`, and the storefront emits its CSP/HSTS/COOP/Permissions-Policy from
+`next.config.ts`. A blanket header added at Caddy appends a second value instead
+of replacing the first — which is how a QA deploy once closed the edge cache on
+the whole JS bundle and duplicated `referrer-policy`.
 
 ## 6. Backups and the restore drill
 
