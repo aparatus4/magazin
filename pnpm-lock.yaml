@@ -133,6 +133,9 @@ importers:
       resend:
         specifier: 6.35.0
         version: 6.35.0
+      sharp:
+        specifier: 0.35.5
+        version: 0.35.5(@types/node@24.10.1)
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -8592,6 +8595,7 @@ packages:
 
   po-parser@2.2.0:
     resolution: {integrity: sha512-NdTrKgh0oO7+y+RFX8KKhOB438x/j94UGXEFzl/7pHH0JjWSn42iJ9tgmPksIO6n1JKDHmNDcejPJfKspljB9g==}
+    deprecated: Moved to @eloqnt/po-parser, which continues from 2.2.1 with the same API
 
   pony-cause@2.1.11:
     resolution: {integrity: sha512-M7LhCsdNbNgiLYiP4WjsfLUuFmCfnjdF6jKe2R9NKl4WFN+HZPGHJZ9lnLP7f9ZnKe3U9nuWD0szirmj+migUg==}

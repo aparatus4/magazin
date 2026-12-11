@@ -85,6 +85,98 @@ export const reviewModerateSchema = z.strictObject({
 })
 export type ReviewModerateInput = z.infer<typeof reviewModerateSchema>
 
+/**
+ * Review photos — the last clause of §9.8 item 6.
+ *
+ * A photo is part of the review, never a separate publication: it is accepted
+ * only while the review is `pending`, it becomes visible exactly when staff
+ * publish the review, and a reject erases the stored object. The bounds are the
+ * intake policy, kept here because the API, the storefront form and the tests
+ * must agree on one number.
+ *
+ * `edge` is the longest side of the stored derivative. The original is never
+ * kept: the server decodes, rotates, downscales and re-encodes, which is what
+ * strips EXIF (a phone photo carries GPS) and refuses a polyglot file. The
+ * browser's `content_type`, like its byte count, is a claim.
+ */
+export const REVIEW_PHOTO_LIMITS = {
+  count: 3,
+  bytes: 5 * 1024 * 1024,
+  edge: 1600,
+  types: ["image/jpeg", "image/png", "image/webp"] as const,
+  /** Base64 inflates 4/3; the envelope adds a few hundred bytes. */
+  body: "7mb",
+} as const
+
+export type ReviewPhotoType = (typeof REVIEW_PHOTO_LIMITS.types)[number]
+
+export const reviewPhotoUploadSchema = z.strictObject({
+  position: z.number().int().min(0).max(REVIEW_PHOTO_LIMITS.count - 1),
+  /** Base64 of the original bytes; the server re-encodes and discards them. */
+  data: z
+    .string()
+    .min(1)
+    .max(Math.ceil(REVIEW_PHOTO_LIMITS.bytes / 3) * 4 + 4)
+    .regex(/^[A-Za-z0-9+/]+={0,2}$/, "must be base64"),
+  /** The browser's claim. Validated against the magic bytes, never trusted. */
+  content_type: z.string().trim().max(64).optional(),
+  /**
+   * The uploader affirms they took the photograph and may publish it. A literal
+   * `true`: consent is not a default, and a recorded `false`/missing is a 400.
+   */
+  rights: z.literal(true),
+})
+export type ReviewPhotoUploadInput = z.infer<typeof reviewPhotoUploadSchema>
+
+/**
+ * JPEG, PNG or WebP from the first bytes, or `null`.
+ *
+ * Used on both sides of the wire: the route refuses a file whose header is not
+ * one of the three, and the contract tests pin the signatures. A `content_type`
+ * header has no weight here.
+ */
+export function sniffImageType(bytes: Uint8Array): ReviewPhotoType | null {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return "image/jpeg"
+  }
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return "image/png"
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 && // R
+    bytes[1] === 0x49 && // I
+    bytes[2] === 0x46 && // F
+    bytes[3] === 0x46 && // F
+    bytes[8] === 0x57 && // W
+    bytes[9] === 0x45 && // E
+    bytes[10] === 0x42 && // B
+    bytes[11] === 0x50 // P
+  ) {
+    return "image/webp"
+  }
+  return null
+}
+
+export type PublicReviewPhoto = {
+  id: string
+  /** Absolute URL of the stored derivative. */
+  url: string
+  width: number
+  height: number
+}
+
+
 /** Request-body cap for both a submission and a moderation call. */
 export const REVIEW_BODY_LIMIT = 8 * 1024
 
@@ -104,6 +196,8 @@ export type PublicReview = {
   published_at: string
   product_id: string | null
   product_handle: string | null
+  /** Published photos, in upload order. Empty when the customer attached none. */
+  photos: PublicReviewPhoto[]
   /** Always true: the type cannot express an unverified review. */
   verified: true
 }

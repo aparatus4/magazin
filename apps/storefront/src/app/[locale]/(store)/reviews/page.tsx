@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Image from "next/image";
 import { ArrowUpRight, BadgeCheck } from "lucide-react";
 import { getTranslations } from "next-intl/server";
 import { PageHero } from "@/components/ui/page-hero";
@@ -142,6 +143,34 @@ export default async function ReviewsPage({
 
                     {review.title ? <h2>{review.title}</h2> : null}
                     <p>{review.body}</p>
+
+                    {review.photos.length > 0 ? (
+                      <ul className="review-card__photos">
+                        {review.photos.map((photo) => (
+                          <li key={photo.id}>
+                            {/*
+                             * The stored object is already a bounded JPEG, so the
+                             * optimizer has little to do; width/height are the
+                             * real dimensions, which is what keeps the card from
+                             * jumping while the image loads.
+                             */}
+                            <a
+                              href={photo.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              <Image
+                                src={photo.url}
+                                alt={t("photoAlt")}
+                                width={photo.width}
+                                height={photo.height}
+                                sizes="(max-width: 720px) 40vw, 220px"
+                              />
+                            </a>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
 
                     <p className="review-card__author">
                       {review.author ?? t("anonymousAuthor")}

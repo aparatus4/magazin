@@ -17,11 +17,14 @@ const { test, describe } = require("node:test")
 const {
   REVIEW_ELIGIBLE_FULFILLMENT,
   REVIEW_LIMITS,
+  REVIEW_PHOTO_LIMITS,
   REVIEW_STATUSES,
   emptyRatingSummary,
   isReviewEligibleFulfillment,
   reviewModerateSchema,
+  reviewPhotoUploadSchema,
   reviewSubmitSchema,
+  sniffImageType,
   summariseRatings,
 } = require("../dist/review.js")
 
@@ -100,6 +103,71 @@ describe("review submission", () => {
       reviewModerateSchema.safeParse({ action: "publish", status: "published" }).success,
       false,
     )
+  })
+})
+
+describe("review photos", () => {
+  const photo = {
+    position: 0,
+    data: Buffer.from([0xff, 0xd8, 0xff, 0xe0]).toString("base64"),
+    content_type: "image/jpeg",
+    rights: true,
+  }
+
+  test("accepts a bounded photo with an explicit rights affirmation", () => {
+    const parsed = reviewPhotoUploadSchema.parse(photo)
+    assert.equal(parsed.position, 0)
+    assert.equal(parsed.rights, true)
+  })
+
+  test("consent is required and cannot be defaulted", () => {
+    assert.equal(reviewPhotoUploadSchema.safeParse({ ...photo, rights: undefined }).success, false)
+    assert.equal(reviewPhotoUploadSchema.safeParse({ ...photo, rights: false }).success, false)
+    assert.equal(reviewPhotoUploadSchema.safeParse({ ...photo, rights: "true" }).success, false)
+  })
+
+  test("the three slots are the only positions", () => {
+    assert.equal(reviewPhotoUploadSchema.safeParse({ ...photo, position: 2 }).success, true)
+    assert.equal(reviewPhotoUploadSchema.safeParse({ ...photo, position: 3 }).success, false)
+    assert.equal(reviewPhotoUploadSchema.safeParse({ ...photo, position: -1 }).success, false)
+    assert.equal(reviewPhotoUploadSchema.safeParse({ ...photo, position: 1.5 }).success, false)
+  })
+
+  test("refuses a payload that is not base64, and one over the byte ceiling", () => {
+    assert.equal(reviewPhotoUploadSchema.safeParse({ ...photo, data: "not base64!" }).success, false)
+    const ceiling = Math.ceil(REVIEW_PHOTO_LIMITS.bytes / 3) * 4 + 4
+    // Assert the wiring, not the arithmetic: the schema's own maximum decodes to
+    // the byte cap, so a future edit to the constant moves the boundary with it.
+    assert.equal(
+      reviewPhotoUploadSchema.safeParse({ ...photo, data: "A".repeat(ceiling) }).success,
+      true,
+    )
+    assert.equal(
+      reviewPhotoUploadSchema.safeParse({ ...photo, data: "A".repeat(ceiling + 4) }).success,
+      false,
+    )
+  })
+
+  test("refuses an undeclared field on a photo upload", () => {
+    assert.equal(
+      reviewPhotoUploadSchema.safeParse({ ...photo, published: true }).success,
+      false,
+    )
+  })
+
+  test("the magic bytes decide the type, not the claim", () => {
+    const jpeg = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x00])
+    const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00])
+    const webp = Uint8Array.from([0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50])
+    assert.equal(sniffImageType(jpeg), "image/jpeg")
+    assert.equal(sniffImageType(png), "image/png")
+    assert.equal(sniffImageType(webp), "image/webp")
+    // RIFF that is not WebP (a WAV), a PDF, a GIF, and the empty buffer.
+    const wav = Uint8Array.from([0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x57, 0x41, 0x56, 0x45])
+    assert.equal(sniffImageType(wav), null)
+    assert.equal(sniffImageType(Uint8Array.from([0x25, 0x50, 0x44, 0x46])), null)
+    assert.equal(sniffImageType(Uint8Array.from([0x47, 0x49, 0x46, 0x38])), null)
+    assert.equal(sniffImageType(new Uint8Array(0)), null)
   })
 })
 

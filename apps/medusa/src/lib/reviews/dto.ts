@@ -1,6 +1,6 @@
-import type { PublicReview } from "@forma/contracts/review"
+import type { PublicReview, PublicReviewPhoto } from "@forma/contracts/review"
 
-import type { ReviewRow } from "../../modules/reviews/service"
+import type { ReviewPhotoRow, ReviewRow } from "../../modules/reviews/service"
 
 /**
  * Review → wire shapes.
@@ -9,6 +9,10 @@ import type { ReviewRow } from "../../modules/reviews/service"
  * the API, so `customer_id`, `order_id` and `moderated_by` cannot leak by a
  * spread. The staff DTO is a different shape on purpose — moderation needs the
  * order reference and the decision trail, and a customer never sees either.
+ *
+ * Photos travel with their review in both shapes. There is no per-photo status:
+ * a photo exists only on a pending or published review, and rejecting the review
+ * erases it, so "the review is visible" is the only condition a photo needs.
  */
 
 /** An ISO string, or `""` when a published row somehow has no timestamp. */
@@ -18,9 +22,22 @@ function isoString(value: Date | string | null): string | null {
   return null
 }
 
+export function toPublicReviewPhoto(row: ReviewPhotoRow): PublicReviewPhoto {
+  return {
+    id: row.id,
+    url: row.url,
+    width: row.width,
+    height: row.height,
+  }
+}
+
 export function toPublicReview(
   row: ReviewRow,
-  context: { author: string | null; productHandle: string | null },
+  context: {
+    author: string | null
+    productHandle: string | null
+    photos: ReviewPhotoRow[]
+  },
 ): PublicReview {
   return {
     id: row.id,
@@ -31,6 +48,7 @@ export function toPublicReview(
     published_at: isoString(row.published_at) ?? "",
     product_id: row.product_id,
     product_handle: context.productHandle,
+    photos: context.photos.map(toPublicReviewPhoto),
     verified: true,
   }
 }
@@ -51,9 +69,11 @@ export type AdminReview = {
   moderated_by: string | null
   moderation_reason: string | null
   moderated_at: string | null
+  /** What the moderator has to look at before publishing. */
+  photos: PublicReviewPhoto[]
 }
 
-export function toAdminReview(row: ReviewRow): AdminReview {
+export function toAdminReview(row: ReviewRow, photos: ReviewPhotoRow[] = []): AdminReview {
   return {
     id: row.id,
     order_id: row.order_id,
@@ -70,5 +90,6 @@ export function toAdminReview(row: ReviewRow): AdminReview {
     moderated_by: row.moderated_by,
     moderation_reason: row.moderation_reason,
     moderated_at: isoString(row.moderated_at),
+    photos: photos.map(toPublicReviewPhoto),
   }
 }

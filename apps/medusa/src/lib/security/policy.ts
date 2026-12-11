@@ -284,6 +284,12 @@ export function clientAddressKey(value: string | null | undefined): string {
  */
 export const REVIEW_RATE_LIMITS = {
   "reviews:submit": { perCustomer: 5, perIp: 15, burst: 2, windowMs: HOUR_MS },
+  /**
+   * Photos: three per review, a handful of reviews a year, but a customer may
+   * delete and re-pick a bad shot. The budget covers a retry loop without
+   * opening a write amplifier — each accepted photo is a decode and an upload.
+   */
+  "reviews:photo": { perCustomer: 12, perIp: 30, burst: 3, windowMs: HOUR_MS },
 } as const satisfies Record<string, TokenBucketRule>
 
 export type ReviewRateBucket = keyof typeof REVIEW_RATE_LIMITS
@@ -293,7 +299,14 @@ const REVIEW_ROOT = "/store/custom/reviews"
 const REVIEW_BUCKET_PATTERNS: ReadonlyArray<{
   pattern: RegExp
   bucket: ReviewRateBucket
-}> = [{ pattern: /^\/store\/custom\/reviews$/, bucket: "reviews:submit" }]
+}> = [
+  { pattern: /^\/store\/custom\/reviews$/, bucket: "reviews:submit" },
+  // POST /reviews/:id/photos and DELETE /reviews/:id/photos/:photo_id
+  {
+    pattern: /^\/store\/custom\/reviews\/[^/]+\/photos(?:\/[^/]+)?$/,
+    bucket: "reviews:photo",
+  },
+]
 
 export function reviewRateBucketFor(
   method: string,

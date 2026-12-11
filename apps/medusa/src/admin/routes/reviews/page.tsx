@@ -210,6 +210,27 @@ const ReviewQueuePage = () => {
                   <Text size="small" className="text-ui-fg-subtle">
                     {row.body.length > 160 ? `${row.body.slice(0, 157)}…` : row.body}
                   </Text>
+                  {row.photos.length > 0 ? (
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {row.photos.map((photo) => (
+                        <a
+                          key={photo.id}
+                          href={photo.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title={`${photo.width}×${photo.height}`}
+                        >
+                          <img
+                            src={photo.url}
+                            alt="Customer photo"
+                            width={56}
+                            height={56}
+                            style={{ objectFit: "cover", borderRadius: 6 }}
+                          />
+                        </a>
+                      ))}
+                    </div>
+                  ) : null}
                 </Table.Cell>
                 <Table.Cell>
                   <Text size="xsmall" className="font-mono">

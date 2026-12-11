@@ -33,7 +33,7 @@ export async function GET(req: MedusaRequest, res: MedusaResponse): Promise<void
       offset: query.offset,
     })
 
-    const [handles, names] = await Promise.all([
+    const [handles, names, photos] = await Promise.all([
       productHandlesById(
         req.scope,
         rows.map((row) => row.product_id).filter((id): id is string => Boolean(id)),
@@ -42,13 +42,24 @@ export async function GET(req: MedusaRequest, res: MedusaResponse): Promise<void
         req.scope,
         rows.map((row) => row.customer_id),
       ),
+      reviews.listPhotosForReviews(rows.map((row) => row.id)),
     ])
+
+    // One page of reviews, one photo query: grouping happens here so the DTO
+    // stays a pure mapping and a review with no photos costs nothing.
+    const photosByReview = new Map<string, typeof photos>()
+    for (const photo of photos) {
+      const list = photosByReview.get(photo.review_id) ?? []
+      list.push(photo)
+      photosByReview.set(photo.review_id, list)
+    }
 
     res.json({
       reviews: rows.map((row) =>
         toPublicReview(row, {
           author: names[row.customer_id] ?? null,
           productHandle: row.product_id ? handles[row.product_id] ?? null : null,
+          photos: photosByReview.get(row.id) ?? [],
         }),
       ),
       count,

@@ -10,6 +10,7 @@ import {
 
 import {
   REVIEW_LIMITS,
+  REVIEW_PHOTO_LIMITS,
   REVIEW_STATUSES,
   summariseRatings,
   type RatingSummary,
@@ -17,6 +18,7 @@ import {
 } from "@forma/contracts/review"
 
 import { Review } from "./models/review"
+import { ReviewPhoto } from "./models/review-photo"
 
 /* ------------------------------------------------------------------------- *
  * Row shapes
@@ -70,6 +72,40 @@ export type ListReviewsInput = {
   status?: ReviewStatus
   limit?: number
   offset?: number
+}
+
+/**
+ * A stored photo, as this module reads its own child table.
+ *
+ * `key` and `url` are both facts: the key is what an erasure deletes, the URL is
+ * what a page renders. `content_type` is always `image/jpeg` because the stored
+ * object is always the re-encoded derivative, never the upload.
+ */
+export type ReviewPhotoRow = {
+  id: string
+  review_id: string
+  key: string
+  url: string
+  width: number
+  height: number
+  bytes: number
+  content_type: string
+  position: number
+  rights_confirmed_at: Date | string
+  created_at?: Date | string
+}
+
+export type CreateReviewPhotoInput = {
+  review_id: string
+  key: string
+  url: string
+  width: number
+  height: number
+  bytes: number
+  content_type: string
+  position: number
+  /** Set by the route when the uploader affirmed the rights checkbox. */
+  rights_confirmed_at: Date
 }
 
 const MAX_PAGE = 50
@@ -165,18 +201,22 @@ function pageWindow(input: { limit?: number; offset?: number }): { take: number;
 type InjectedDependencies = {
   baseRepository: any
   reviewRepository: any
+  reviewPhotoRepository: any
 }
 
 class ReviewsModuleService extends MedusaService({
   Review,
+  ReviewPhoto,
 }) {
   protected baseRepository_: any
   protected reviewRepository_: any
+  protected reviewPhotoRepository_: any
 
   constructor(dependencies: InjectedDependencies) {
     super(...arguments)
     this.baseRepository_ = dependencies.baseRepository
     this.reviewRepository_ = dependencies.reviewRepository
+    this.reviewPhotoRepository_ = dependencies.reviewPhotoRepository
   }
 
   /* --------------------------------------------------------------------- *
@@ -464,6 +504,200 @@ class ReviewsModuleService extends MedusaService({
     }
 
     return await this.retrieveReviewOrThrow(input.id, context)
+  }
+
+  /* --------------------------------------------------------------------- * 
+   * Photos
+   *
+   * The child table's rules live here too: a slot is 0..2, one row per slot,
+   * and the stored object is the derivative the route produced. The route owns
+   * the bytes and the storage; the module owns the rows.
+   * --------------------------------------------------------------------- */
+
+  /**
+   * Every live photo for a set of reviews, in slot order.
+   *
+   * One query for a page of reviews: the public list asks once for the ids it is
+   * about to render, rather than per card. A missing id is silence, not an error
+   * — a review with no photos is the normal case.
+   */
+  @InjectManager()
+  async listPhotosForReviews(
+    review_ids: string[],
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<ReviewPhotoRow[]> {
+    const ids = [
+      ...new Set(
+        review_ids.filter((id): id is string => typeof id === "string" && id.length > 0)
+      ),
+    ]
+    if (ids.length === 0) return []
+
+    return await this.reviewPhotoRepository_.find(
+      {
+        where: { review_id: { $in: ids } },
+        options: {
+          limit: ids.length * REVIEW_PHOTO_LIMITS.count,
+          orderBy: { position: "ASC" },
+        },
+      },
+      context
+    )
+  }
+
+  /** How many photos a review already carries — the route's cap check. */
+  @InjectManager()
+  async countReviewPhotos(
+    review_id: string,
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<number> {
+    const [, count] = await this.reviewPhotoRepository_.findAndCount(
+      { where: { review_id } },
+      context
+    )
+    return count
+  }
+
+  /**
+   * Record one stored derivative.
+   *
+   * The duplicate catch sits on the public method, outside the transaction, for
+   * the same reason `createReview` does: a losing concurrent insert aborts its
+   * transaction, and the re-read that answers the coded conflict needs a usable
+   * connection.
+   */
+  @InjectManager()
+  async createReviewPhoto(
+    input: CreateReviewPhotoInput,
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<ReviewPhotoRow> {
+    try {
+      return await this.createReviewPhoto_(input, context)
+    } catch (error) {
+      if (isUniqueViolation(error) || isDuplicateReview(error)) {
+        conflict("REVIEW_PHOTO_SLOT_TAKEN")
+      }
+      throw error
+    }
+  }
+
+  @InjectTransactionManager()
+  protected async createReviewPhoto_(
+    input: CreateReviewPhotoInput,
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<ReviewPhotoRow> {
+    if (typeof input.review_id !== "string" || input.review_id.length === 0) {
+      invalid("REVIEW_ID_REQUIRED")
+    }
+    if (typeof input.key !== "string" || input.key.length === 0) {
+      invalid("REVIEW_PHOTO_KEY_REQUIRED")
+    }
+    if (typeof input.url !== "string" || input.url.length === 0) {
+      invalid("REVIEW_PHOTO_URL_REQUIRED")
+    }
+    if (input.content_type !== "image/jpeg") {
+      // The route always re-encodes to JPEG; anything else means the caller
+      // skipped the derivative step.
+      invalid("REVIEW_PHOTO_TYPE_INVALID")
+    }
+    if (
+      typeof input.position !== "number" ||
+      !Number.isInteger(input.position) ||
+      input.position < 0 ||
+      input.position >= REVIEW_PHOTO_LIMITS.count
+    ) {
+      invalid("REVIEW_PHOTO_POSITION_INVALID")
+    }
+    for (const dimension of [input.width, input.height]) {
+      if (!Number.isInteger(dimension) || dimension < 1 || dimension > REVIEW_PHOTO_LIMITS.edge) {
+        invalid("REVIEW_PHOTO_DIMENSIONS_INVALID")
+      }
+    }
+    if (
+      !Number.isInteger(input.bytes) ||
+      input.bytes < 1 ||
+      input.bytes > REVIEW_PHOTO_LIMITS.bytes
+    ) {
+      invalid("REVIEW_PHOTO_BYTES_INVALID")
+    }
+
+    const [created] = await this.reviewPhotoRepository_.create(
+      [
+        {
+          review_id: input.review_id,
+          key: input.key,
+          url: input.url,
+          width: input.width,
+          height: input.height,
+          bytes: input.bytes,
+          content_type: input.content_type,
+          position: input.position,
+          rights_confirmed_at: input.rights_confirmed_at,
+        },
+      ],
+      context
+    )
+
+    return created
+  }
+
+  /**
+   * Remove one photo row, and answer what it was so the caller can erase the
+   * object. A row that does not belong to the review is `REVIEW_PHOTO_NOT_FOUND`,
+   * which is the route's own 404 either way.
+   */
+  @InjectManager()
+  async deleteReviewPhoto(
+    input: { review_id: string; photo_id: string },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<ReviewPhotoRow> {
+    return await this.deleteReviewPhoto_(input, context)
+  }
+
+  @InjectTransactionManager()
+  protected async deleteReviewPhoto_(
+    input: { review_id: string; photo_id: string },
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<ReviewPhotoRow> {
+    const [row] = await this.reviewPhotoRepository_.find(
+      { where: { id: input.photo_id, review_id: input.review_id }, options: { limit: 1 } },
+      context
+    )
+    if (!row) notFound("REVIEW_PHOTO_NOT_FOUND")
+
+    await this.reviewPhotoRepository_.delete({ id: row.id }, context)
+    return row
+  }
+
+  /**
+   * Remove every photo row of a review, returning the rows first so the caller
+   * can erase the objects. Used when staff reject a review: the photograph must
+   * not sit in a public bucket behind a page nobody will ever see.
+   */
+  @InjectManager()
+  async deleteAllReviewPhotos(
+    review_id: string,
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<ReviewPhotoRow[]> {
+    return await this.deleteAllReviewPhotos_(review_id, context)
+  }
+
+  @InjectTransactionManager()
+  protected async deleteAllReviewPhotos_(
+    review_id: string,
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<ReviewPhotoRow[]> {
+    const rows: ReviewPhotoRow[] = await this.reviewPhotoRepository_.find(
+      { where: { review_id } },
+      context
+    )
+    if (rows.length > 0) {
+      await this.reviewPhotoRepository_.delete(
+        { id: { $in: rows.map((row) => row.id) } },
+        context
+      )
+    }
+    return rows
   }
 }
 

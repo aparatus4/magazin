@@ -1,6 +1,7 @@
 import { authenticate, defineMiddlewares } from "@medusajs/framework/http"
 
 import { MEDIA_RESULT_BODY_LIMIT } from "@forma/contracts/commission"
+import { REVIEW_PHOTO_LIMITS } from "@forma/contracts/review"
 
 import { ADMIN_BODY_LIMITS, STAFF_ROUTE_ROLES } from "../lib/staff-access/policy"
 import { requireRole } from "../lib/staff-access/require-role"
@@ -351,6 +352,10 @@ export const REVIEW_STORE_FAMILY = /^\/store\/custom\/reviews(?:\/.*)?$/i
 
 export const REVIEW_STORE_COLLECTION = /^\/store\/custom\/reviews(?:\/+)?$/i
 
+/** The customer's photo family: POST on the collection, DELETE on one photo. */
+export const REVIEW_PHOTO_ROUTE =
+  /^\/store\/custom\/reviews\/[^/]+\/photos(?:\/[^/]+)?(?:\/+)?$/i
+
 export const REVIEW_STORE_ELIGIBLE = /^\/store\/custom\/reviews\/eligible(?:\/+)?$/i
 
 export const REVIEW_ADMIN_ROUTE_MATCHER = /^\/admin\/custom\/reviews(?:\/.*)?$/i
@@ -367,6 +372,13 @@ export const REVIEW_BODY_PARSER_ROUTES = [
     matcher: /^\/store\/custom\/reviews(?:\/+)?$/i,
     methods: ["POST"],
     bodyParser: { sizeLimit: REVIEW_BODY_LIMITS.submit },
+  },
+  {
+    // A photo body is base64 inside JSON: the contract's own ceiling, so the
+    // parser and the schema cannot disagree about what "too large" means.
+    matcher: /^\/store\/custom\/reviews\/[^/]+\/photos(?:\/+)?$/i,
+    methods: ["POST"],
+    bodyParser: { sizeLimit: REVIEW_PHOTO_LIMITS.body },
   },
   {
     matcher: /^\/admin\/custom\/reviews\/[^/]+\/moderate(?:\/+)?$/i,
@@ -504,6 +516,18 @@ export default defineMiddlewares({
       // orders; ownership comes from the session, never the query.
       matcher: REVIEW_STORE_ELIGIBLE,
       middlewares: [authenticate("customer", ["session", "bearer"]), commissionOriginGuard],
+    },
+    {
+      // Photos are the customer's own upload against their own pending review.
+      // Same guard order as the collection write: identity, then Origin, then the
+      // per-identity budget — a photo is a decode and an upload, not a text row.
+      matcher: REVIEW_PHOTO_ROUTE,
+      methods: ["POST", "DELETE"],
+      middlewares: [
+        authenticate("customer", ["session", "bearer"]),
+        commissionOriginGuard,
+        reviewRateLimitGuard,
+      ],
     },
     {
       matcher: REVIEW_STORE_FAMILY,

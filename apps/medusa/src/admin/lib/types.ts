@@ -279,6 +279,13 @@ export type QuoteListResponse = {
 export type QuoteDetailResponse = { quote: QuoteDetail }
 
 /** One row of the review moderation queue (§9.8 item 6). */
+export type AdminReviewPhoto = {
+  id: string
+  url: string
+  width: number
+  height: number
+}
+
 export type AdminReview = {
   id: string
   order_id: string
@@ -295,6 +302,7 @@ export type AdminReview = {
   moderated_by: string | null
   moderation_reason: string | null
   moderated_at: string | null
+  photos: AdminReviewPhoto[]
 }
 
 export type ReviewListResponse = {

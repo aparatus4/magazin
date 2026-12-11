@@ -5073,3 +5073,91 @@ ol {
   font-size: 12px;
   color: var(--muted);
 }
+
+/* Photos on the review form (§9.8 item 6): a picker, a file list, a consent. */
+.review-form__photos {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.review-form__picker {
+  justify-self: start;
+  display: inline-flex;
+  cursor: pointer;
+}
+
+.review-form__picker:focus-within .btn {
+  outline: 2px solid var(--accent-text, var(--accent));
+  outline-offset: 2px;
+}
+
+.review-form__filelist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0;
+  font-size: 13px;
+}
+
+.review-form__filelist li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.review-form__remove {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  font-size: 12px;
+  color: var(--muted);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.review-form__rights {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.review-form__rights input {
+  margin-top: 3px;
+}
+
+/* Published photos on a review card. */
+.review-card__photos {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.review-card__photos li {
+  width: 72px;
+}
+
+.review-card__photos a {
+  display: block;
+}
+
+.review-card__photos img {
+  display: block;
+  width: 100%;
+  height: 72px;
+  object-fit: cover;
+  border-radius: var(--radius-xs);
+}

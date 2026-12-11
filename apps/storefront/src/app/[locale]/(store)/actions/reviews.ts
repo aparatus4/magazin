@@ -21,7 +21,7 @@ import { guardMutation } from "@/lib/security/request";
 export type ReviewActionState =
   | { status: "idle" }
   | { status: "error"; key: string }
-  | { status: "submitted" };
+  | { status: "submitted"; reviewId: string | null };
 
 const ID_PATTERN = /^[A-Za-z0-9_]{1,128}$/;
 
@@ -101,5 +101,5 @@ export async function submitReviewAction(
   revalidatePath(`/${locale}/account/orders/${orderId}`);
   revalidatePath(`/${locale}/reviews`);
 
-  return { status: "submitted" };
+  return { status: "submitted", reviewId: result.data.id };
 }

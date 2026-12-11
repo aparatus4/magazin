@@ -13,7 +13,7 @@ import {
   Modules,
 } from "@medusajs/framework/utils"
 
-import { REVIEW_STATUSES } from "@forma/contracts/review"
+import { REVIEW_PHOTO_LIMITS, REVIEW_STATUSES } from "@forma/contracts/review"
 
 import { ADMIN_REVIEW_STATUSES } from "../admin/lib/review-state"
 import {
@@ -27,6 +27,8 @@ import { renderEmailTemplate, supportedEmailTemplates } from "../modules/resend-
 import { REVIEWS_MODULE } from "../modules/reviews"
 import type ReviewsModuleService from "../modules/reviews/service"
 import { requireReviewableLineItem, listReviewableLineItems } from "../lib/reviews/order-eligibility"
+import { renderReviewPhoto } from "../lib/reviews/photo-derivative"
+import { putReviewPhoto, removeReviewPhoto, reviewPhotoKey } from "../lib/reviews/photo-storage"
 
 /**
  * `verify:reviews` — the verified-review module (§9.8 item 6).
@@ -436,6 +438,143 @@ export default async function verifyReviews({ container }: ExecArgs) {
   )
 
   /* ----------------------------------------------------------------------- *
+   * 3b. Review photos (§9.8 item 6's last clause)
+   *
+   * The derivative is the part worth proving here: a PNG becomes a bounded
+   * JPEG, the EXIF block does not survive, and a non-image is refused by the
+   * magic bytes. The storage round trip runs only when the public bucket is
+   * configured, and says so when it is not.
+   * ----------------------------------------------------------------------- */
+
+  console.log("\nphotos")
+
+  const { default: sharp } = await import("sharp")
+
+  const png = await sharp({
+    create: { width: 40, height: 30, channels: 3, background: { r: 200, g: 90, b: 40 } },
+  })
+    .png()
+    .toBuffer()
+
+  // A real EXIF block, so "stripped" is a fact rather than a claim.
+  const withExif = await sharp(png)
+    .jpeg()
+    .withMetadata({ exif: { IFD0: { Copyright: "FORMA verify", ImageDescription: "gps" } } })
+    .toBuffer()
+  const sourceHasExif = Boolean((await sharp(withExif).metadata()).exif)
+  check("the fixture really carries EXIF", sourceHasExif)
+
+  const derivative = await renderReviewPhoto(withExif, "image/jpeg")
+  const derivativeMeta = await sharp(derivative.data).metadata()
+  check(
+    "a raster input becomes a JPEG no larger than the edge",
+    derivative.contentType === "image/jpeg" &&
+      derivative.width === 40 &&
+      derivative.height === 30 &&
+      derivative.data.length <= REVIEW_PHOTO_LIMITS.bytes,
+    `${derivative.width}x${derivative.height} ${derivative.data.length}B`,
+  )
+  check("the stored derivative carries no EXIF", !derivativeMeta.exif, derivativeMeta.format)
+
+  await refuse(
+    "a non-image payload is refused by its magic bytes",
+    () => renderReviewPhoto(Buffer.from("this is not an image"), "image/jpeg"),
+    "REVIEW_PHOTO_TYPE_UNSUPPORTED",
+  )
+  await refuse(
+    "a declared type that disagrees with the bytes is refused",
+    () => renderReviewPhoto(withExif, "image/png"),
+    "REVIEW_PHOTO_TYPE_MISMATCH",
+  )
+
+  const storedKeys: string[] = []
+  let photoUrl: string | null = null
+  try {
+    const key = reviewPhotoKey(created.id)
+    const storedUrl = await putReviewPhoto(key, derivative.data)
+    photoUrl = storedUrl
+    storedKeys.push(key)
+    const fetched = await fetch(storedUrl)
+    check(
+      "the stored object is served back as a JPEG",
+      fetched.status === 200 &&
+        (fetched.headers.get("content-type") ?? "").includes("image/jpeg"),
+      fetched.status,
+    )
+  } catch (error) {
+    console.log(`  … storage round trip skipped: ${(error as Error).message}`)
+  }
+
+  const photo = await reviews.createReviewPhoto({
+    review_id: created.id,
+    key: storedKeys[0] ?? reviewPhotoKey(created.id),
+    url: photoUrl ?? "https://example.invalid/review.jpg",
+    width: derivative.width,
+    height: derivative.height,
+    bytes: derivative.bytes,
+    content_type: "image/jpeg",
+    position: 0,
+    rights_confirmed_at: new Date(),
+  })
+  check("a photo row is written for a review", photo.review_id === created.id && photo.position === 0)
+
+  await refuse(
+    "the same slot cannot be filled twice",
+    () =>
+      reviews.createReviewPhoto({
+        review_id: created.id,
+        key: "reviews/dupe.jpg",
+        url: "https://example.invalid/dupe.jpg",
+        width: 40,
+        height: 30,
+        bytes: 100,
+        content_type: "image/jpeg",
+        position: 0,
+        rights_confirmed_at: new Date(),
+      }),
+    "REVIEW_PHOTO_SLOT_TAKEN",
+  )
+  await refuse(
+    "a slot outside the three is refused",
+    () =>
+      reviews.createReviewPhoto({
+        review_id: created.id,
+        key: "reviews/edge.jpg",
+        url: "https://example.invalid/edge.jpg",
+        width: 40,
+        height: 30,
+        bytes: 100,
+        content_type: "image/jpeg",
+        position: REVIEW_PHOTO_LIMITS.count,
+        rights_confirmed_at: new Date(),
+      }),
+    "REVIEW_PHOTO_POSITION_INVALID",
+  )
+  await refuse(
+    "a non-JPEG derivative is refused",
+    () =>
+      reviews.createReviewPhoto({
+        review_id: created.id,
+        key: "reviews/png.jpg",
+        url: "https://example.invalid/png.jpg",
+        width: 40,
+        height: 30,
+        bytes: 100,
+        content_type: "image/png",
+        position: 1,
+        rights_confirmed_at: new Date(),
+      }),
+    "REVIEW_PHOTO_TYPE_INVALID",
+  )
+
+  check(
+    "the photo appears in the review's photo set",
+    (await reviews.listPhotosForReviews([created.id])).some((row) => row.id === photo.id),
+  )
+  check("the slot count is one", (await reviews.countReviewPhotos(created.id)) === 1)
+
+
+  /* ----------------------------------------------------------------------- *
    * 4. The review-request email (§9.8 item 11)
    * ----------------------------------------------------------------------- */
 
@@ -549,12 +688,20 @@ export default async function verifyReviews({ container }: ExecArgs) {
       const list = await fetch(`${apiBase}/store/custom/reviews?limit=5`, {
         headers: { "x-publishable-api-key": publishableKey },
       })
-      const body = (await list.json()) as { reviews?: Array<{ id: string }> }
+      const body = (await list.json()) as {
+        reviews?: Array<{ id: string; photos?: Array<{ url: string }> }>
+      }
       check("the public list answers 200 with a valid key", list.status === 200, list.status)
       check(
         "the public list contains the published review only",
         (body.reviews ?? []).some((row) => row.id === created.id) &&
           !(body.reviews ?? []).some((row) => row.id === rejected.id),
+      )
+      check(
+        "the published review carries its photo on the wire",
+        (body.reviews ?? [])
+          .find((row) => row.id === created.id)
+          ?.photos?.some((photoRow) => photoUrl === null || photoRow.url === photoUrl) === true,
       )
 
       const summary = await fetch(`${apiBase}/store/custom/reviews/summary?product_ids=${product.id}`, {
@@ -589,6 +736,9 @@ export default async function verifyReviews({ container }: ExecArgs) {
     await notificationService.deleteNotifications([firstRequest.id]).catch(() => undefined)
   }
   await purgeFixtures()
+  for (const key of storedKeys) {
+    await removeReviewPhoto(key).catch(() => undefined)
+  }
   check(
     "no review row survived the purge",
     (await (reviews as any).listReviews({ customer_id: { $in: [owner, stranger] } }, { take: 1 })).length === 0,

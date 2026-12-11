@@ -6,6 +6,7 @@ import { reviewModerateSchema } from "@forma/contracts/review"
 import { resolveReviews } from "../../../../../../lib/reviews/container"
 import { toAdminReview } from "../../../../../../lib/reviews/dto"
 import { sendReviewError } from "../../../../../../lib/reviews/http"
+import { purgeRejectedReviewPhotos } from "../../../../../../lib/reviews/photo-purge"
 import {
   requireStaffActor,
   type StaffRequest,
@@ -43,7 +44,16 @@ export async function POST(req: MedusaRequest, res: MedusaResponse): Promise<voi
       reason: body.reason ?? null,
     })
 
-    res.json({ review: toAdminReview(review) })
+    // A rejection also erases the photographs: the bucket is public, and a
+    // decision not to publish must take the bytes with it.
+    if (body.action === "reject") {
+      await purgeRejectedReviewPhotos(req.scope, review.id)
+    }
+
+    const photos =
+      body.action === "publish" ? await reviews.listPhotosForReviews([review.id]) : []
+
+    res.json({ review: toAdminReview(review, photos) })
   } catch (error) {
     sendReviewError(res, error)
   }

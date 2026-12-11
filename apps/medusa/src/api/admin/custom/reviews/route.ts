@@ -25,8 +25,16 @@ export async function GET(req: MedusaRequest, res: MedusaResponse): Promise<void
       offset: query.offset,
     })
 
+    const photos = await reviews.listPhotosForReviews(rows.map((row) => row.id))
+    const photosByReview = new Map<string, typeof photos>()
+    for (const photo of photos) {
+      const list = photosByReview.get(photo.review_id) ?? []
+      list.push(photo)
+      photosByReview.set(photo.review_id, list)
+    }
+
     res.json({
-      reviews: rows.map(toAdminReview),
+      reviews: rows.map((row) => toAdminReview(row, photosByReview.get(row.id) ?? [])),
       count,
       limit: query.limit ?? 20,
       offset: query.offset ?? 0,

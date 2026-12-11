@@ -62,7 +62,7 @@ const CreatedSchema = z.object({
 async function request(
   session: CustomerSession,
   path: string,
-  init: { method: "GET" | "POST"; body?: unknown } = { method: "GET" },
+  init: { method: "GET" | "POST" | "DELETE"; body?: unknown } = { method: "GET" },
 ): Promise<{ response: Response; body: unknown }> {
   // The publishable key is not optional on a custom `/store` route: Medusa's
   // middleware runs before `authenticate` and answers 400 `not_allowed` without
@@ -144,6 +144,73 @@ export async function submitReview(
     const parsed = CreatedSchema.safeParse(body);
     if (!parsed.success) return { ok: false, failure: { status: 0, code: "INVALID_RESPONSE" } };
     return { ok: true, data: { id: parsed.data.review.id, status: parsed.data.review.status } };
+  } catch {
+    return { ok: false, failure: { status: 0, code: null } };
+  }
+}
+
+export type UploadReviewPhotoInput = {
+  /** 0..2, the slot the customer's picker filled. */
+  position: number;
+  /** Base64 of the file the browser read; the server re-encodes it. */
+  data: string;
+  content_type: string;
+};
+
+/**
+ * Attach one photograph to a pending review.
+ *
+ * The base64 envelope is what Medusa's JSON parser accepts, and the byte cap is
+ * enforced there as well: this client is a convenience, not the control. A
+ * refusal comes back as a code the form translates.
+ */
+export async function uploadReviewPhoto(
+  session: CustomerSession,
+  reviewId: string,
+  input: UploadReviewPhotoInput,
+): Promise<ReviewApiResult<{ id: string; url: string; width: number; height: number }>> {
+  try {
+    const { response, body } = await request(
+      session,
+      `/store/custom/reviews/${encodeURIComponent(reviewId)}/photos`,
+      {
+        method: "POST",
+        body: { ...input, rights: true },
+      },
+    );
+    if (!response.ok) return { ok: false, failure: failureFrom(response.status, body) };
+
+    const parsed = z
+      .object({
+        photo: z.object({
+          id: z.string(),
+          url: z.string().url(),
+          width: z.number().int().positive(),
+          height: z.number().int().positive(),
+        }),
+      })
+      .safeParse(body);
+    if (!parsed.success) return { ok: false, failure: { status: 0, code: "INVALID_RESPONSE" } };
+    return { ok: true, data: parsed.data.photo };
+  } catch {
+    return { ok: false, failure: { status: 0, code: null } };
+  }
+}
+
+/** Remove one photograph from a pending review. */
+export async function deleteReviewPhoto(
+  session: CustomerSession,
+  reviewId: string,
+  photoId: string,
+): Promise<ReviewApiResult<{ deleted: true }>> {
+  try {
+    const { response, body } = await request(
+      session,
+      `/store/custom/reviews/${encodeURIComponent(reviewId)}/photos/${encodeURIComponent(photoId)}`,
+      { method: "DELETE" },
+    );
+    if (!response.ok) return { ok: false, failure: failureFrom(response.status, body) };
+    return { ok: true, data: { deleted: true } };
   } catch {
     return { ok: false, failure: { status: 0, code: null } };
   }
