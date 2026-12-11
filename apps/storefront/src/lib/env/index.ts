@@ -240,6 +240,29 @@ export function getCmsConfig(): { baseUrl: string } | null {
 }
 
 /**
+ * The Google place and Places key for the attributed reviews band (§9.8 item
+ * 2614), or null when the studio's profile is not configured.
+ *
+ * Fails closed to "off" like the CMS and the chat CTA: the reviews page must
+ * keep rendering when Google is unset, and a bad value is reported by
+ * `verify:env` instead of breaking a route. The key is server-only.
+ */
+export function getGoogleReviewsConfig(): {
+  apiKey: string;
+  placeId: string;
+  baseUrl: string | null;
+} | null {
+  let googleReviews: DeploymentEnv["googleReviews"];
+  try {
+    googleReviews = parseCurrentEnv().googleReviews;
+  } catch (error) {
+    if (error instanceof EnvironmentError) return null;
+    throw error;
+  }
+  return googleReviews;
+}
+
+/**
  * The Sentry DSN, or null when error monitoring is off (§9.9).
  *
  * Server-only: the browser posts to `/api/errors`, which forwards through the

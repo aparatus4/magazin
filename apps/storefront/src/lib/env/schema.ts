@@ -2,6 +2,8 @@ import { z } from "zod";
 
 import { sentryDsnProblem } from "@forma/contracts/observability";
 
+import { isGooglePlaceId } from "@forma/contracts/google-reviews";
+
 /**
  * Pure, side-effect-free validation of the storefront's environment.
  *
@@ -57,6 +59,12 @@ export interface DeploymentEnv {
    * never needs the origin and it is deliberately not a `NEXT_PUBLIC_*` value.
    */
   cms: { baseUrl: string } | null;
+  /**
+   * The attributed Google reviews band (§9.8 item 2614), or null when the
+   * studio's Google profile is not configured. Server-only: the browser never
+   * calls Places, and the key must not become a `NEXT_PUBLIC_*` value.
+   */
+  googleReviews: { apiKey: string; placeId: string; baseUrl: string | null } | null;
   /** Cloudflare Turnstile site key, or null when the challenge is not configured. */
   turnstileSiteKey: string | null;
   /**
@@ -134,6 +142,14 @@ const shape = z.strictObject({
   // backend URL: the storefront reads published editorial content from Server
   // Components, so the origin never reaches the browser.
   CMS_BASE_URL: optionalText,
+  // The attributed Google reviews band (§9.8 item 2614). Both or neither: the
+  // place id names the studio's Google Business Profile and the key reads it.
+  // Server-only — the browser never talks to Places.
+  GOOGLE_PLACE_ID: optionalText,
+  GOOGLE_PLACES_API_KEY: optionalText,
+  // Development only: a loopback stub that answers `places.get`, so the band can
+  // be driven end to end without a real Google key. Ignored in production.
+  GOOGLE_PLACES_BASE_URL: optionalText,
   RESEND_API_KEY: optionalText,
   RESEND_NEWSLETTER_AUDIENCE_ID: optionalText,
   REVALIDATE_SECRET: optionalText,
@@ -166,6 +182,14 @@ const isLoopback = (url: URL) =>
   url.hostname === "[::1]" ||
   url.hostname === "::1" ||
   url.hostname.endsWith(".localhost");
+
+/**
+ * An origin the public internet cannot reach: loopback, or a single-label name
+ * such as a compose service (`medusa`). A public host always carries a dot, so a
+ * dotted-but-private name is deliberately *not* treated as internal — the point
+ * is to recognise only what a browser could never resolve.
+ */
+const isInternalHost = (url: URL) => isLoopback(url) || !url.hostname.includes(".");
 
 const hasPath = (url: URL) => url.pathname !== "/" || url.search !== "" || url.hash !== "";
 
@@ -251,7 +275,11 @@ export function parseDeploymentEnv(
   const validateOrigin = (
     key: keyof EnvShape,
     value: string | undefined,
-    { required, httpsOnly }: { required: boolean; httpsOnly: boolean },
+    {
+      required,
+      httpsOnly,
+      allowInternal = false,
+    }: { required: boolean; httpsOnly: boolean; allowInternal?: boolean },
   ): URL | null => {
     if (!value) {
       if (required) addIssue(key, "is required");
@@ -270,11 +298,15 @@ export function parseDeploymentEnv(
       addIssue(key, "must be an origin with no path, query, or fragment");
       return null;
     }
-    if (httpsOnly && url.protocol !== "https:") {
+    // A private-network origin (loopback or a single-label compose service name)
+    // is not something a browser could reach, so the production https rules —
+    // which exist to keep the *browser* hop encrypted — do not apply to it.
+    const internal = allowInternal && isInternalHost(url);
+    if (httpsOnly && !internal && url.protocol !== "https:") {
       addIssue(key, "must use https in production");
       return null;
     }
-    if (httpsOnly && isLoopback(url)) {
+    if (httpsOnly && !internal && isLoopback(url)) {
       addIssue(key, "must not point at localhost in production");
       return null;
     }
@@ -284,6 +316,9 @@ export function parseDeploymentEnv(
   const backendUrl = validateOrigin("MEDUSA_BACKEND_URL", env.MEDUSA_BACKEND_URL, {
     required: production || requireMedusa,
     httpsOnly: production,
+    // The server hop in a single-box deploy is `http://medusa:9000` on the
+    // compose network: no TLS, and not a name the browser ever sees.
+    allowInternal: true,
   });
 
   const publishableKey = env.MEDUSA_PUBLISHABLE_KEY;
@@ -316,7 +351,12 @@ export function parseDeploymentEnv(
       required: false,
       httpsOnly: production,
     });
-    if (url && backendUrl && url.origin !== backendUrl.origin) {
+    // An internal backend URL cannot share an origin with the public one and does
+    // not need to: `http://medusa:9000` is this stack's API, reached over the
+    // compose network, while the browser is sent to the public origin. Two
+    // *public* origins that disagree are still a deployment error.
+    const backendIsInternal = backendUrl ? isInternalHost(backendUrl) : false;
+    if (url && backendUrl && !backendIsInternal && url.origin !== backendUrl.origin) {
       addIssue(
         "NEXT_PUBLIC_MEDUSA_URL",
         "must match the MEDUSA_BACKEND_URL origin so the browser and server talk to one backend",
@@ -570,6 +610,60 @@ export function parseDeploymentEnv(
     httpsOnly: production,
   });
 
+  // The attributed Google reviews band (§9.8 item 2614). Optional, and a pair:
+  // a place id without a key (or the reverse) is a typo that would fetch
+  // nothing forever, so half a pair is an issue rather than a half-on band. The
+  // key is server-only, and a review we cannot attribute is never shown — that
+  // rule lives in `lib/reviews/google.ts`.
+  let googleReviews: DeploymentEnv["googleReviews"] = null;
+  const rawPlaceId = env.GOOGLE_PLACE_ID?.trim() ?? "";
+  const rawPlacesKey = env.GOOGLE_PLACES_API_KEY?.trim() ?? "";
+  if (rawPlaceId || rawPlacesKey) {
+    const placeIdOk = isGooglePlaceId(rawPlaceId);
+    const keyOk = /^AIza[0-9A-Za-z_-]{20,}$/.test(rawPlacesKey);
+
+    if (!rawPlaceId) {
+      addIssue(
+        "GOOGLE_PLACE_ID",
+        "is required together with GOOGLE_PLACES_API_KEY; the Google band stays off without both",
+      );
+    } else if (!placeIdOk) {
+      addIssue("GOOGLE_PLACE_ID", "must be a Google place id (ChIJ… or places/ChIJ…)");
+    }
+
+    if (!rawPlacesKey) {
+      addIssue(
+        "GOOGLE_PLACES_API_KEY",
+        "is required together with GOOGLE_PLACE_ID; the Google band stays off without both",
+      );
+    } else if (PLACEHOLDER_PATTERN.test(rawPlacesKey)) {
+      addIssue("GOOGLE_PLACES_API_KEY", "still holds a placeholder value");
+    } else if (!keyOk) {
+      addIssue("GOOGLE_PLACES_API_KEY", "must be a Google API key (AIza…)");
+    }
+
+    if (placeIdOk && keyOk && !PLACEHOLDER_PATTERN.test(rawPlacesKey)) {
+      // A stub origin is a development convenience: production always talks to
+      // Google, and a non-loopback or malformed value is simply ignored rather
+      // than becoming a deployment error nobody asked for.
+      let googleBaseUrl: string | null = null;
+      const rawGoogleBase = env.GOOGLE_PLACES_BASE_URL?.trim() ?? "";
+      if (!production && rawGoogleBase) {
+        const parsedBase = validateOrigin("GOOGLE_PLACES_BASE_URL", rawGoogleBase, {
+          required: false,
+          httpsOnly: false,
+        });
+        if (parsedBase && isLoopback(parsedBase)) googleBaseUrl = parsedBase.origin;
+      }
+
+      googleReviews = {
+        apiKey: rawPlacesKey,
+        placeId: rawPlaceId.replace(/^places\//, ""),
+        baseUrl: googleBaseUrl,
+      };
+    }
+  }
+
   if (issues.length > 0) {
     throw new EnvironmentError(issues);
   }
@@ -590,6 +684,7 @@ export function parseDeploymentEnv(
     publicStripeKey: stripeKey ?? null,
     analytics,
     cms: cmsUrl ? { baseUrl: cmsUrl.origin } : null,
+    googleReviews,
     turnstileSiteKey: turnstileSiteKey ?? null,
     sentry: { dsn: sentryDsn },
   };

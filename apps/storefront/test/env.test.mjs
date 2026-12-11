@@ -128,13 +128,16 @@ test("the sales channel id is optional but must be a Medusa id when set", () => 
   );
 });
 
-test("production rejects HTTP and localhost backend origins", () => {
+test("production rejects a public HTTP backend origin", () => {
   expectIssues(
     { ...validProduction, MEDUSA_BACKEND_URL: "http://api.forma.example", NEXT_PUBLIC_MEDUSA_URL: undefined },
     "MEDUSA_BACKEND_URL",
   );
+  // A loopback backend is the private server hop of a single-box deploy, not a
+  // browser-facing origin, so it is accepted in production (see the
+  // private-network case below); a public-shaped name on plain HTTP is not.
   expectIssues(
-    { ...validProduction, MEDUSA_BACKEND_URL: "https://localhost:9000", NEXT_PUBLIC_MEDUSA_URL: undefined },
+    { ...validProduction, MEDUSA_BACKEND_URL: "http://staging.api.forma.example" },
     "MEDUSA_BACKEND_URL",
   );
 });
@@ -165,6 +168,45 @@ test("browser Medusa config must match the server config", () => {
   expectIssues(
     { ...validProduction, NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY: "pk_ffffffffffffffff" },
     "NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY",
+  );
+});
+
+test("a private-network backend origin is allowed and may differ from the public one", () => {
+  // What the compose stack actually runs: the server reaches Medusa over the
+  // compose network on plain HTTP, the browser is sent to the public API.
+  const env = parse({
+    ...validProduction,
+    MEDUSA_BACKEND_URL: "http://medusa:9000",
+    NEXT_PUBLIC_MEDUSA_URL: "https://api.forma.example",
+  });
+  assert.equal(env.medusa?.backendUrl, "http://medusa:9000");
+  assert.equal(env.medusa?.publishableKey, "pk_0123456789abcdef");
+
+  // The build phase passes the API on loopback for the same reason.
+  const built = parse({
+    ...validProduction,
+    MEDUSA_BACKEND_URL: "http://127.0.0.1:9000",
+    NEXT_PUBLIC_MEDUSA_URL: "https://api.forma.example",
+  });
+  assert.equal(built.medusa?.backendUrl, "http://127.0.0.1:9000");
+
+  // A dotted name is a public-shaped name, so it is still held to https and to
+  // the one-backend rule.
+  expectIssues(
+    {
+      ...validProduction,
+      MEDUSA_BACKEND_URL: "http://api.internal.example",
+      NEXT_PUBLIC_MEDUSA_URL: "https://api.forma.example",
+    },
+    "MEDUSA_BACKEND_URL",
+  );
+  expectIssues(
+    {
+      ...validProduction,
+      MEDUSA_BACKEND_URL: "https://api.internal.example",
+      NEXT_PUBLIC_MEDUSA_URL: "https://api.forma.example",
+    },
+    "NEXT_PUBLIC_MEDUSA_URL",
   );
 });
 
@@ -291,6 +333,65 @@ test("development hides malformed chat destinations instead of failing", () => {
   );
 
   assert.deepEqual(env.chat, { whatsappPhone: null, messengerPage: null });
+});
+
+test("the Google reviews pair must arrive together and be real", () => {
+  // Half a pair is a typo, not a half-on band.
+  expectIssues({ ...validProduction, GOOGLE_PLACE_ID: "ChIJ1234567890abc" }, "GOOGLE_PLACES_API_KEY");
+  expectIssues({ ...validProduction, GOOGLE_PLACES_API_KEY: "AIza0123456789abcdefghijklmnop" }, "GOOGLE_PLACE_ID");
+  expectIssues(
+    { ...validProduction, GOOGLE_PLACE_ID: "ChIJ1234567890abc", GOOGLE_PLACES_API_KEY: "AIza_replace_me" },
+    "GOOGLE_PLACES_API_KEY",
+  );
+  expectIssues(
+    { ...validProduction, GOOGLE_PLACE_ID: "../../etc/passwd", GOOGLE_PLACES_API_KEY: "AIza0123456789abcdefghijklmnop" },
+    "GOOGLE_PLACE_ID",
+  );
+});
+
+test("a complete Google pair is parsed, with the v1 prefix stripped", () => {
+  const env = parse({
+    ...validProduction,
+    GOOGLE_PLACE_ID: "places/ChIJ1234567890abc",
+    GOOGLE_PLACES_API_KEY: "AIza0123456789abcdefghijklmnop",
+  });
+
+  assert.deepEqual(env.googleReviews, {
+    apiKey: "AIza0123456789abcdefghijklmnop",
+    placeId: "ChIJ1234567890abc",
+    baseUrl: null,
+  });
+
+  // Unconfigured is off, not broken.
+  assert.equal(parse(validProduction).googleReviews, null);
+});
+
+test("the Places stub origin is development-only and loopback-only", () => {
+  const pair = {
+    GOOGLE_PLACE_ID: "ChIJ1234567890abc",
+    GOOGLE_PLACES_API_KEY: "AIza0123456789abcdefghijklmnop",
+  };
+
+  const stub = parseDeploymentEnv(
+    { ...pair, GOOGLE_PLACES_BASE_URL: "http://127.0.0.1:4555" },
+    { mode: "development" },
+  );
+  assert.equal(stub.googleReviews?.baseUrl, "http://127.0.0.1:4555");
+
+  // Production always talks to Google, whatever the variable says.
+  const production = parse({
+    ...validProduction,
+    ...pair,
+    GOOGLE_PLACES_BASE_URL: "http://127.0.0.1:4555",
+  });
+  assert.equal(production.googleReviews?.baseUrl, null);
+
+  // A non-loopback host in development is ignored rather than trusted.
+  const remote = parseDeploymentEnv(
+    { ...pair, GOOGLE_PLACES_BASE_URL: "http://stub.example.test" },
+    { mode: "development" },
+  );
+  assert.equal(remote.googleReviews?.baseUrl, null);
 });
 
 test("requireMedusa enforces credentials even in development", () => {
