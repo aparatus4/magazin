@@ -30,7 +30,17 @@ x-medusa-env: &medusa-env
   # Leave V8 room to GC above the working set but below the 900m cgroup
   # ceiling, so a leak is collected instead of being SIGKILLed abruptly.
   NODE_OPTIONS: "--enable-source-maps --max-old-space-size=640"
-  DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+  # `sslmode=disable` is load-bearing, not decoration. Medusa's
+  # `getDefaultDriverOptions()` treats every host that is not `localhost` /
+  # `127.0.0.1` as remote and hands the module connections
+  # `ssl: {rejectUnauthorized: false}` — but this Postgres speaks plaintext over
+  # the compose network, so that mode fails with "The server does not support SSL
+  # connections" inside a pool created with `propagateCreateError: false`, which
+  # swallows it and waits the full acquire timeout: `medusa db:migrate` prints a
+  # generic "connection timed out" after three successful queries, and the API
+  # never boots. The parameter is matched by Medusa's own heuristic and honoured
+  # by node-postgres, so it fixes both. Do not remove it.
+  DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable
   REDIS_URL: redis://valkey:6379
   JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in deploy/.env}
   COOKIE_SECRET: ${COOKIE_SECRET:?set COOKIE_SECRET in deploy/.env}
