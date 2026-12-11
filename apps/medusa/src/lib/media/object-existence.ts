@@ -42,6 +42,10 @@ export type AssetExistenceState =
   | "rejected"
   | "deleted"
   | "expired"
+  // Quote-only states (§9.7): the model's own lifecycle, same buckets.
+  | "accepted"
+  | "retryable_error"
+  | "abandoned"
 
 export type AssetExistenceRow = {
   id: string
@@ -127,9 +131,26 @@ export type ObjectExistenceInput = {
   prefix?: string
   /** True when the bucket listing stopped at its cap. */
   truncated?: boolean
+  /**
+   * Module-specific lifecycle rules. The two modules share the buckets but not
+   * their state tuples (a commission is `available` where a quote is `accepted`),
+   * so the caller states which states must hold bytes. Omitted = commissions.
+   */
+  requirements?: ObjectExistenceRequirements
+}
+
+export type ObjectExistenceRequirements = {
+  /** States whose staging object must still be present. */
+  readonly staging?: ReadonlySet<string>
+  /** States whose quarantined object must still be present. */
+  readonly quarantine?: ReadonlySet<string>
+  /** States whose bytes the sweeps should already have removed. */
+  readonly erased?: ReadonlySet<string>
 }
 
 export const COMMISSION_OBJECT_PREFIX = "v1/commissions/"
+/** The quote module's keys: same two buckets, its own container (§9.7 item 2563). */
+export const QUOTE_OBJECT_PREFIX = "v1/quotes/"
 
 /** A key never appears in a report or a log line — only this (§8.7.3 J). */
 export function keyFingerprint(key: string): string {
@@ -152,6 +173,24 @@ const QUARANTINE_REQUIRED: ReadonlySet<AssetExistenceState> = new Set([
 /** States whose objects the sweeps are supposed to have removed. */
 const ERASED_STATES: ReadonlySet<AssetExistenceState> = new Set(["deleted", "expired"])
 
+/**
+ * The quote module's rules (§9.7): one model file per asset, no preview and no
+ * published derivative, and `accepted` / `retryable_error` still hold their
+ * quarantined bytes. `abandoned` is erased like `expired` — the replacement
+ * intent's sweep is the only thing that removes it.
+ */
+export const QUOTE_REQUIREMENTS: ObjectExistenceRequirements = {
+  staging: new Set(["uploaded"]),
+  quarantine: new Set([
+    "quarantined",
+    "processing",
+    "accepted",
+    "rejected",
+    "retryable_error",
+  ]),
+  erased: new Set(["deleted", "expired", "abandoned"]),
+}
+
 const asTime = (value: Date | string | null): number | null => {
   if (value === null) return null
   const time = value instanceof Date ? value.getTime() : new Date(value).getTime()
@@ -161,6 +200,12 @@ const asTime = (value: Date | string | null): number | null => {
 export function planObjectReconciliation(input: ObjectExistenceInput): ObjectExistenceReport {
   const prefix = input.prefix ?? COMMISSION_OBJECT_PREFIX
   const now = input.now.getTime()
+  // Module-specific lifecycle rules; commissions are the default so every
+  // existing caller keeps its behaviour.
+  const stagingRequired: ReadonlySet<string> = input.requirements?.staging ?? STAGING_REQUIRED
+  const quarantineRequired: ReadonlySet<string> =
+    input.requirements?.quarantine ?? QUARANTINE_REQUIRED
+  const erasedStates: ReadonlySet<string> = input.requirements?.erased ?? ERASED_STATES
 
   const buckets: MediaBucket[] = ["staging", "quarantine"]
   const present: Record<MediaBucket, Set<string>> = {
@@ -208,7 +253,7 @@ export function planObjectReconciliation(input: ObjectExistenceInput): ObjectExi
       continue
     }
 
-    if (ERASED_STATES.has(asset.state)) {
+    if (erasedStates.has(asset.state)) {
       // `expired` keeps its keys as history but its bytes are supposed to be
       // gone, so it references nothing either — a leftover is an orphan.
       continue
@@ -240,10 +285,10 @@ export function planObjectReconciliation(input: ObjectExistenceInput): ObjectExi
       required.push({ field, bucket, key })
     }
 
-    if (STAGING_REQUIRED.has(asset.state)) {
+    if (stagingRequired.has(asset.state)) {
       demand("staging_key", "staging", asset.staging_key)
     }
-    if (QUARANTINE_REQUIRED.has(asset.state)) {
+    if (quarantineRequired.has(asset.state)) {
       // After finalize `object_key` and `quarantine_key` are the same value; the
       // object is the one the worker scans, so prefer it and fall back.
       if (asset.object_key) demand("object_key", "quarantine", asset.object_key)
@@ -274,7 +319,7 @@ export function planObjectReconciliation(input: ObjectExistenceInput): ObjectExi
     // A staging object that should already be gone. Finalize removes it
     // best-effort, so this is a cleanup candidate, never a fatal finding.
     if (stagingKey && present.staging.has(stagingKey)) {
-      if (!STAGING_REQUIRED.has(asset.state) && asset.state !== "intent") {
+      if (!stagingRequired.has(asset.state) && asset.state !== "intent") {
         staleStaging.push({
           asset_id: asset.id,
           bucket: "staging",

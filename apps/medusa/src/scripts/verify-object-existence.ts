@@ -1,11 +1,15 @@
 import { ExecArgs } from "@medusajs/framework/types"
 
 import type { CommissionAssetRow } from "../modules/commissions/service"
+import type { QuoteAssetRow } from "../modules/quotes/service"
 import { resolveCommissions } from "../lib/commissions/container"
+import { resolveQuotes } from "../lib/quotes/container"
 import { resolveMediaStorage } from "../lib/media"
 import type { MediaStorage } from "../lib/media/storage"
 import {
   COMMISSION_OBJECT_PREFIX,
+  QUOTE_OBJECT_PREFIX,
+  QUOTE_REQUIREMENTS,
   describeReport,
   keyFingerprint,
   planObjectReconciliation,
@@ -17,6 +21,31 @@ import {
 import { createMemoryMediaStorage } from "../lib/media/testing"
 
 /* eslint-disable no-console */
+
+/**
+ * One row of either module, in the shape the plan reads. Quote rows carry no
+ * preview and no published derivative (`v1/quotes/` has one model file per
+ * asset), so those fields are null and the plan's fallback chain simply skips.
+ */
+function toAssetRow(
+  row: CommissionAssetRow | QuoteAssetRow
+): AssetExistenceRow {
+  const extended = row as CommissionAssetRow & {
+    object_key?: string | null
+    preview_key?: string | null
+    public_derivative_key?: string | null
+  }
+  return {
+    id: row.id,
+    state: row.state,
+    staging_key: row.staging_key,
+    quarantine_key: row.quarantine_key,
+    object_key: extended.object_key ?? null,
+    preview_key: extended.preview_key ?? null,
+    public_derivative_key: extended.public_derivative_key ?? null,
+    intent_expires_at: row.intent_expires_at,
+  }
+}
 
 /**
  * `pnpm --dir apps/medusa verify:object-existence [check|--apply]`
@@ -375,55 +404,122 @@ export default async function verifyObjectExistence({ container, args }: ExecArg
       "The bucket half of item 2357 stays unproven until R2_PRIVATE_ENDPOINT and both private buckets are real."
     )
   } else {
-    const service = resolveCommissions(container)
+    const commissions = resolveCommissions(container)
+    const quotes = resolveQuotes(container)
 
-    const rows: CommissionAssetRow[] = []
-    for (let skip = 0; ; skip += PAGE_SIZE) {
-      const page = await service.listAssetsForReconciliation({ take: PAGE_SIZE, skip })
-      rows.push(...page)
-      if (page.length < PAGE_SIZE) break
-    }
-
-    const assets: AssetExistenceRow[] = rows.map((row) => ({
-      id: row.id,
-      state: row.state,
-      staging_key: row.staging_key,
-      quarantine_key: row.quarantine_key,
-      object_key: row.object_key,
-      preview_key: row.preview_key,
-      public_derivative_key: row.public_derivative_key,
-      intent_expires_at: row.intent_expires_at,
-    }))
-
-    const listBuckets = async () => {
-      const [staging, quarantine] = await Promise.all([
-        live.storage!.list("staging", { prefix: COMMISSION_OBJECT_PREFIX, limit: LIST_LIMIT }),
-        live.storage!.list("quarantine", { prefix: COMMISSION_OBJECT_PREFIX, limit: LIST_LIMIT }),
-      ])
-      return {
-        staging,
-        quarantine,
-        truncated: staging.length >= LIST_LIMIT || quarantine.length >= LIST_LIMIT,
+    const readCommissionRows = async (): Promise<CommissionAssetRow[]> => {
+      const rows: CommissionAssetRow[] = []
+      for (let skip = 0; ; skip += PAGE_SIZE) {
+        const page = await commissions.listAssetsForReconciliation({ take: PAGE_SIZE, skip })
+        rows.push(...page)
+        if (page.length < PAGE_SIZE) break
       }
+      return rows
     }
 
-    const planLive = async (): Promise<ObjectExistenceReport> => {
-      const listed = await listBuckets()
-      return planObjectReconciliation({
-        assets,
-        objects: { staging: listed.staging, quarantine: listed.quarantine },
+    const readQuoteRows = async (): Promise<QuoteAssetRow[]> => {
+      const rows: QuoteAssetRow[] = []
+      for (let skip = 0; ; skip += PAGE_SIZE) {
+        const page = await quotes.listAssetsForReconciliation({ take: PAGE_SIZE, skip })
+        rows.push(...page)
+        if (page.length < PAGE_SIZE) break
+      }
+      return rows
+    }
+
+    /**
+     * The two modules share the buckets and nothing else. Quote models
+     * (`v1/quotes/…`) were outside this scan until the audit found it: the gate
+     * could report "the database and the private buckets agree" after a restore
+     * had lost every customer model, because it only ever read `commission_asset`
+     * under the commission prefix.
+     */
+    const modules = async () => [
+      {
+        name: "commissions",
+        prefix: COMMISSION_OBJECT_PREFIX,
+        requirements: undefined,
+        assets: (await readCommissionRows()).map(toAssetRow),
+      },
+      {
+        name: "quotes",
+        prefix: QUOTE_OBJECT_PREFIX,
+        requirements: QUOTE_REQUIREMENTS,
+        assets: (await readQuoteRows()).map(toAssetRow),
+      },
+    ]
+
+    const planModule = async (module: {
+      name: string
+      prefix: string
+      requirements: typeof QUOTE_REQUIREMENTS | undefined
+      assets: AssetExistenceRow[]
+    }): Promise<{ name: string; report: ObjectExistenceReport }> => {
+      const [staging, quarantine] = await Promise.all([
+        live.storage!.list("staging", { prefix: module.prefix, limit: LIST_LIMIT }),
+        live.storage!.list("quarantine", { prefix: module.prefix, limit: LIST_LIMIT }),
+      ])
+      const report = planObjectReconciliation({
+        assets: module.assets,
+        objects: { staging, quarantine },
         now: new Date(),
-        truncated: listed.truncated,
+        prefix: module.prefix,
+        requirements: module.requirements,
+        truncated: staging.length >= LIST_LIMIT || quarantine.length >= LIST_LIMIT,
       })
+      return { name: module.name, report }
     }
 
-    let report = await planLive()
-    console.log(`\nlive: ${describeReport(report, PRINT_LIMIT).join("\n     ")}`)
+    const planLive = async () => {
+      const planned: { name: string; report: ObjectExistenceReport }[] = []
+      for (const module of await modules()) planned.push(await planModule(module))
+      return planned
+    }
+
+    /**
+     * Every key a live row names *right now*.
+     *
+     * `--apply` used to delete from a listing snapshot, so an object written
+     * between the listing and the purge (a worker's preview, a publish) was
+     * classified as an orphan and removed — and the row that named it then
+     * pointed at deleted bytes. Re-reading the rows before each delete is the
+     * cheap half of the invariant "an object a live row names is never deleted".
+     */
+    const referencedNow = async (): Promise<Set<string>> => {
+      const erased = new Set(["deleted", "expired", "abandoned"])
+      const referenced = new Set<string>()
+      const merged = [...(await readCommissionRows()), ...(await readQuoteRows())].map(toAssetRow)
+      for (const row of merged) {
+        if (erased.has(row.state)) continue
+        for (const [bucket, key] of [
+          ["staging", row.staging_key],
+          ["quarantine", row.quarantine_key],
+          ["quarantine", row.object_key],
+          ["quarantine", row.preview_key],
+          ["quarantine", row.public_derivative_key],
+        ] as const) {
+          if (key) referenced.add(`${bucket}:${key}`)
+        }
+      }
+      return referenced
+    }
+
+    let reports = await planLive()
+    for (const { name, report } of reports) {
+      console.log(`\nlive ${name}: ${describeReport(report, PRINT_LIMIT).join("\n     ")}`)
+    }
 
     if (apply) {
-      const removals = removalPlan(report)
+      const removals = reports.flatMap(({ report }) => removalPlan(report))
       console.log(`\napply: removing ${removals.length} object(s) this scan owns and no live row names`)
       for (const removal of removals) {
+        const stillNamed = (await referencedNow()).has(`${removal.bucket}:${removal.key}`)
+        if (stillNamed) {
+          console.log(
+            `  kept ${removal.bucket} key=${removal.fingerprint} — a live row names it now`
+          )
+          continue
+        }
         try {
           // Erasure in the bucket sense: every version, not a delete marker.
           await live.storage.purge(removal.bucket, removal.key)
@@ -435,28 +531,33 @@ export default async function verifyObjectExistence({ container, args }: ExecArg
           )
         }
       }
-      report = await planLive()
-      console.log(`\nafter apply: ${describeReport(report, PRINT_LIMIT).join("\n            ")}`)
+      reports = await planLive()
+      for (const { name, report } of reports) {
+        console.log(`\nafter apply ${name}: ${describeReport(report, PRINT_LIMIT).join("\n            ")}`)
+      }
     }
 
-    if (!report.safe) {
-      const summary =
-        report.dangling.length + report.orphans.length + report.uncleared_tombstones.length > 0
-          ? "the database and the private buckets disagree"
-          : "the bucket listing could not certify absence"
-      failures.push(`live reconciliation: ${summary}`)
-      console.error(`  FAIL live reconciliation: ${summary}`)
-      if (restoreGate) {
-        console.error(
-          "  do not re-enable the application against this state: reconcile the objects first"
-        )
+    const unsafe = reports.filter(({ report }) => !report.safe)
+    if (unsafe.length > 0) {
+      for (const { name, report } of unsafe) {
+        const summary =
+          report.dangling.length + report.orphans.length + report.uncleared_tombstones.length > 0
+            ? "the database and the private buckets disagree"
+            : "the bucket listing could not certify absence"
+        failures.push(`live reconciliation (${name}): ${summary}`)
+        console.error(`  FAIL live reconciliation (${name}): ${summary}`)
+        if (restoreGate) {
+          console.error(
+            "  do not re-enable the application against this state: reconcile the objects first"
+          )
+        }
       }
-    } else if (report.stale_staging.length > 0) {
+    } else if (reports.some(({ report }) => report.stale_staging.length > 0)) {
       console.log(
-        `live: ${report.stale_staging.length} stale staging copy/copies remain; re-run with --apply to remove them`
+        "\nlive: stale staging copies remain; re-run with --apply to remove them"
       )
     } else {
-      console.log("live: the database and the private buckets agree")
+      console.log("\nlive: the database and the private buckets agree")
     }
   }
 

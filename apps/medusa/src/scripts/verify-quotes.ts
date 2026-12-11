@@ -536,6 +536,32 @@ export default async function verifyQuotes({ container }: ExecArgs) {
     if (!accepted.quote.accepted_at) throw new Error("no accepted_at")
   })
 
+  await refuse(
+    "a system actor other than the checkout cannot convert an accepted quote",
+    async () =>
+      service.markQuoteConverted({
+        quote_id: quoteId,
+        expected_aggregate_version: (
+          await service.retrieveQuoteOrThrow(quoteId)
+        ).aggregate_version,
+        actor: { kind: "user", id: "user_verify_converter", roles: ["ops"] as any },
+      }),
+    "FORBIDDEN_ACTOR",
+  )
+
+  await refuse(
+    "a foreign customer cannot convert someone else's accepted quote",
+    async () =>
+      service.markQuoteConverted({
+        quote_id: quoteId,
+        expected_aggregate_version: (
+          await service.retrieveQuoteOrThrow(quoteId)
+        ).aggregate_version,
+        actor: { kind: "customer", id: "cus_someone_else", roles: [] as any },
+      }),
+    "QUOTE_NOT_FOUND",
+  )
+
   await check("conversion builds one server-priced cart", async () => {
     const fresh = await service.retrieveQuoteOrThrow(quoteId)
     const converted = await run(convertQuoteToCartWorkflow as any, {

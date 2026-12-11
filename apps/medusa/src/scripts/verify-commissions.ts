@@ -2588,6 +2588,67 @@ export default async function verifyCommissions({ container }: ExecArgs) {
     }
   })
 
+  await check("an upload intent waits for the owner's quota lock", async () => {
+    // The daily budget is a read-then-insert; without a lock two intents both
+    // read the same usage and both pass. The service takes a transaction-scoped
+    // advisory lock on the owner, so a competing session must be waited out.
+    const ownerId = `${OWNER_PREFIX}_quota_${Date.now()}`
+    const quotaActor = { kind: "customer" as const, id: ownerId, roles: [] as any[] }
+    const created = await service.createCommission({
+      owner_customer_id: ownerId,
+      subject_type: "person",
+      style_key: "classical",
+      size_key: "24cm",
+      finish_key: "sandstone",
+      consent_version: SOURCE_PHOTO_CONSENT.version,
+      actor: quotaActor,
+    })
+    await createCommissionCustomerLink(container, created.id, ownerId)
+
+    let releaseLock!: () => void
+    const locked = new Promise<void>((resolve) => {
+      releaseLock = resolve
+    })
+    const holder = knex.transaction(async (trx: any) => {
+      await trx.raw("select pg_advisory_xact_lock(hashtextextended(?, 0))", [ownerId])
+      await locked
+    })
+    await new Promise((resolve) => setTimeout(resolve, 150))
+
+    const intent = createUploadIntentWorkflow(container).run({
+      input: {
+        commission_id: created.id,
+        actor: quotaActor,
+        request: {
+          role: "source_photo",
+          content_type: "image/png",
+          display_filename: "quota.png",
+          claimed_byte_size: PHOTO.byteLength,
+        },
+        source_photo_consent: { consent_version: SOURCE_PHOTO_CONSENT.version },
+        marketing_consent: null,
+      },
+      throwOnError: false,
+    })
+
+    const first = await Promise.race([
+      intent.then(
+        (outcome: any) => (outcome?.result ? "finished" : "failed"),
+        (error: unknown) => `threw: ${(error as Error).message}`
+      ),
+      new Promise((resolve) => setTimeout(() => resolve("blocked"), 1_000)),
+    ])
+
+    releaseLock()
+    await holder
+
+    if (first !== "blocked") {
+      throw new Error(`the intent did not wait for the quota lock (${first})`)
+    }
+    const settled = (await intent) as any
+    if (!settled?.result) throw new Error("the intent failed after the lock was released")
+  })
+
   await check("fixtures removed", async () => {
     clearInjectedMediaServices()
     injectMediaObjectReader(null)

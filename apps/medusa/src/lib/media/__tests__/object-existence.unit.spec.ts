@@ -1,10 +1,13 @@
 import {
   COMMISSION_OBJECT_PREFIX,
+  QUOTE_OBJECT_PREFIX,
+  QUOTE_REQUIREMENTS,
   describeReport,
   keyFingerprint,
   planObjectReconciliation,
   removalPlan,
   type AssetExistenceRow,
+  type ObjectExistenceInput,
   type ObjectExistenceReport,
 } from "../object-existence"
 import { createMemoryMediaStorage } from "../testing"
@@ -34,7 +37,7 @@ const asset = (overrides: Partial<AssetExistenceRow> & { id: string }): AssetExi
 const plan = (
   assets: AssetExistenceRow[],
   objects: Partial<Record<"staging" | "quarantine", { key: string; byteSize: number }[]>> = {},
-  extra: { truncated?: boolean; prefix?: string } = {}
+  extra: Partial<Pick<ObjectExistenceInput, "truncated" | "prefix" | "requirements">> = {}
 ): ObjectExistenceReport => planObjectReconciliation({ assets, objects, now: NOW, ...extra })
 
 const listing = (...keys: string[]) => keys.map((k) => ({ key: k, byteSize: 10 }))
@@ -271,5 +274,65 @@ describe("object existence reconciliation", () => {
 
     for (const entry of removalPlan(report)) await storage.remove(entry.bucket, entry.key)
     expect(await storage.list("quarantine")).toEqual([{ key: key("kept"), byteSize: 9 }])
+  })
+})
+
+describe("quote requirements (§9.7)", () => {
+  const quoteKey = (name: string) => `${QUOTE_OBJECT_PREFIX}quo_test/${name}/${name}.stl`
+  const quotePlan = (
+    assets: AssetExistenceRow[],
+    objects: Partial<Record<"staging" | "quarantine", { key: string; byteSize: number }[]>> = {}
+  ) =>
+    plan(assets, objects, {
+      prefix: QUOTE_OBJECT_PREFIX,
+      requirements: QUOTE_REQUIREMENTS,
+    })
+
+  it("demands an accepted model's quarantined object", () => {
+    const row = asset({ id: "q1", state: "accepted", quarantine_key: quoteKey("model") })
+
+    const missing = quotePlan([row])
+    expect(missing.safe).toBe(false)
+    expect(missing.required_objects).toBe(1)
+    expect(missing.dangling[0]).toMatchObject({
+      field: "quarantine_key",
+      bucket: "quarantine",
+    })
+
+    expect(quotePlan([row], { quarantine: listing(quoteKey("model")) }).safe).toBe(true)
+  })
+
+  it("demands a retryable model's bytes as well", () => {
+    const row = asset({ id: "q2", state: "retryable_error", quarantine_key: quoteKey("retry") })
+    expect(quotePlan([row]).safe).toBe(false)
+    expect(quotePlan([row], { quarantine: listing(quoteKey("retry")) }).safe).toBe(true)
+  })
+
+  it("treats an abandoned model's leftover as an orphan, not as a reference", () => {
+    // The replacement-intent sweep is the only thing that removes it, so a
+    // survivor is an erasure failure — the same rule `expired` already had.
+    const row = asset({ id: "q3", state: "abandoned", staging_key: quoteKey("abandoned") })
+    const report = quotePlan([row], { staging: listing(quoteKey("abandoned")) })
+
+    expect(report.orphans).toHaveLength(1)
+    expect(report.safe).toBe(false)
+  })
+
+  it("shows why the commission-only scan was blind: the same row demands nothing", () => {
+    // No requirements, default prefix: `accepted` is not a commission state that
+    // requires bytes, so the gate would have certified this pair as safe. That is
+    // the exact blindness the restore gate had for every quote model.
+    const row = asset({ id: "q4", state: "accepted", quarantine_key: quoteKey("blind") })
+    const blind = plan([row])
+    expect(blind.required_objects).toBe(0)
+    expect(blind.safe).toBe(true)
+  })
+
+  it("keeps each module's prefix isolated", () => {
+    // A quote object listed while planning commissions is neither a reference nor
+    // an orphan: the scan has to run once per module, not once per bucket.
+    const report = plan([], { quarantine: listing(quoteKey("model")) })
+    expect(report.listed_objects).toBe(0)
+    expect(report.orphans).toHaveLength(0)
   })
 })

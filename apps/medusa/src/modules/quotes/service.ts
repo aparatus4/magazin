@@ -341,6 +341,28 @@ class QuotesModuleService extends MedusaService({
     )
   }
 
+  /**
+   * Every model row, paged, for the restore gate (§8.7.5 criterion 10).
+   *
+   * `verify-object-existence` compares the database with the two private buckets,
+   * and quote models live in the same buckets as commission photographs under
+   * their own `v1/quotes/` prefix. Without this read the gate could certify a
+   * restore while every customer model was missing. Ordered by `id` so paging is
+   * stable; the caller stops on a short page.
+   */
+  @InjectManager()
+  async listAssetsForReconciliation(
+    input: { take?: number; skip?: number } = {},
+    @MedusaContext() context: Context<EntityManager> = {},
+  ): Promise<QuoteAssetRow[]> {
+    const take = Math.min(Math.max(input.take ?? 500, 1), 1000)
+    const skip = Math.max(input.skip ?? 0, 0)
+    return await this.quoteAssetRepository_.find(
+      { orderBy: { id: "ASC" }, take, skip },
+      context,
+    )
+  }
+
   @InjectManager()
   async listEventsFor(
     quoteId: string,
@@ -1914,6 +1936,20 @@ class QuotesModuleService extends MedusaService({
     @MedusaContext() context: Context<EntityManager> = {},
   ): Promise<{ quote: QuoteRow; event: QuoteEventRow }> {
     const quote = await this.retrieveQuoteOrThrow(input.quote_id, context)
+
+    // The guard table allows this edge for `customer | system` only, but the
+    // service enforced neither — and this is the edge that publishes money: it
+    // turns an accepted price into a cart. A customer must own the quote (a
+    // foreign one answers the same 404 as a missing one, decided before any
+    // status comparison so it cannot be used as an oracle), and any other actor
+    // kind is refused outright rather than inheriting an unauthenticated convert.
+    if (input.actor.kind !== "customer" && input.actor.kind !== "system") {
+      throw new MedusaError(MedusaError.Types.NOT_ALLOWED, "FORBIDDEN_ACTOR")
+    }
+    if (input.actor.kind === "customer" && input.actor.id !== quote.owner_customer_id) {
+      notFound("QUOTE_NOT_FOUND")
+    }
+
     if (quote.status !== "accepted") conflict("QUOTE_NOT_ACCEPTED")
     if (quote.aggregate_version !== input.expected_aggregate_version) {
       conflict("STALE_STATE")

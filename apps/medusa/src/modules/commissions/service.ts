@@ -22,6 +22,11 @@ import {
 
 import { Commission } from "./models/commission"
 import { CommissionAsset } from "./models/commission-asset"
+import {
+  decideUploadQuota,
+  quotaExceeded,
+  quotaWindowStart,
+} from "../../lib/media/upload-quota"
 import { CommissionCharge } from "./models/commission-charge"
 import { CommissionEvent } from "./models/commission-event"
 import {
@@ -2187,6 +2192,8 @@ class CommissionsModuleService extends MedusaService({
       marketing_consent_version?: string | null
       marketing_consent_at?: Date | null
       retention_deadline?: Date | null
+      /** Meter this intent against the owner's daily budget (§8.7.3 I). */
+      enforce_quota?: { now: Date }
     },
     @MedusaContext() context: Context<EntityManager> = {}
   ): Promise<CommissionAssetRow> {
@@ -2210,9 +2217,35 @@ class CommissionsModuleService extends MedusaService({
       marketing_consent_version?: string | null
       marketing_consent_at?: Date | null
       retention_deadline?: Date | null
+      enforce_quota?: { now: Date }
     },
     @MedusaContext() context: Context<EntityManager> = {}
   ): Promise<CommissionAssetRow> {
+    if (input.enforce_quota) {
+      // §8.7.3 I. The workflow checks the budget early and cheaply; this is the
+      // check that holds. The advisory lock is transaction-scoped, so two intents
+      // racing for the last bytes serialise here and the loser re-reads the usage
+      // the winner just committed. Without it both read the same usage and both
+      // pass — a 500 MiB day became 500 MiB × concurrency.
+      const manager = context.transactionManager as EntityManager
+      const owner = (
+        await this.retrieveCommissionOrThrow(input.commission_id, context)
+      ).owner_customer_id
+      await manager
+        .getConnection()
+        .execute("select pg_advisory_xact_lock(hashtextextended(?, 0))", [owner])
+      const usage = await this.ownerUploadUsage(
+        { owner_customer_id: owner, since: quotaWindowStart(input.enforce_quota.now) },
+        context
+      )
+      const quota = decideUploadQuota({
+        usage,
+        requested_bytes: input.claimed_byte_size,
+        now: input.enforce_quota.now,
+      })
+      if (!quota.allowed) throw quotaExceeded(quota)
+    }
+
     const [created] = await this.commissionAssetRepository_.create(
       [
         {

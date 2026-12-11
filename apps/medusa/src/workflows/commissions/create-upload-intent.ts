@@ -134,8 +134,9 @@ const createIntentStep = createStep(
     // and cannot be retried into existence by a Race against the expiry sweep.
     // Staff proofs and finals are studio work, not customer uploads, and are not
     // metered against the commission's owner.
-    if (input.actor.kind === "customer" && request.role === "source_photo") {
-      const now = new Date()
+    const meterUploads = input.actor.kind === "customer" && request.role === "source_photo"
+    const now = new Date()
+    if (meterUploads) {
       const usage = await service.ownerUploadUsage({
         owner_customer_id: commission.owner_customer_id,
         since: quotaWindowStart(now),
@@ -147,7 +148,6 @@ const createIntentStep = createStep(
       })
       if (!quota.allowed) throw quotaExceeded(quota)
     }
-
     // Server-generated keys: the display filename never becomes a path.
     const keys = buildUploadKeys({
       ownerId: commission.id,
@@ -174,6 +174,9 @@ const createIntentStep = createStep(
         : null,
       marketing_consent_at: marketingConsentAt,
       retention_deadline: null,
+      // The service re-checks under an advisory lock, because this read and the
+      // insert above are not atomic on their own.
+      ...(meterUploads ? { enforce_quota: { now } } : {}),
     })
 
     const storage = resolveMediaStorage(container)
