@@ -15,18 +15,12 @@
 
 {$SITE_HOST} {
 	encode zstd gzip
-	# A store that renders prices must not serve a cached document to the wrong
-	# visitor: let Cloudflare cache only /_next/static and images, and tell it
-	# not to cache HTML at all.
-	#
-	# Security headers are NOT set here. The storefront emits its own policy
-	# (CSP, HSTS, COOP, Permissions-Policy, nosniff, Referrer-Policy) from
-	# `next.config.ts`; setting two of them here as well produced duplicated
-	# response fields (`referrer-policy` twice), which the deployed-header gate
-	# caught as a failure after the first QA deploy. One owner, one value.
-	header {
-		Cache-Control "no-store, must-revalidate"
-	}
+	# Cache-Control is NOT set here either. Next already answers HTML with
+	# `private, no-cache, no-store, must-revalidate` and static assets with
+	# `public, max-age=31536000, immutable`; a blanket `no-store` here appended a
+	# second value to every asset, so Cloudflare bypassed the edge cache for the
+	# whole JS bundle (cf-cache-status: BYPASS). The proxy shapes transport, not
+	# cache policy.
 	reverse_proxy storefront:3000
 }
 
