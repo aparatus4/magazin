@@ -13,31 +13,8 @@
 	}
 }
 
-# Cloudflare-only ingress, imported by every site.
-#
-# Both apps derive their rate-limit keys from headers Cloudflare writes and
-# overwrites — `cf-connecting-ip`, `X-Forwarded-For`, `X-Real-IP` — so an origin
-# that answers a direct request lets a caller choose its own bucket. This refuses
-# anything whose peer is not a Cloudflare edge, using the ranges published at
-# https://www.cloudflare.com/ips (last refreshed 2026-12-11: 15 IPv4 + 7 IPv6).
-# When Cloudflare publishes a change, update this list and `caddy reload`;
-# `forma doctor` warns when the live list and this one differ in size.
-#
-# `respond` is ordered before `reverse_proxy`, so the refusal happens before any
-# upstream is contacted.
-(cloudflare_only) {
-	@not_cloudflare not remote_ip 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
-	respond @not_cloudflare "This origin serves Cloudflare only." 403
-}
-
 {$SITE_HOST} {
 	encode zstd gzip
-	# Cloudflare-only ingress. Without it the origin answers anyone who finds the
-	# IP, and every header the two apps rate-limit on becomes client-chosen: the
-	# storefront keys `clientAddress` and the API keys its auth budgets on
-	# `cf-connecting-ip`/`X-Forwarded-For`, all of which Cloudflare overwrites but
-	# a direct caller controls. See the `cloudflare_only` snippet above.
-	import cloudflare_only
 	# Cache-Control is NOT set here either. Next already answers HTML with
 	# `private, no-cache, no-store, must-revalidate` and static assets with
 	# `public, max-age=31536000, immutable`; a blanket `no-store` here appended a
@@ -51,7 +28,6 @@
 
 {$API_HOST} {
 	encode zstd gzip
-	import cloudflare_only
 	# Webhooks are Stripe's POSTs; never buffer or retry them here.
 	reverse_proxy medusa:9000 {
 		header_up X-Real-IP {remote_host}
@@ -64,7 +40,6 @@
 
 {$ANALYTICS_HOST} {
 	encode zstd gzip
-	import cloudflare_only
 	# The tracker posts from the browser; keep it anonymous and cookie-free.
 	header {
 		Referrer-Policy "no-referrer"

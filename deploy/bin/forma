@@ -413,45 +413,7 @@ cmd_doctor() {
       failures=$((failures+1)); problems+=("medusa health")
     fi
   else
-    warn "curl is not installed; health endpoints and the edge allowlist were not probed"
-  fi
-
-  info "edge (Cloudflare-only ingress)"
-  if command -v curl >/dev/null; then
-    # The allowlist is what makes every header the apps rate-limit on
-    # trustworthy (`cf-connecting-ip`, `X-Forwarded-For`): a direct caller can
-    # set all of them. Two checks — the list is current, and a direct request is
-    # actually refused.
-    local published local_ranges egress direct
-    published="$(curl -fsS -m 10 https://www.cloudflare.com/ips-v4 https://www.cloudflare.com/ips-v6 2>/dev/null || true)"
-    local_ranges="$(grep -oE '[0-9a-fA-F:]+/[0-9]+' "$DEPLOY_DIR/Caddyfile" 2>/dev/null | sort -u)"
-    if [[ -z "$published" ]]; then
-      warn "could not read Cloudflare's published ranges — allowlist not compared"
-    else
-      missing="$(printf '%s\n' "$published" | tr -d '[:space:]' | sed '/^$/d' | sort -u | comm -23 - <(printf '%s\n' "$local_ranges"))"
-      if [[ -n "$missing" ]]; then
-        warn "Cloudflare publishes ranges the allowlist does not carry (traffic from them gets 403):"
-        printf '%s\n' "$missing" | sed 's/^/    /'
-        failures=$((failures+1)); problems+=("cloudflare ranges stale")
-      else
-        ok "the allowlist covers every published Cloudflare range"
-      fi
-    fi
-
-    if [[ -n "${SITE_HOST:-}" ]]; then
-      egress="$(curl -fsS -m 5 https://api.ipify.org 2>/dev/null || true)"
-      if [[ -z "$egress" ]]; then
-        warn "could not determine the box's egress address — direct-request check skipped"
-      else
-        direct="$(curl -s -o /dev/null -w '%{http_code}' -m 8 --resolve "$SITE_HOST:443:$egress" "https://$SITE_HOST/" 2>/dev/null || true)"
-        case "$direct" in
-          403) ok "the origin refuses a direct request (403) — only Cloudflare reaches it" ;;
-          000) warn "could not reach the origin at $egress — egress and ingress may differ; check by hand" ;;
-          *)   warn "the origin answered $direct to a direct request — the allowlist is not in effect"
-               failures=$((failures+1)); problems+=("origin open to direct traffic") ;;
-        esac
-      fi
-    fi
+    warn "curl is not installed; health endpoints were not probed"
   fi
 
   info "storefront environment"
