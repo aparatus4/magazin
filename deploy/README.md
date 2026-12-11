@@ -213,24 +213,6 @@ immutable`, and the storefront emits its CSP/HSTS/COOP/Permissions-Policy from
 of replacing the first — which is how a QA deploy once closed the edge cache on
 the whole JS bundle and duplicated `referrer-policy`.
 
-### The Cloudflare-only allowlist
-
-Caddy refuses any peer outside Cloudflare's published ranges (the
-`cloudflare_only` snippet, imported by all three sites), because both apps key
-their rate limits on headers Cloudflare writes and a direct caller can set all
-of them. Two things follow:
-
-- **Refreshing the list is an edit, not a command.** Caddy's `remote_ip` matcher
-  takes ranges inline and cannot read a file, so the list lives in
-  `deploy/Caddyfile` itself. `forma doctor` fails when `https://www.cloudflare.com/ips`
-  publishes a range the file omits (traffic from it would get a 403), and it
-  probes the origin with `--resolve` to the box's own egress address, which must
-  answer 403.
-- **Every change here needs the validate + restart above.** After that, a request
-  through the public hostname must still answer 200; if it answers 403, the
-  request did not come through Cloudflare and the ranges need checking before
-  anything else.
-
 ## 6. Backups and the restore drill
 
 `forma backup` dumps Postgres in custom format, **verifies the archive with
