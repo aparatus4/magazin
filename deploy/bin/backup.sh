@@ -62,6 +62,7 @@ if (( upload )); then
     -e AWS_SECRET_ACCESS_KEY="${BACKUP_R2_SECRET_ACCESS_KEY:?set BACKUP_R2_SECRET_ACCESS_KEY}" \
     -e AWS_DEFAULT_REGION="${BACKUP_R2_REGION:-auto}" \
     -e AWS_REQUEST_CHECKSUM_CALCULATION=WHEN_REQUIRED \
+    -e AWS_S3_ADDRESSING_STYLE=path \
     -v "$BACKUP_DIR:/backup:ro" \
     amazon/aws-cli:latest \
     --endpoint-url "$BACKUP_R2_ENDPOINT" \
@@ -72,6 +73,7 @@ if (( upload )); then
     -e AWS_SECRET_ACCESS_KEY="${BACKUP_R2_SECRET_ACCESS_KEY}" \
     -e AWS_DEFAULT_REGION="${BACKUP_R2_REGION:-auto}" \
     -e AWS_REQUEST_CHECKSUM_CALCULATION=WHEN_REQUIRED \
+    -e AWS_S3_ADDRESSING_STYLE=path \
     -v "$BACKUP_DIR:/backup:ro" \
     amazon/aws-cli:latest \
     --endpoint-url "$BACKUP_R2_ENDPOINT" \
