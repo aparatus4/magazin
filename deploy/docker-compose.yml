@@ -327,6 +327,9 @@ services:
   # One-shot schema migration. `forma deploy` runs this before restarting the API.
   medusa-migrate:
     profiles: ["tools"]
+    # The image's WORKDIR is the generated server directory (the API must start
+    # there); a migration runs from the app root, so pin it explicitly.
+    working_dir: /repo
     build:
       context: ..
       dockerfile: deploy/Dockerfile.medusa

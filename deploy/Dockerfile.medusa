@@ -38,6 +38,18 @@ ENV NODE_ENV=production \
 USER 10001:10001
 EXPOSE 9000
 
-# `medusa start` runs the build emitted into .medusa/server. Migrations are a
-# separate one-shot (compose service `medusa-migrate`), run by `forma deploy`.
-CMD ["pnpm", "--filter", "@forma/medusa", "exec", "medusa", "start"]
+# Start from the *generated* server directory, not the app root.
+#
+# `medusa build` emits the compiled server, its own package.json and the Admin
+# bundle into `apps/medusa/.medusa/server`; `medusa start` then serves the
+# dashboard from `<cwd>/public/admin` and reads its config from `<cwd>`. From the
+# app root the API boots and immediately dies with "Could not find index.html in
+# the admin build directory" because `<app root>/public/admin` does not exist.
+# Verified from this directory: /health and /app both answer 200.
+WORKDIR /repo/apps/medusa/.medusa/server
+
+# The generated directory has no node_modules of its own: pnpm resolution walks
+# up to the workspace, so the CLI bin is the workspace one, invoked absolutely.
+# Migrations are a separate one-shot (compose service `medusa-migrate`, which
+# pins its own working directory), run by `forma deploy`.
+CMD ["/repo/apps/medusa/node_modules/.bin/medusa", "start"]
