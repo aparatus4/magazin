@@ -60,7 +60,8 @@ if (( upload )); then
   docker run --rm \
     -e AWS_ACCESS_KEY_ID="${BACKUP_R2_ACCESS_KEY_ID:?set BACKUP_R2_ACCESS_KEY_ID}" \
     -e AWS_SECRET_ACCESS_KEY="${BACKUP_R2_SECRET_ACCESS_KEY:?set BACKUP_R2_SECRET_ACCESS_KEY}" \
-    -e AWS_DEFAULT_REGION="${R2_PRIVATE_REGION:-auto}" \
+    -e AWS_DEFAULT_REGION="${BACKUP_R2_REGION:-auto}" \
+    -e AWS_REQUEST_CHECKSUM_CALCULATION=WHEN_REQUIRED \
     -v "$BACKUP_DIR:/backup:ro" \
     amazon/aws-cli:latest \
     --endpoint-url "$BACKUP_R2_ENDPOINT" \
@@ -70,6 +71,7 @@ if (( upload )); then
     -e AWS_ACCESS_KEY_ID="${BACKUP_R2_ACCESS_KEY_ID}" \
     -e AWS_SECRET_ACCESS_KEY="${BACKUP_R2_SECRET_ACCESS_KEY}" \
     -e AWS_DEFAULT_REGION="${BACKUP_R2_REGION:-auto}" \
+    -e AWS_REQUEST_CHECKSUM_CALCULATION=WHEN_REQUIRED \
     -v "$BACKUP_DIR:/backup:ro" \
     amazon/aws-cli:latest \
     --endpoint-url "$BACKUP_R2_ENDPOINT" \

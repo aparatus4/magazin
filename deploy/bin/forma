@@ -294,6 +294,39 @@ cmd_doctor() {
     if (( age_h > 36 )); then warn "newest dump is ${age_h}h old (${newest##*/})"; failures=$((failures+1)); problems+=("backup ${age_h}h old"); else ok "newest dump is ${age_h}h old"; fi
   fi
 
+  info "off-box backups"
+  # A nightly dump on the same disk it is protecting against is not a backup, and
+  # an upload that quietly stopped (a paused provider, a rotated key, a typo in the
+  # bucket) fails in cron.log where nobody looks. So this line is a failure, not a
+  # warning, and it reads the remote listing rather than trusting the local file.
+  if [[ -n "${BACKUP_R2_ENDPOINT:-}" && -n "${BACKUP_R2_BUCKET:-}" ]]; then
+    local remote newest_remote age_remote
+    remote="$(docker run --rm \
+      -e AWS_ACCESS_KEY_ID="${BACKUP_R2_ACCESS_KEY_ID:-}" \
+      -e AWS_SECRET_ACCESS_KEY="${BACKUP_R2_SECRET_ACCESS_KEY:-}" \
+      -e AWS_DEFAULT_REGION="${BACKUP_R2_REGION:-auto}" \
+      -e AWS_REQUEST_CHECKSUM_CALCULATION=WHEN_REQUIRED \
+      amazon/aws-cli:latest \
+      --endpoint-url "$BACKUP_R2_ENDPOINT" \
+      s3 ls "s3://$BACKUP_R2_BUCKET/${BACKUP_R2_PREFIX:-postgres}/" 2>/dev/null | tail -1 || true)"
+    if [[ -z "$remote" ]]; then
+      warn "no dump found in s3://$BACKUP_R2_BUCKET/${BACKUP_R2_PREFIX:-postgres}/ (empty bucket, wrong prefix, or a credential the provider rejects)"
+      failures=$((failures+1)); problems+=("off-box backup unreadable")
+    else
+      newest_remote="$(printf '%s' "$remote" | awk '{print $1" "$2}')"
+      age_remote=$(( ( $(date +%s) - $(date -d "$newest_remote UTC" +%s 2>/dev/null || date +%s) ) / 3600 ))
+      if (( age_remote > 36 )); then
+        warn "newest off-box dump is ${age_remote}h old ($(printf '%s' "$remote" | awk '{print $4}'))"
+        failures=$((failures+1)); problems+=("off-box backup ${age_remote}h old")
+      else
+        ok "newest off-box dump is ${age_remote}h old"
+      fi
+    fi
+  else
+    warn "no backup bucket configured — every dump lives on this box only"
+    failures=$((failures+1)); problems+=("no off-box backup")
+  fi
+
   info "database"
   local dbsize
   dbsize="$("${APP[@]}" exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc \
