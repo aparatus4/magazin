@@ -13,7 +13,7 @@
 #   forma psql          open a psql shell on the shop database
 #   forma shell <svc>   open a shell inside a container
 #   forma backup        dump Postgres, verify it, optionally upload to R2
-#   forma admin [email] [role]  create the first Admin user and grant its role
+#   forma admin [--reset] [email] [role]  create the first Admin user and grant its role
 #   forma restore FILE  restore a dump (asks before destroying anything)
 #   forma sandbox <cmd> up | down | logs | status | doctor  (the other box)
 #   forma cron install  nightly backup + morning health check
@@ -183,9 +183,11 @@ cmd_restore() {
 #
 #   forma admin                      prompts for the email and the password
 #   forma admin you@studio.test ops  same, with the email and role given
+#   forma admin --reset you@x.test   delete the account so it can be created again
 cmd_admin() {
   need_env; require_docker
-  local email="${1:-}" role="${2:-admin}" pass confirm user_id
+  local email="${1:-}" role="${2:-admin}" pass confirm user_id reset=0
+  if [[ "$email" == "--reset" ]]; then reset=1; email="${2:-}"; role="${3:-admin}"; fi
   case "$role" in ops|artist|finance|admin) ;; *) die "unknown role '$role' — expected one of: ops, artist, finance, admin" ;; esac
 
   if [[ -z "$email" ]]; then
@@ -193,6 +195,31 @@ cmd_admin() {
     IFS= read -r email
   fi
   [[ "$email" == *@*.* ]] || die "'$email' is not an email address"
+
+  if (( reset )); then
+    # The only way to re-create an account whose password nobody remembers:
+    # Medusa has no CLI password change. Only this email's auth rows, its role
+    # assignments and the user row itself are touched, in one transaction, and
+    # only after the operator types the address back.
+    local answer
+    user_id="$("${APP[@]}" exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc \
+      "select id from \"user\" where lower(email) = lower('$email') limit 1" 2>/dev/null | tr -d '[:space:]' || true)"
+    [[ -n "$user_id" ]] || die "no Admin user with email $email — nothing to reset"
+    warn "this DELETES the Admin user $email ($user_id) and its role grants so it can be created again."
+    read -r -p "type the email to continue: " answer
+    [[ "$answer" == "$email" ]] || die "aborted"
+    info "removing the account"
+    "${APP[@]}" exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -q <<SQL || die "the reset failed; nothing was deleted (single transaction)"
+begin;
+delete from staff_role_assignment where user_id = '$user_id';
+delete from provider_identity where auth_identity_id in (select id from auth_identity where app_metadata->>'user_id' = '$user_id');
+delete from auth_identity where app_metadata->>'user_id' = '$user_id';
+delete from "user" where id = '$user_id';
+commit;
+SQL
+    ok "removed; run it again without --reset to create it afresh"
+    return 0
+  fi
 
   # Ask the database first, so a re-run against an existing account never asks for
   # a password it is about to discard. An existing user is a skip, not an error:
