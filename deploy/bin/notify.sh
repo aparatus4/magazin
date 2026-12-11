@@ -24,8 +24,6 @@ ENV_FILE="${FORMA_ENV_FILE:-$DEPLOY_DIR/.env}"
 # shellcheck disable=SC1090
 set -a; . "$ENV_FILE"; set +a
 
-[[ -n "${ALERT_WEBHOOK_URL:-}" ]] || exit 0
-
 text="${1:-forma: an alert with no message}"
 host="$(hostname -s 2>/dev/null || printf 'unknown')"
 
@@ -37,11 +35,35 @@ escape() {
     | tr -d '\000-\010\013\014\016-\037'
 }
 
-body="$(printf '{"text":"%s","source":"forma","host":"%s"}' "$(escape "$text")" "$(escape "$host")")"
-
-if ! curl -fsS -m 10 -H 'content-type: application/json' --data "$body" "$ALERT_WEBHOOK_URL" >/dev/null; then
-  printf 'notify: webhook did not accept the alert\n' >&2
-  exit 1
+# Two transports, because "a webhook URL" is one account you may not have. The
+# shop's own mail provider is already configured on this box, so an alert can
+# reach a human without a chat workspace, a bot, or a new signup.
+if [[ -z "${ALERT_WEBHOOK_URL:-}" && -z "${ALERT_EMAIL:-}" ]]; then
+  exit 0
 fi
 
-exit 0
+if [[ -n "${ALERT_WEBHOOK_URL:-}" ]]; then
+  body="$(printf '{"text":"%s","source":"forma","host":"%s"}' "$(escape "$text")" "$(escape "$host")")"
+  if ! curl -fsS -m 10 -H 'content-type: application/json' --data "$body" "$ALERT_WEBHOOK_URL" >/dev/null; then
+    printf 'notify: webhook did not accept the alert\n' >&2
+    exit 1
+  fi
+  exit 0
+fi
+
+if [[ -n "${ALERT_EMAIL:-}" && -n "${RESEND_API_KEY:-}" && -n "${RESEND_FROM:-}" ]]; then
+  body="$(printf '{"from":"%s","to":["%s"],"subject":"forma %s: %s","text":"%s"}' \
+    "$(escape "$RESEND_FROM")" "$(escape "$ALERT_EMAIL")" "$(escape "$host")" \
+    "$(escape "${text:0:80}")" "$(escape "$text")")"
+  if ! curl -fsS -m 15 \
+    -H "authorization: Bearer $RESEND_API_KEY" \
+    -H 'content-type: application/json' \
+    --data "$body" https://api.resend.com/emails >/dev/null; then
+    printf 'notify: the mail provider did not accept the alert\n' >&2
+    exit 1
+  fi
+  exit 0
+fi
+
+printf 'notify: ALERT_EMAIL is set but RESEND_API_KEY/RESEND_FROM are not, so nothing was sent\n' >&2
+exit 1

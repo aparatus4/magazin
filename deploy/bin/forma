@@ -389,9 +389,11 @@ cmd_doctor() {
   # command exists to stop relying on.
   if [[ -n "${ALERT_WEBHOOK_URL:-}" ]]; then
     ok "an alert webhook is configured"
+  elif [[ -n "${ALERT_EMAIL:-}" && -n "${RESEND_API_KEY:-}" && -n "${RESEND_FROM:-}" ]]; then
+    ok "alerts go by email to $ALERT_EMAIL"
   else
-    warn "ALERT_WEBHOOK_URL is empty — a failed check is written to cron.log and nowhere else"
-    failures=$((failures+1)); problems+=("no alert webhook")
+    warn "no alert transport — set ALERT_WEBHOOK_URL (a JSON text webhook) or ALERT_EMAIL, so a failure reaches a human"
+    failures=$((failures+1)); problems+=("no alert transport")
   fi
 
   info "health endpoints"

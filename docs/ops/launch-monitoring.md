@@ -22,29 +22,33 @@ Neither costs money at this shop's volume.
 
 Do this first: it is what makes every later failure visible.
 
-1. Open the chat tool the studio already watches (Telegram, Slack or Discord) and
-   create an **incoming webhook** for a private channel:
-   - **Telegram**: message `@BotFather` → `/newbot` → name it `forma-alerts` →
-     copy the token. Then open
-     `https://api.telegram.org/bot<TOKEN>/getUpdates` after sending the bot one
-     message, and copy the `chat.id`. The webhook URL is
-     `https://api.telegram.org/bot<TOKEN>/sendMessage?chat_id=<CHAT_ID>&text=`
-     — note that `notify.sh` appends the message, so the URL must end with
-     `text=` or `&text=`.
-   - **Slack/Discord**: create the incoming webhook in channel settings and copy
-     its URL. (Both accept a JSON body; `notify.sh` already sends one — check
-     `deploy/bin/notify.sh` for the exact shape before pasting.)
-2. On the box, add one line to `deploy/.env` — **append, never rewrite the file**
-   (it holds generated secrets):
+Pick **one** of two transports. Neither needs a Meta/WhatsApp/Messenger app:
+those are customer-chat webhooks (inbound messages, verification handshakes, a
+public callback URL) and are the hardest possible way to learn that a disk filled.
+
+**Option A — email, using the mail provider the shop already has.** Nothing new
+to sign up for; two lines instead of a webhook.
+
+1. On the box, append to `deploy/.env` (**append, never rewrite** — it holds
+   generated secrets):
    ```
-   ALERT_WEBHOOK_URL=<the url from step 1>
+   ALERT_EMAIL=you@example.com
    ```
-3. Test it by hand, from the repo root on the box:
-   ```
-   ./deploy/bin/notify.sh "forma alert test — ignore"
-   ```
-   A message must arrive in the channel. If it does not, `notify.sh` prints the
-   reason (HTTP code, not the URL).
+   `RESEND_API_KEY` and `RESEND_FROM` are already there for transactional mail,
+   and `notify.sh` reuses them.
+2. Test: `./deploy/bin/notify.sh "forma alert test — ignore"` — a mail must
+   arrive at that address.
+
+**Option B — a JSON webhook.** `notify.sh` posts `{"text": …, "source": …,
+"host": …}`, so the endpoint must accept that shape: **Slack** and Mattermost do.
+**Discord** expects `{"content": …}` and **Telegram** expects form-encoded
+`chat_id`/`text`, so both need a one-line relay; don't paste their raw URLs here
+and expect text to arrive.
+
+1. Create the incoming webhook in the channel and copy its URL.
+2. Append to `deploy/.env`: `ALERT_WEBHOOK_URL=<the url>`.
+3. Test with the same `notify.sh` line.
+
 4. Confirm the doctor check now passes:
    ```
    ./deploy/bin/forma doctor
