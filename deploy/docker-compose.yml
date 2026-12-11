@@ -96,10 +96,6 @@ services:
       ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in deploy/.env}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      # Cloudflare's public origin-pull CA, so the edge's client certificate can be
-      # verified. Replaced when Cloudflare rotates it (the current one expires
-      # 2029-11); `forma doctor` names the file if the handshake starts failing.
-      - ./caddy/origin-pull-ca.pem:/etc/caddy/origin-pull-ca.pem:ro
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
