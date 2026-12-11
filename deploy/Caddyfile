@@ -13,8 +13,31 @@
 	}
 }
 
+# Cloudflare Authenticated Origin Pulls, imported by every site.
+#
+# Cloudflare presents a client certificate it holds (`CN=origin-pull.cloudflare.net`)
+# and this verifies it against Cloudflare's published CA, so a connection that did
+# not come through the edge cannot complete the TLS handshake. Unlike an address
+# allowlist this survives source NAT: the PidginHost gateway rewrites the peer
+# address, which is why a `remote_ip` list refused every real visitor.
+#
+# The CA certificate lives in `deploy/caddy/origin-pull-ca.pem` (public, valid to
+# 2029-11) and is mounted read-only. Order matters when enabling this from scratch:
+# turn Authenticated Origin Pulls on in the dashboard first (Cloudflare then
+# presents a certificate the origin still ignores), then deploy this. Renewal is
+# unaffected: the account certs are issued over HTTP-01, which this does not touch.
+(origin_pull) {
+	tls {
+		client_auth {
+			mode require_and_verify
+			trusted_ca_cert_file /etc/caddy/origin-pull-ca.pem
+		}
+	}
+}
+
 {$SITE_HOST} {
 	encode zstd gzip
+	import origin_pull
 	# Cache-Control is NOT set here either. Next already answers HTML with
 	# `private, no-cache, no-store, must-revalidate` and static assets with
 	# `public, max-age=31536000, immutable`; a blanket `no-store` here appended a
@@ -28,6 +51,7 @@
 
 {$API_HOST} {
 	encode zstd gzip
+	import origin_pull
 	# Webhooks are Stripe's POSTs; never buffer or retry them here.
 	reverse_proxy medusa:9000 {
 		header_up X-Real-IP {remote_host}
@@ -40,6 +64,7 @@
 
 {$ANALYTICS_HOST} {
 	encode zstd gzip
+	import origin_pull
 	# The tracker posts from the browser; keep it anonymous and cookie-free.
 	header {
 		Referrer-Policy "no-referrer"
