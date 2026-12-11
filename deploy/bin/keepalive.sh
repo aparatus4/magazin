@@ -35,12 +35,16 @@ fi
 
 base="${SUPABASE_URL%/}"
 table="${SUPABASE_KEEPALIVE_TABLE:-}"
+path="${SUPABASE_KEEPALIVE_PATH:-/storage/v1/bucket}"
 if [[ -n "$table" ]]; then
   url="$base/rest/v1/$table?select=*&limit=1"
 else
-  # No table configured: the PostgREST root still resolves the request against
-  # the project, but prefer a real row read (see SUPABASE_KEEPALIVE_TABLE).
-  url="$base/rest/v1/"
+  # Default: the Storage API's bucket list. It is a read of storage.buckets in the
+  # project's own Postgres, and it is the endpoint a *publishable* key can call —
+  # this project has no public tables, and `/rest/v1/` answers
+  # "401 Secret API key required" for a publishable key. Point
+  # SUPABASE_KEEPALIVE_PATH at a table read instead if the project has one.
+  url="$base$path"
 fi
 
 out="$(mktemp)"
@@ -54,6 +58,10 @@ code="$(curl -sS -o "$out" -w '%{http_code}' -m 20 \
 case "$code" in
   200|204|206)
     echo "keepalive ok: HTTP $code from ${table:-the project root} ($(wc -c < "$out") bytes)"
+    ;;
+  401|403)
+    echo "keepalive FAILED: HTTP $code — the key is rejected for $url. A publishable key cannot read /rest/v1 (this project also has no public tables); use the default /storage/v1/bucket path, or a secret key. $(head -c 160 "$out" | tr -d '\n')" >&2
+    exit 1
     ;;
   *)
     echo "keepalive FAILED: HTTP ${code:-none} — $(head -c 200 "$out" | tr -d '\n')" >&2
