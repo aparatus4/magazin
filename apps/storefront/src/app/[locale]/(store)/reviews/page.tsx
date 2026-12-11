@@ -2,12 +2,14 @@ import type { Metadata } from "next";
 import { ArrowUpRight, BadgeCheck } from "lucide-react";
 import { getTranslations } from "next-intl/server";
 import { PageHero } from "@/components/ui/page-hero";
+import { GoogleReviewsBand } from "@/components/reviews/google-reviews-band";
 import { RatingStars } from "@/components/reviews/rating-stars";
 import { Link } from "@/i18n/navigation";
 import {
   getOverallRating,
   listPublishedReviews,
 } from "@/lib/medusa/queries/reviews";
+import { getGoogleReviews } from "@/lib/reviews/google-reviews";
 
 /**
  * `/reviews` — verified reviews only (§4.5, §9.8 item 6).
@@ -52,9 +54,10 @@ export default async function ReviewsPage({
 }) {
   const { locale } = await params;
   const t = await getTranslations("ReviewsPage");
-  const [summary, { reviews }] = await Promise.all([
+  const [summary, { reviews }, googleReviews] = await Promise.all([
     getOverallRating(),
     listPublishedReviews({ limit: 24 }),
+    getGoogleReviews(locale),
   ]);
 
   const dateFormat = new Intl.DateTimeFormat(locale === "ro" ? "ro-RO" : "en-GB", {
@@ -161,6 +164,8 @@ export default async function ReviewsPage({
               </div>
             </>
           )}
+
+          <GoogleReviewsBand data={googleReviews} />
 
           {/*
            * The write path lives in the account: a review needs a delivered

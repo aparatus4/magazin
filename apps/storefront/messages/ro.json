@@ -524,7 +524,13 @@
     "errorRating": "Alege o notă între 1 și 5.",
     "errorBody": "Recenzia trebuie să aibă între 10 și 2000 de caractere.",
     "errorTitle": "Titlul este prea lung.",
-    "errorGeneric": "Recenzia nu a putut fi trimisă. Încearcă din nou."
+    "errorGeneric": "Recenzia nu a putut fi trimisă. Încearcă din nou.",
+    "googleLabel": "Recenzii publice pe Google",
+    "googleTitle": "Ce spun clienții pe Google",
+    "googleIntro": "Recenziile de mai jos sunt preluate din profilul nostru Google și apar cu autorul lor. Sunt ținute separat de recenziile verificate de mai sus: nu intră în media notelor, în distribuție sau în datele structurate ale site-ului.",
+    "googleBadge": "Google",
+    "googleCount": "{count, plural, one {# recenzie pe Google} few {# recenzii pe Google} other {# recenzii pe Google}}",
+    "googleCta": "Vezi profilul pe Google"
   },
   "AboutPage": {
     "label": "Atelier",

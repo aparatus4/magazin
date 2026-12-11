@@ -524,7 +524,13 @@
     "errorRating": "Choose a rating between 1 and 5.",
     "errorBody": "A review must be between 10 and 2000 characters.",
     "errorTitle": "The title is too long.",
-    "errorGeneric": "The review could not be sent. Try again."
+    "errorGeneric": "The review could not be sent. Try again.",
+    "googleLabel": "Public reviews on Google",
+    "googleTitle": "What customers say on Google",
+    "googleIntro": "The reviews below come from our Google profile and are shown with their author. They are kept apart from the verified reviews above: they never enter the site's average, its rating distribution or its structured data.",
+    "googleBadge": "Google",
+    "googleCount": "{count, plural, one {# review on Google} other {# reviews on Google}}",
+    "googleCta": "View the profile on Google"
   },
   "AboutPage": {
     "label": "Studio",

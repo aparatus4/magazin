@@ -55,6 +55,11 @@
       "types": "./dist/observability.d.ts",
       "require": "./dist/observability.js",
       "import": "./dist/observability.js"
+    },
+    "./google-reviews": {
+      "types": "./dist/google-reviews.d.ts",
+      "require": "./dist/google-reviews.js",
+      "import": "./dist/google-reviews.js"
     }
   },
   "files": [
