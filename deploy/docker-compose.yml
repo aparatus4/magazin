@@ -96,6 +96,10 @@ services:
       ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in deploy/.env}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # The CA that signed the client certificate Cloudflare presents (zone-level
+      # Authenticated Origin Pulls). Public material; the private keys stay out of
+      # git and are only needed to re-issue the certificate.
+      - ./caddy/aop:/etc/caddy/aop:ro
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
