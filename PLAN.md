@@ -2945,6 +2945,27 @@ API keys. The sandbox box answers ssh on 10.0.0.3 from the app box but is not
 bootstrapped — and it is the media pipeline's home, which waits on the private buckets
 first.
 
+**And the grant had never worked, in any session.** The first Admin user *was*
+created on the owner's first run (`user`, `auth_identity` and `provider_identity`
+all present, password hash set), and the command still failed — because
+`grant-staff-role.ts` could not receive its arguments. `medusa exec`'s yargs layer
+rejects an unknown `--email`, and the `--` that silences it makes node's own
+`parseArgs` treat the flags as positionals, so the script's documented invocation
+failed with `Missing --email` however it was called. The script now reads
+`FORMA_GRANT_EMAIL`/`ROLE`/`REASON`/`REVOKE` from the environment for its CLI path
+(still accepting the flags for a direct node run), and `forma admin` passes them that
+way. Two consequences worth keeping: the command had to be **idempotent** — the old
+version retried creation unconditionally, so the second run answered "email already
+exists" about an account that was fine, which reads as a broken command — and it now
+verifies the outcome instead of trusting an exit code: it looks up the user row,
+grants the role, reads the active roles back and prints them. `granted admin to
+3dprintstudioro@gmail.com (assignment 01M9HRC4MMM33GJ3RSRFY2KBMC, active roles:
+admin)`. Because Medusa has no CLI password change, `forma admin --reset <email>`
+deletes exactly that account's auth rows, role grants and user row in one transaction
+(confirmation typed by the operator) so a mistyped password is recoverable rather than
+permanent. The last hop is the owner's: the password itself only ever exists in their
+hands.
+
 ### 2026-12-11 — The shop gets an address, and the deploy layer's first real test finds three defects
 
 The domain is no longer a placeholder: `3dprintstudio.ro` was registered 2026-12-07
