@@ -1,6 +1,6 @@
 import "server-only";
 
-import { CART_FIELDS, acceptCart, cartExpectations } from "../cart/get-cart";
+import { CART_FIELDS, acceptCart, cartExpectationsForRegion } from "../cart/get-cart";
 import { getMedusaClient } from "../medusa/sdk.server";
 import { requireCheckoutCart } from "./cart";
 import {
@@ -50,5 +50,7 @@ export async function selectCheckoutShippingOption(optionId: string): Promise<vo
     throw new CheckoutError("shipping_failed");
   }
 
-  acceptCart(updated, cartExpectations(regionId));
+  // Session-aware, like the address step: a bound cart verified against guest
+  // expectations fails `customer_mismatch` after the method was already added.
+  acceptCart(updated, await cartExpectationsForRegion(regionId));
 }

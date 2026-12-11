@@ -41,13 +41,39 @@ mkdir -p "$BACKUP_DIR"
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 out="$BACKUP_DIR/forma-$stamp.dump"
 
+# One default for the object prefix, shared with `forma doctor`: an empty
+# BACKUP_R2_PREFIX wrote to `s3://bucket//…` while doctor read `postgres/`, so a
+# correct upload and a red doctor line disagreed every morning.
+REMOTE_PREFIX="${BACKUP_R2_PREFIX:-postgres}"
+
 info "dumping $POSTGRES_DB"
+# The redirection creates the file before pg_dump runs, so a killed dump leaves a
+# truncated archive with a fresh mtime — and `forma doctor` reads the newest mtime.
+# Delete it here rather than let it pass for a backup.
 "${COMPOSE[@]}" exec -T postgres pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
-  --format=custom --compress=6 --no-owner > "$out" || die "pg_dump failed"
+  --format=custom --compress=6 --no-owner > "$out" \
+  || { rm -f "$out"; die "pg_dump failed"; }
 
 info "verifying the archive"
-"${COMPOSE[@]}" exec -T postgres pg_restore --list < "$out" > /dev/null \
-  || { rm -f "$out"; die "dump failed verification and was deleted"; }
+# Two checks, because `--list` alone proves syntax, not content: a correctly
+# formed dump of the wrong or an empty database lists cleanly and would upload,
+# prune and satisfy doctor while the shop had no backup at all.
+if ! listing="$("${COMPOSE[@]}" exec -T postgres pg_restore --list < "$out")"; then
+  rm -f "$out"
+  die "dump failed verification and was deleted"
+fi
+table_data="$(printf '%s\n' "$listing" | grep -c 'TABLE DATA public' || true)"
+for table in product customer; do
+  if ! printf '%s\n' "$listing" | grep -q "TABLE DATA public $table "; then
+    rm -f "$out"
+    die "dump has no $table rows — wrong or empty database; deleted"
+  fi
+done
+if (( table_data < 10 )); then
+  rm -f "$out"
+  die "dump lists only $table_data tables with data — wrong or empty database; deleted"
+fi
+ok "archive lists $table_data tables with data"
 
 sha="$(sha256sum "$out" | cut -d' ' -f1)"
 bytes="$(stat -c %s "$out")"
@@ -56,28 +82,31 @@ ok "dumped $(( bytes / 1024 / 1024 )) MB, sha256 ${sha:0:12}…"
 
 if (( upload )); then
   [[ -n "${BACKUP_R2_ENDPOINT:-}" ]] || die "--upload needs BACKUP_R2_ENDPOINT"
-  info "uploading to s3://$BACKUP_R2_BUCKET/$BACKUP_R2_PREFIX/"
+  [[ -n "${BACKUP_R2_ACCESS_KEY_ID:-}" && -n "${BACKUP_R2_SECRET_ACCESS_KEY:-}" ]] \
+    || die "set BACKUP_R2_ACCESS_KEY_ID and BACKUP_R2_SECRET_ACCESS_KEY in $ENV_FILE"
+  info "uploading to s3://$BACKUP_R2_BUCKET/$REMOTE_PREFIX/"
+  # `-e NAME` with no value: docker copies the variable from this process's
+  # environment (the .env was sourced with `set -a`), so the secret never appears
+  # in the client's argv where any local user can read it from /proc.
   docker run --rm \
-    -e AWS_ACCESS_KEY_ID="${BACKUP_R2_ACCESS_KEY_ID:?set BACKUP_R2_ACCESS_KEY_ID}" \
-    -e AWS_SECRET_ACCESS_KEY="${BACKUP_R2_SECRET_ACCESS_KEY:?set BACKUP_R2_SECRET_ACCESS_KEY}" \
+    -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY \
     -e AWS_DEFAULT_REGION="${BACKUP_R2_REGION:-auto}" \
     -e AWS_REQUEST_CHECKSUM_CALCULATION=WHEN_REQUIRED \
     -e AWS_S3_ADDRESSING_STYLE=path \
     -v "$BACKUP_DIR:/backup:ro" \
     amazon/aws-cli:latest \
     --endpoint-url "$BACKUP_R2_ENDPOINT" \
-    s3 cp "/backup/$(basename "$out")" "s3://$BACKUP_R2_BUCKET/$BACKUP_R2_PREFIX/$(basename "$out")" \
+    s3 cp "/backup/$(basename "$out")" "s3://$BACKUP_R2_BUCKET/$REMOTE_PREFIX/$(basename "$out")" \
     --only-show-errors
   docker run --rm \
-    -e AWS_ACCESS_KEY_ID="${BACKUP_R2_ACCESS_KEY_ID}" \
-    -e AWS_SECRET_ACCESS_KEY="${BACKUP_R2_SECRET_ACCESS_KEY}" \
+    -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY \
     -e AWS_DEFAULT_REGION="${BACKUP_R2_REGION:-auto}" \
     -e AWS_REQUEST_CHECKSUM_CALCULATION=WHEN_REQUIRED \
     -e AWS_S3_ADDRESSING_STYLE=path \
     -v "$BACKUP_DIR:/backup:ro" \
     amazon/aws-cli:latest \
     --endpoint-url "$BACKUP_R2_ENDPOINT" \
-    s3 cp "/backup/$(basename "$out").sha256" "s3://$BACKUP_R2_BUCKET/$BACKUP_R2_PREFIX/$(basename "$out").sha256" \
+    s3 cp "/backup/$(basename "$out").sha256" "s3://$BACKUP_R2_BUCKET/$REMOTE_PREFIX/$(basename "$out").sha256" \
     --only-show-errors
   ok "uploaded"
 
@@ -85,23 +114,21 @@ if (( upload )); then
     info "pruning remote dumps older than ${BACKUP_KEEP_DAYS:-14} days"
     cutoff="$(date -u -d "-${BACKUP_KEEP_DAYS:-14} days" +%Y%m%d)"
     docker run --rm \
-      -e AWS_ACCESS_KEY_ID="${BACKUP_R2_ACCESS_KEY_ID}" \
-      -e AWS_SECRET_ACCESS_KEY="${BACKUP_R2_SECRET_ACCESS_KEY}" \
-      -e AWS_DEFAULT_REGION="${R2_PRIVATE_REGION:-auto}" \
+      -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY \
+      -e AWS_DEFAULT_REGION="${BACKUP_R2_REGION:-auto}" \
       amazon/aws-cli:latest \
       --endpoint-url "$BACKUP_R2_ENDPOINT" \
-      s3 ls "s3://$BACKUP_R2_BUCKET/$BACKUP_R2_PREFIX/" \
+      s3 ls "s3://$BACKUP_R2_BUCKET/$REMOTE_PREFIX/" \
     | awk '{print $4}' | grep -E '^forma-[0-9]{8}T' \
     | while read -r key; do
         keydate="${key#forma-}"; keydate="${keydate%%T*}"
         if [[ "$keydate" < "$cutoff" ]]; then
           docker run --rm \
-            -e AWS_ACCESS_KEY_ID="${BACKUP_R2_ACCESS_KEY_ID}" \
-            -e AWS_SECRET_ACCESS_KEY="${BACKUP_R2_SECRET_ACCESS_KEY}" \
-            -e AWS_DEFAULT_REGION="${R2_PRIVATE_REGION:-auto}" \
+            -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY \
+            -e AWS_DEFAULT_REGION="${BACKUP_R2_REGION:-auto}" \
             amazon/aws-cli:latest \
             --endpoint-url "$BACKUP_R2_ENDPOINT" \
-            s3 rm "s3://$BACKUP_R2_BUCKET/$BACKUP_R2_PREFIX/$key" --only-show-errors
+            s3 rm "s3://$BACKUP_R2_BUCKET/$REMOTE_PREFIX/$key" --only-show-errors
           printf '  removed %s\n' "$key"
         fi
       done

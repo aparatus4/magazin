@@ -184,12 +184,27 @@ export function consumeRateWindow(
   };
 }
 
-/** First hop of `X-Forwarded-For`, else `X-Real-IP`; empty when unknown. */
+/**
+ * One client address for the throttle key, from the headers a proxy chain left
+ * behind.
+ *
+ * `cf-connecting-ip` first: Cloudflare writes it at the edge and a client copy
+ * is overwritten, so it is the only header in this chain a visitor cannot
+ * choose. `x-forwarded-for` is second — but only its first hop, which is
+ * whatever the client sent; Cloudflare and Caddy both *append* the real address
+ * rather than replacing it, so every later hop is a proxy, and the first hop is
+ * trusted only when the request did not come through Cloudflare. `x-real-ip` is
+ * the last resort (Caddy sets it for direct traffic).
+ *
+ * The rate limits keyed on this are a speed bump, not a quota (§8.7.3): a
+ * bypassed origin is a deployment problem, not something this function can fix.
+ */
 export function clientAddress(
   forwardedFor: string | null,
   realIp: string | null,
+  cloudflareIp: string | null = null,
 ): string | null {
-  const candidates = [forwardedFor?.split(",")[0], realIp];
+  const candidates = [cloudflareIp, forwardedFor?.split(",")[0], realIp];
   for (const candidate of candidates) {
     const value = candidate?.trim();
     if (value && value.length <= 64) return value;

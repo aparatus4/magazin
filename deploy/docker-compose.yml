@@ -260,6 +260,9 @@ services:
         MEDUSA_BACKEND_URL: ${MEDUSA_BUILD_BACKEND_URL:-http://127.0.0.1:9000}
         MEDUSA_PUBLISHABLE_KEY: ${MEDUSA_PUBLISHABLE_KEY:-}
         MEDUSA_SALES_CHANNEL_ID: ${MEDUSA_SALES_CHANNEL_ID:-}
+        # Crawl policy. An arg because robots.txt is prerendered by this build;
+        # an unset value keeps the site closed (see lib/seo/robots.ts).
+        SITE_INDEXABLE: ${SITE_INDEXABLE:-false}
     image: forma/storefront:${RELEASE:-local}
     restart: *default-restart
     depends_on:
@@ -274,6 +277,9 @@ services:
       MEDUSA_PUBLISHABLE_KEY: ${MEDUSA_PUBLISHABLE_KEY:-}
       MEDUSA_SALES_CHANNEL_ID: ${MEDUSA_SALES_CHANNEL_ID:-}
       NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL}
+      # Runtime half of the crawl policy: next.config turns this into
+      # X-Robots-Tag: noindex on every response when it is not "true".
+      SITE_INDEXABLE: ${SITE_INDEXABLE:-false}
       REVALIDATE_SECRET: ${REVALIDATE_SECRET:-}
       EUR_TO_RON_DISPLAY_RATE: ${EUR_TO_RON_DISPLAY_RATE:-}
       EUR_TO_RON_DISPLAY_RATE_DATE: ${EUR_TO_RON_DISPLAY_RATE_DATE:-}

@@ -72,8 +72,13 @@ export interface LoadedCart {
  */
 export function cartExpectations(
   regionId: string,
-  customerId: string | null = null,
+  customerId: string | null,
 ): CartExpectations {
+  // `customerId` is deliberately required, with no guest default: every caller
+  // must state who it believes is acting. The checkout address and shipping
+  // steps once omitted it and silently expected a guest cart, which rejected
+  // every signed-in customer's bound cart after the mutation had already
+  // applied.
   return { regionId, salesChannelId: getMedusaEnv().salesChannelId, customerId };
 }
 

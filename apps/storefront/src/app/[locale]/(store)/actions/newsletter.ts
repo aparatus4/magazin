@@ -9,7 +9,7 @@ import {
   type NewsletterQuota,
 } from "@/lib/newsletter/policy";
 import { subscribeToNewsletter } from "@/lib/newsletter/subscribe.server";
-import { MutationRejectedError } from "@/lib/security/policy";
+import { MutationRejectedError, clientAddress } from "@/lib/security/policy";
 import { assertMutationOrigin } from "@/lib/security/request";
 
 /**
@@ -61,8 +61,14 @@ export async function subscribeAction(
   if (submission.status === "discard") return { status: "ok" };
   if (submission.status === "reject") return { status: "error", key: "invalid" };
 
-  const forwardedFor = (await headers()).get("x-forwarded-for");
-  const clientKey = newsletterClientKey(forwardedFor);
+  const requestHeaders = await headers();
+  const clientKey = newsletterClientKey(
+    clientAddress(
+      requestHeaders.get("x-forwarded-for"),
+      requestHeaders.get("x-real-ip"),
+      requestHeaders.get("cf-connecting-ip"),
+    ),
+  );
   if (clientKey) {
     const now = Date.now();
     sweep(now);

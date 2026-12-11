@@ -40,6 +40,24 @@ const plan = (
 const listing = (...keys: string[]) => keys.map((k) => ({ key: k, byteSize: 10 }))
 
 describe("object existence reconciliation", () => {
+  it("demands the published derivative when it is the only copy a live row names", () => {
+    // A pre-Migration20261202120000 row: the quarantined original is gone and
+    // `public_derivative_key` is all that is left. Requiring nothing made a row
+    // whose every object had vanished look like a safe pair.
+    const derivativeOnly = asset({ id: "legacy", public_derivative_key: key("deriv") })
+
+    const missing = plan([derivativeOnly])
+    expect(missing.safe).toBe(false)
+    expect(missing.required_objects).toBe(1)
+    expect(missing.dangling[0]).toMatchObject({
+      field: "public_derivative_key",
+      bucket: "quarantine",
+    })
+
+    const present = plan([derivativeOnly], { quarantine: listing(key("deriv")) })
+    expect(present.safe).toBe(true)
+  })
+
   it("passes a pair where every live row has its object and the bucket holds nothing else", () => {
     const report = plan(
       [

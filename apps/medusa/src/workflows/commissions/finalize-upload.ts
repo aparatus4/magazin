@@ -257,8 +257,11 @@ const finalizeStep = createStep(
     // The staging copy is a browser-uploaded duplicate once quarantine holds the
     // verified bytes. Deleting it is best-effort: the upload signer key may not
     // carry DeleteObject, and a leftover staging object expires with the intent.
+    // `purge`, not `remove`: the buckets are versioned, and a plain DeleteObject
+    // only writes a delete marker — the customer's original photograph stayed
+    // readable by version id while every listing reported the key gone.
     try {
-      await storage.remove("staging", asset.staging_key)
+      await storage.purge("staging", asset.staging_key)
     } catch {
       // Intentionally swallowed; see above.
     }

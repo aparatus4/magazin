@@ -2036,7 +2036,13 @@ class QuotesModuleService extends MedusaService({
     const candidates: QuoteAssetRow[] = await this.quoteAssetRepository_.find(
       {
         where: {
-          state: { $in: ["intent", "uploaded"] },
+          // `abandoned` is what a replacement intent leaves behind. The row is
+          // dead the moment its successor exists, but a browser PUT that landed
+          // first left bytes in staging, and nothing else ever selects an
+          // abandoned row: the expiry sweep used to skip them, finalize refuses
+          // them, and the restore gate is scoped to commissions. They keep their
+          // original expiry, so this sweep collects them then (§8.7.3 K).
+          state: { $in: ["intent", "uploaded", "abandoned"] },
           intent_expires_at: { $lte: cutoff },
         },
         orderBy: { created_at: "ASC" },

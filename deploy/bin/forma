@@ -157,21 +157,43 @@ cmd_restore() {
   [[ -n "$file" ]] || die "usage: forma restore <file.dump>"
   [[ -f "$file" ]] || die "no such dump: $file"
   warn "this REPLACES every row in $POSTGRES_DB on this box."
-  read -r -p "type the database name ($POSTGRES_DB) to continue: " answer
+  # An EOF'd prompt (cron, a closed terminal) used to kill the script through
+  # `set -e` with no message at all. Say it instead.
+  read -r -p "type the database name ($POSTGRES_DB) to continue: " answer \
+    || die "aborted (no answer on stdin)"
   [[ "$answer" == "$POSTGRES_DB" ]] || die "aborted"
   info "verifying the dump is readable"
   "${APP[@]}" exec -T postgres pg_restore --list < "$file" >/dev/null || die "dump is not a pg_restore archive"
   info "stopping writers"
   "${APP[@]}" stop storefront medusa
+  # From here the shop is dark. Whatever happens next — a truncated archive, a
+  # full disk, a Ctrl-C — the writers are started again and the operator told,
+  # instead of the site staying down until the next morning's doctor run.
+  RESTORE_WRITERS_STOPPED=1
+  trap restore_recover EXIT
   info "restoring"
   "${APP[@]}" exec -T postgres psql -U "$POSTGRES_USER" -d postgres \
     -c "DROP DATABASE IF EXISTS ${POSTGRES_DB}_restore" \
-    -c "CREATE DATABASE ${POSTGRES_DB}_restore OWNER ${POSTGRES_USER}"
-  "${APP[@]}" exec -T postgres pg_restore -U "$POSTGRES_USER" -d "${POSTGRES_DB}_restore" --no-owner < "$file"
+    -c "CREATE DATABASE ${POSTGRES_DB}_restore OWNER ${POSTGRES_USER}" \
+    || die "could not create ${POSTGRES_DB}_restore"
+  "${APP[@]}" exec -T postgres pg_restore -U "$POSTGRES_USER" -d "${POSTGRES_DB}_restore" --no-owner < "$file" \
+    || die "pg_restore failed — ${POSTGRES_DB}_restore is incomplete"
   warn "restored into ${POSTGRES_DB}_restore — inspect it, then swap it in with forma psql"
   info "bringing the storefront back"
   "${APP[@]}" start storefront medusa
+  RESTORE_WRITERS_STOPPED=0
+  trap - EXIT
   ok "restore complete (new database: ${POSTGRES_DB}_restore)"
+}
+
+# The EXIT handler armed while cmd_restore has the writers stopped. Idempotent,
+# and it clears its own flag so a signal followed by an exit restarts once.
+restore_recover() {
+  (( ${RESTORE_WRITERS_STOPPED:-0} )) || return 0
+  RESTORE_WRITERS_STOPPED=0
+  warn "restore did not finish — starting storefront and medusa again"
+  "${APP[@]}" start storefront medusa >/dev/null 2>&1 || true
+  notify "restore FAILED on $(hostname -s 2>/dev/null || printf 'unknown') — writers restarted, check the database" || true
 }
 
 # The two things an operator cannot do over HTTP: create the first Admin user and
@@ -202,19 +224,22 @@ cmd_admin() {
     # assignments and the user row itself are touched, in one transaction, and
     # only after the operator types the address back.
     local answer
-    user_id="$("${APP[@]}" exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc \
-      "select id from \"user\" where lower(email) = lower('$email') limit 1" 2>/dev/null | tr -d '[:space:]' || true)"
+    # `:'email'` is psql's own quoting: a legitimate address with an apostrophe
+    # (o'brien@example.com) used to break the lookup, and a shaped one could
+    # steer it — and with --reset, the DELETE — at a different row.
+    user_id="$("${APP[@]}" exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v email="$email" -tAc \
+      "select id from \"user\" where lower(email) = lower(:'email') limit 1" 2>/dev/null | tr -d '[:space:]' || true)"
     [[ -n "$user_id" ]] || die "no Admin user with email $email — nothing to reset"
     warn "this DELETES the Admin user $email ($user_id) and its role grants so it can be created again."
     read -r -p "type the email to continue: " answer
     [[ "$answer" == "$email" ]] || die "aborted"
     info "removing the account"
-    "${APP[@]}" exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -q <<SQL || die "the reset failed; nothing was deleted (single transaction)"
+    "${APP[@]}" exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -v uid="$user_id" -q <<'SQL' || die "the reset failed; nothing was deleted (single transaction)"
 begin;
-delete from staff_role_assignment where user_id = '$user_id';
-delete from provider_identity where auth_identity_id in (select id from auth_identity where app_metadata->>'user_id' = '$user_id');
-delete from auth_identity where app_metadata->>'user_id' = '$user_id';
-delete from "user" where id = '$user_id';
+delete from staff_role_assignment where user_id = :'uid';
+delete from provider_identity where auth_identity_id in (select id from auth_identity where app_metadata->>'user_id' = :'uid');
+delete from auth_identity where app_metadata->>'user_id' = :'uid';
+delete from "user" where id = :'uid';
 commit;
 SQL
     ok "removed; run it again without --reset to create it afresh"
@@ -245,8 +270,8 @@ SQL
       die "creating the user failed — run it again as: forma admin $email $role"
     fi
     unset pass confirm
-    user_id="$("${APP[@]}" exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc \
-      "select id from \"user\" where lower(email) = lower('$email') limit 1" 2>/dev/null | tr -d '[:space:]' || true)"
+    user_id="$("${APP[@]}" exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v email="$email" -tAc \
+      "select id from \"user\" where lower(email) = lower(:'email') limit 1" 2>/dev/null | tr -d '[:space:]' || true)"
     [[ -n "$user_id" ]] || die "the CLI reported success but no user row exists for $email"
   fi
 
@@ -259,8 +284,8 @@ SQL
     || die "the user exists but the role grant failed; re-run: forma admin $email $role"
 
   local roles
-  roles="$("${APP[@]}" exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc \
-    "select role from staff_role_assignment where user_id = '$user_id' and revoked_at is null order by role" 2>/dev/null | paste -sd, - | tr -d '[:space:]')"
+  roles="$("${APP[@]}" exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v uid="$user_id" -tAc \
+    "select role from staff_role_assignment where user_id = :'uid' and revoked_at is null order by role" 2>/dev/null | paste -sd, - | tr -d '[:space:]')"
   [[ -n "$roles" ]] || die "the grant reported success but no active role row exists for $user_id"
   ok "admin ready: $user_id — sign in at https://${API_HOST:-the api host}/app (active roles: $roles)"
 }
@@ -300,10 +325,12 @@ cmd_doctor() {
   # bucket) fails in cron.log where nobody looks. So this line is a failure, not a
   # warning, and it reads the remote listing rather than trusting the local file.
   if [[ -n "${BACKUP_R2_ENDPOINT:-}" && -n "${BACKUP_R2_BUCKET:-}" ]]; then
-    local remote newest_remote age_remote
+    local remote newest_remote age_remote remote_epoch
+    # `-e NAME` with no value: docker copies the value from this process's
+    # environment (need_env sourced .env with `set -a`), so the secret is never in
+    # the client's argv where any local user could read it.
     remote="$(docker run --rm \
-      -e AWS_ACCESS_KEY_ID="${BACKUP_R2_ACCESS_KEY_ID:-}" \
-      -e AWS_SECRET_ACCESS_KEY="${BACKUP_R2_SECRET_ACCESS_KEY:-}" \
+      -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY \
       -e AWS_DEFAULT_REGION="${BACKUP_R2_REGION:-auto}" \
       -e AWS_REQUEST_CHECKSUM_CALCULATION=WHEN_REQUIRED \
       -e AWS_S3_ADDRESSING_STYLE=path \
@@ -315,12 +342,20 @@ cmd_doctor() {
       failures=$((failures+1)); problems+=("off-box backup unreadable")
     else
       newest_remote="$(printf '%s' "$remote" | awk '{print $1" "$2}')"
-      age_remote=$(( ( $(date +%s) - $(date -d "$newest_remote UTC" +%s 2>/dev/null || date +%s) ) / 3600 ))
-      if (( age_remote > 36 )); then
-        warn "newest off-box dump is ${age_remote}h old ($(printf '%s' "$remote" | awk '{print $4}'))"
-        failures=$((failures+1)); problems+=("off-box backup ${age_remote}h old")
+      # A timestamp this box cannot parse must be a failure, not "0h old": the
+      # old `|| date +%s` fallback turned a changed listing format into a green
+      # check, which is the silent-pass this whole line exists to prevent.
+      if ! remote_epoch="$(date -d "$newest_remote UTC" +%s 2>/dev/null)"; then
+        warn "could not read the off-box dump timestamp ('$newest_remote') — check the listing format"
+        failures=$((failures+1)); problems+=("off-box backup unreadable")
       else
-        ok "newest off-box dump is ${age_remote}h old"
+        age_remote=$(( ( $(date +%s) - remote_epoch ) / 3600 ))
+        if (( age_remote > 36 )); then
+          warn "newest off-box dump is ${age_remote}h old ($(printf '%s' "$remote" | awk '{print $4}'))"
+          failures=$((failures+1)); problems+=("off-box backup ${age_remote}h old")
+        else
+          ok "newest off-box dump is ${age_remote}h old"
+        fi
       fi
     fi
   else
@@ -343,6 +378,20 @@ cmd_doctor() {
       days=$(( ( $(date -d "$end_date" +%s) - $(date +%s) ) / 86400 ))
       if (( days < 14 )); then warn "certificate for $SITE_HOST expires in ${days}d"; failures=$((failures+1)); problems+=("certificate ${days}d"); else ok "certificate valid for ${days}d"; fi
     else warn "could not read the certificate for $SITE_HOST"; fi
+  fi
+
+  info "alerting"
+  # This line can only prove the transport exists. `doctor` runs from cron on the
+  # box it watches, so a dead box runs no doctor, no backup and no keepalive —
+  # the monitor that proves the *site* is up has to live somewhere else. Setup is
+  # numbered in docs/ops/launch-monitoring.md; until ALERT_WEBHOOK_URL is filled
+  # in, every failure below reaches only cron.log, which the whole design of this
+  # command exists to stop relying on.
+  if [[ -n "${ALERT_WEBHOOK_URL:-}" ]]; then
+    ok "an alert webhook is configured"
+  else
+    warn "ALERT_WEBHOOK_URL is empty — a failed check is written to cron.log and nowhere else"
+    failures=$((failures+1)); problems+=("no alert webhook")
   fi
 
   info "health endpoints"

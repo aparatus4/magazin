@@ -131,9 +131,10 @@ test("an unknown client is throttled by nothing until it submits", () => {
   assert.equal(consumeNewsletterQuota(undefined, 0).allowed, true);
 });
 
-test("the throttle key is the first forwarded hop, bounded and never a raw list", () => {
-  assert.equal(newsletterClientKey("203.0.113.7, 10.0.0.1"), "203.0.113.7");
+test("the throttle key is one bounded address, never a raw header list", () => {
+  assert.equal(newsletterClientKey("203.0.113.7"), "203.0.113.7");
   assert.equal(newsletterClientKey("x".repeat(80)), "");
+  assert.equal(newsletterClientKey(null), "");
 });
 
 // --- the provider answer ---------------------------------------------------

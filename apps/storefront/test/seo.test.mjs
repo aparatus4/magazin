@@ -10,6 +10,7 @@ import {
   serializeJsonLd,
   websiteJsonLd,
 } from "../src/lib/seo/json-ld.ts";
+import { buildRobots } from "../src/lib/seo/robots.ts";
 
 const siteUrl = "https://forma.example";
 
@@ -159,4 +160,38 @@ test("absolute urls are built once and left alone when already absolute", () => 
     absoluteUrl(siteUrl, "https://cdn.example/x.jpg"),
     "https://cdn.example/x.jpg",
   );
+});
+
+// --- the crawl policy -------------------------------------------------------
+//
+// The deployed shop carries provisional prices and says orders open at launch,
+// so indexing is a switch that must fail closed. These cases pin both shapes:
+// a missing or malformed value is closed, and only "true" opens the site.
+
+test("an undeclared origin is not crawlable and advertises no sitemap", () => {
+  const policy = buildRobots({
+    indexable: false,
+    siteUrl: "https://forma.example",
+    privatePaths: ["/ro/cart"],
+  });
+
+  assert.deepEqual(policy.rules, { userAgent: "*", disallow: "/" });
+  assert.equal(policy.sitemap, undefined);
+  assert.equal(policy.host, undefined);
+});
+
+test("a launchable origin is fully crawlable except the private paths", () => {
+  const policy = buildRobots({
+    indexable: true,
+    siteUrl: "https://forma.example",
+    privatePaths: ["/ro/cart", "/ro/checkout"],
+  });
+
+  assert.deepEqual(policy.rules, {
+    userAgent: "*",
+    allow: "/",
+    disallow: ["/api/", "/ro/cart", "/ro/checkout"],
+  });
+  assert.equal(policy.sitemap, "https://forma.example/sitemap.xml");
+  assert.equal(policy.host, "https://forma.example");
 });

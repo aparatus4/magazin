@@ -194,10 +194,18 @@ async function balanceAmount(
   }
 
   // Recompute from Medusa payment truth (§8.7.3 H4), never from the row.
+  //
+  // The active balance charge is excluded: what the customer still owes for the
+  // balance is the question this function answers, so that charge's own capture
+  // cannot be one of its inputs. Counting it made the one replay that matters —
+  // the reload or double-click right after paying — subtract the payment and
+  // answer PRICE_DRIFT instead of handing back the existing session (D3).
   const charges = await service.listChargesFor(commission.id)
+  const activeBalance = await service.retrieveActiveCharge(commission.id, "balance")
   let netCaptured = 0
   for (const charge of charges) {
     if (!charge.payment_collection_id) continue
+    if (activeBalance && charge.id === activeBalance.id) continue
     const truth = await readPaymentTruth(container, charge.payment_collection_id)
     if (!truth) conflict("DEPOSIT_NOT_CAPTURED")
     // Medusa's collection totals are major units; the approved split is bani.

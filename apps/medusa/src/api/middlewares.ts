@@ -5,6 +5,7 @@ import { REVIEW_PHOTO_LIMITS } from "@forma/contracts/review"
 
 import { ADMIN_BODY_LIMITS, STAFF_ROUTE_ROLES } from "../lib/staff-access/policy"
 import { requireRole } from "../lib/staff-access/require-role"
+import { authRateLimitGuard } from "../lib/security/auth-rate-limit"
 import { marketingPublishRateLimitGuard } from "../lib/commissions/marketing-rate-limit"
 import {
   COMMISSION_BODY_LIMITS,
@@ -491,6 +492,17 @@ export const QUOTE_RESULT_BODY_PARSER_ROUTES = [
 
 export default defineMiddlewares({
   routes: [
+    {
+      // The framework's own credential endpoints, which no custom family covers
+      // and Medusa does not throttle: without this, a public origin answers
+      // unlimited password guesses against staff and customer accounts. Keyed by
+      // the attempted email (ten an hour) and, loosely, by address — a studio or
+      // a mobile carrier puts many people behind one IP, so the address budget
+      // must never be the thing that locks a real user out.
+      matcher: /^\/auth\/(?:user|customer)\/(?:emailpass(?:\/register)?|register|reset-password)(?:\/+)?$/i,
+      methods: ["POST"],
+      middlewares: [authRateLimitGuard],
+    },
     ...COMMISSION_BODY_PARSER_ROUTES,
     ...COMMISSION_ADMIN_BODY_PARSER_ROUTES,
     ...QUOTE_ADMIN_BODY_PARSER_ROUTES,

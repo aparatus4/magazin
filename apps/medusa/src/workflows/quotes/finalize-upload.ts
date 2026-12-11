@@ -188,7 +188,9 @@ const finalizeStep = createStep(
     )
 
     try {
-      await storage.remove("staging", current.staging_key!)
+      // `purge`, not `remove`: on a versioned bucket a plain delete only writes a
+      // delete marker, so the uploaded model stayed readable by version id.
+      await storage.purge("staging", current.staging_key!)
     } catch {
       // Best effort: the upload signer key may not carry DeleteObject, and a
       // leftover staging object expires with the intent.

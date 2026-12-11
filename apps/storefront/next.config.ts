@@ -88,15 +88,26 @@ const nextConfig: NextConfig = {
    * nonce-based (PPR and nonces are incompatible in Next 16).
    */
   async headers() {
+    // Fail-closed crawl policy: an origin that has not been declared launchable
+    // says `noindex` on every response, which is what Google honours even for a
+    // page it found through a link. `robots.txt` carries the same decision; the
+    // header covers the URLs a crawler reaches without reading it.
+    const indexable = (process.env.SITE_INDEXABLE ?? "").trim().toLowerCase() === "true";
+
     return [
       {
         source: "/:path*",
-        headers: storefrontSecurityHeaders({
-          isProduction: process.env.NODE_ENV === "production",
-          siteUrl: process.env.NEXT_PUBLIC_SITE_URL,
-          medusaUrl: process.env.NEXT_PUBLIC_MEDUSA_URL,
-          assetBaseUrl: process.env.NEXT_PUBLIC_ASSET_BASE_URL,
-        }),
+        headers: [
+          ...storefrontSecurityHeaders({
+            isProduction: process.env.NODE_ENV === "production",
+            siteUrl: process.env.NEXT_PUBLIC_SITE_URL,
+            medusaUrl: process.env.NEXT_PUBLIC_MEDUSA_URL,
+            assetBaseUrl: process.env.NEXT_PUBLIC_ASSET_BASE_URL,
+          }),
+          ...(indexable
+            ? []
+            : [{ key: "X-Robots-Tag", value: "noindex, nofollow" }]),
+        ],
       },
     ];
   },

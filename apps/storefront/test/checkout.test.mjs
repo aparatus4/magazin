@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 import {
   CHECKOUT_COUNTRY_CODE,
@@ -262,4 +263,24 @@ test("findPaymentClientSecret matches the chosen provider and ignores the rest",
     findPaymentClientSecret([{ provider_id: "pp_stripe_stripe", data: {} }], "pp_stripe_stripe"),
     null,
   );
+});
+
+// --- the checkout guard's expectations -------------------------------------
+//
+// Regression gate, not a policy test: `saveCheckoutAddress` and
+// `selectCheckoutShippingOption` once verified Medusa's answer with guest
+// expectations (`cartExpectations(regionId)`), which expects `customer_id` to be
+// null. A signed-in customer's cart is bound to them at sign-in, so
+// `verifyCart` answered `customer_mismatch` *after* the address or shipping
+// method had already been saved: the checkout steps were unusable signed-in.
+// The dangerous shape is a one-argument call, so the gate bans it outright —
+// the session-aware `cartExpectationsForRegion` is the only correct source.
+
+test("no checkout module verifies a cart with guest expectations", () => {
+  const dir = new URL("../src/lib/checkout/", import.meta.url);
+  const offenders = readdirSync(dir)
+    .filter((name) => name.endsWith(".ts"))
+    .filter((name) => /(^|[^A-Za-z])cartExpectations\(/.test(readFileSync(new URL(name, dir), "utf8")));
+
+  assert.deepEqual(offenders, [], "use cartExpectationsForRegion (session-aware) in checkout");
 });

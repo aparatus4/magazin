@@ -61,6 +61,12 @@ case "$code" in
     ;;
   401|403)
     echo "keepalive FAILED: HTTP $code — the key is rejected for $url. A publishable key cannot read /rest/v1 (this project also has no public tables); use the default /storage/v1/bucket path, or a secret key. $(head -c 160 "$out" | tr -d '\n')" >&2
+    # A rejected key is the failure that persists until a human fixes it (the
+    # legacy anon JWT being retired is exactly this case), so it alerts like
+    # every other failure instead of waiting in a cron log nobody reads.
+    if [[ -x "$DEPLOY_DIR/bin/notify.sh" ]]; then
+      "$DEPLOY_DIR/bin/notify.sh" "supabase keepalive failed (HTTP $code) on $(hostname -s 2>/dev/null || echo box) — the key is rejected" || true
+    fi
     exit 1
     ;;
   *)

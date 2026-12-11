@@ -247,7 +247,15 @@ export function planObjectReconciliation(input: ObjectExistenceInput): ObjectExi
       // After finalize `object_key` and `quarantine_key` are the same value; the
       // object is the one the worker scans, so prefer it and fall back.
       if (asset.object_key) demand("object_key", "quarantine", asset.object_key)
-      else demand("quarantine_key", "quarantine", asset.quarantine_key)
+      else if (asset.quarantine_key) demand("quarantine_key", "quarantine", asset.quarantine_key)
+      // A pre-Migration20261202120000 row can name only the published
+      // derivative (asset-delivery treats it as the fallback when the
+      // quarantined original is gone). Demanding nothing there meant a live row
+      // whose every object had vanished passed the gate as "safe", so whichever
+      // copy the row still names is demanded in its place.
+      else if (asset.public_derivative_key)
+        demand("public_derivative_key", "quarantine", asset.public_derivative_key)
+      else if (asset.preview_key) demand("preview_key", "quarantine", asset.preview_key)
     }
 
     requiredObjects += required.length

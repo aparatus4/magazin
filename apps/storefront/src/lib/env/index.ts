@@ -87,6 +87,22 @@ export function getSiteUrl(): string {
   }
 }
 
+/**
+ * May this origin be crawled? `SITE_INDEXABLE=true`, and nothing else.
+ *
+ * Read from the process environment rather than through the deployment parser so
+ * it works in `next.config.ts`, where the `@/lib/env` alias and `server-only`
+ * cannot be resolved. `robots.txt` is prerendered at build time, so flipping this
+ * needs a rebuild — the same contract as the `NEXT_PUBLIC_*` values, and the
+ * reason the deploy exposes it as a build argument.
+ *
+ * Fail-closed by design: the deployed shop carries provisional prices and says
+ * orders open at launch, and a missing variable must not be what publishes it.
+ */
+export function isSiteIndexable(): boolean {
+  return (process.env.SITE_INDEXABLE ?? "").trim().toLowerCase() === "true";
+}
+
 export function getChatDestinations(): {
   whatsappPhone: string | null;
   messengerPage: string | null;

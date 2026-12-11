@@ -101,11 +101,18 @@ export function consumeNewsletterQuota(
   return { allowed: true, quota: { count: quota.count + 1, resetAt: quota.resetAt } };
 }
 
-/** Normalises `x-forwarded-for` into one throttle key; empty when unknown. */
-export function newsletterClientKey(forwardedFor: string | null): string {
-  if (!forwardedFor) return "";
-  const first = forwardedFor.split(",")[0]?.trim();
-  return first && first.length <= 64 ? first : "";
+/**
+ * The throttle key: the address the caller already resolved with
+ * `clientAddress` (Cloudflare's header first, then the first forwarded hop),
+ * bounded to something a header could not smuggle. Empty when unknown.
+ *
+ * This module stays dependency-free so `node --test` can import it without the
+ * Next.js module resolver — the header chain is parsed exactly once, in
+ * `lib/security/policy.ts`.
+ */
+export function newsletterClientKey(address: string | null): string {
+  const value = address?.trim();
+  return value && value.length <= 64 ? value : "";
 }
 
 export type SubscribeOutcome =

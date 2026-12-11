@@ -1,5 +1,6 @@
 import type { MetadataRoute } from "next";
-import { getSiteUrl } from "@/lib/env";
+import { getSiteUrl, isSiteIndexable } from "@/lib/env";
+import { buildRobots } from "@/lib/seo/robots";
 import { routing } from "@/i18n/routing";
 
 export default function robots(): MetadataRoute.Robots {
@@ -12,13 +13,12 @@ export default function robots(): MetadataRoute.Robots {
     `/${locale}/search`,
   ]);
 
-  return {
-    rules: {
-      userAgent: "*",
-      allow: "/",
-      disallow: ["/api/", ...privatePaths],
-    },
-    sitemap: `${siteUrl}/sitemap.xml`,
-    host: siteUrl,
-  };
+  // The crawl policy is a decision, not a constant: `SITE_INDEXABLE=true` is the
+  // one launch step, and anything else keeps the site closed. The reasoning is in
+  // `lib/seo/robots.ts`.
+  return buildRobots({
+    indexable: isSiteIndexable(),
+    siteUrl,
+    privatePaths,
+  });
 }

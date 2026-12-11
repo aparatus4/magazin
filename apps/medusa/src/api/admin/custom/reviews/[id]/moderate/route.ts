@@ -37,12 +37,31 @@ export async function POST(req: MedusaRequest, res: MedusaResponse): Promise<voi
       throw new MedusaError(MedusaError.Types.NOT_ALLOWED, "FORBIDDEN_ROLE")
     }
 
-    const review = await reviews.moderateReview({
+    const reviewInput = {
       id: req.params.id,
       action: body.action,
       moderator_id: moderatorId,
       reason: body.reason ?? null,
-    })
+    }
+
+    let review
+    try {
+      review = await reviews.moderateReview(reviewInput)
+    } catch (error) {
+      // A repeat of the *same* rejection is not a conflicting decision, it is the
+      // retry the purge has never had: the rejection commits first and the erase
+      // follows it, so one failed object delete left a declined photograph on the
+      // public bucket with no call that would ever select it again. Re-running the
+      // rejection re-runs the erase; a *different* decision is still refused.
+      if (body.action !== "reject") throw error
+      if ((error as Error | null)?.message !== "REVIEW_ALREADY_MODERATED") throw error
+      const existing = await reviews.retrieveReviewOrThrow(req.params.id)
+      if (existing.status !== "rejected") throw error
+      await purgeRejectedReviewPhotos(req.scope, existing.id)
+      const photos = await reviews.listPhotosForReviews([existing.id])
+      res.json({ review: toAdminReview(existing, photos) })
+      return
+    }
 
     // A rejection also erases the photographs: the bucket is public, and a
     // decision not to publish must take the bytes with it.

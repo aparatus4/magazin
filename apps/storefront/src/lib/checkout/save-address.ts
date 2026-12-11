@@ -1,6 +1,6 @@
 import "server-only";
 
-import { CART_FIELDS, acceptCart, cartExpectations } from "../cart/get-cart";
+import { CART_FIELDS, acceptCart, cartExpectationsForRegion } from "../cart/get-cart";
 import { getMedusaClient } from "../medusa/sdk.server";
 import { requireCheckoutCart } from "./cart";
 import { CheckoutError, toMedusaAddress, type CheckoutAddress } from "./policy";
@@ -51,5 +51,9 @@ export async function saveCheckoutAddress(
     throw new CheckoutError("cart_changed");
   }
 
-  acceptCart(updated, cartExpectations(regionId));
+  // The session-aware expectations: a signed-in customer's cart is bound to
+  // them (`claimCart` stamps the owner at sign-in), so guest expectations would
+  // reject it with `customer_mismatch` *after* Medusa had already saved the
+  // address.
+  acceptCart(updated, await cartExpectationsForRegion(regionId));
 }

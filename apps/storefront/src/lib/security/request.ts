@@ -101,9 +101,16 @@ async function mutationIdentity(): Promise<{ identity: string; address: string |
   const address = clientAddress(
     requestHeaders.get("x-forwarded-for"),
     requestHeaders.get("x-real-ip"),
+    requestHeaders.get("cf-connecting-ip"),
   );
 
-  return { identity: customerId ?? cartId ?? "unknown", address };
+  // A visitor's very first mutation has no cart cookie yet (`guardMutation`
+  // runs before `ensureCart` creates one), so the address is the only identity
+  // available. Falling back to a shared "unknown" put every first-time visitor
+  // in one bucket that any single actor could exhaust.
+  const identity = customerId ?? cartId ?? (address ? `ip:${address}` : "unknown");
+
+  return { identity, address };
 }
 
 async function enforceRateLimit(bucket: MutationBucket): Promise<void> {

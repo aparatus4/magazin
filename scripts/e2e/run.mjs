@@ -17,6 +17,10 @@ import path from "node:path";
 
 const JOURNEYS = [
   ["purchase", "browse → product → bag → Stripe test checkout"],
+  [
+    "purchase-signed-in",
+    "register → product → bag → checkout → Stripe test checkout (the bound-cart path)",
+  ],
   ["discovery", "search, mega menu, mobile dialog, projects"],
   ["quote", "quote file step: draw, count, and refuse bad files"],
 ];
