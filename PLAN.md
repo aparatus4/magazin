@@ -2857,6 +2857,34 @@ export const QuoteEvent = model.define("quote_event", {
 
 ## 13. Session log
 
+### 2026-12-11 — private object storage is provisioned and proved, not assumed
+
+Two EU-jurisdiction buckets (`forma-upload-staging` with a 1-day lifecycle rule,
+`forma-upload-quarantine` with none), four bucket-scoped R2 tokens — read-only for
+the download signer and the worker, read-write only for the two writers — and the
+staging CORS policy that names exactly the three headers the presigned PUT signs.
+Values staged with `collect-credential.sh` and merged by `awk`; the box's `.env`
+was never rewritten.
+
+Two defects surfaced by doing it rather than reading about it, both fixed and
+recorded. **`purge()` could not work on R2**: it calls `ListObjectVersions`, which
+R2 does not implement, so erasure, the retention sweep and the reconciler's
+`--apply` threw on the provider the deployment actually uses. It now falls back to
+a plain delete on the capability error only — a 403 or timeout is rethrown,
+because downgrading those would leave a customer's photograph recoverable by
+version id (`934d18e`, pinned by `storage-version-fallback.unit.spec.ts`).
+**The EU endpoint is a different host**: `<account>.r2.cloudflarestorage.com`
+answers `AccessDenied` 403 on every call against an EU bucket, including
+`HeadBucket`, which is indistinguishable from a mis-scoped token; the same
+credentials work on `<account>.eu.r2.cloudflarestorage.com`.
+
+Proved on the deployed box: a write/head/read/erase round trip through the app's
+own adapter against the real bucket (`put ok · 21 bytes · bytes identical ·
+purge: removed 0 versions · gone`), `verify:object-existence` **live: the database
+and the private buckets agree** (12/12), and the public surface still 200.
+Remaining on this path: the worker's `R2_WORKER_*` pair is staged but unused until
+the sandbox box exists, and the alert webhook is still empty.
+
 ### 2026-12-11, audit pass — a second model was given the money, media and ops paths, and found the checkout could not be completed signed-in
 
 Three fresh-context auditors on `glm-5.3-flash` — a different model from the one
