@@ -455,6 +455,10 @@ export function parseDeploymentEnv(
   const meiliUrl = validateOrigin("MEILISEARCH_HOST", env.MEILISEARCH_HOST, {
     required: false,
     httpsOnly: production,
+    // Same reasoning as MEDUSA_BACKEND_URL: the search box is reached over the
+    // compose network (`http://meilisearch:7700`), where TLS has nothing to add
+    // and the name is not browser-resolvable.
+    allowInternal: true,
   });
 
   // Search is an enhancement, never a launch dependency: a missing host or key

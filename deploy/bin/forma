@@ -104,6 +104,12 @@ cmd_deploy() {
 
   info "restarting services"
   wait_healthy "the app box" "${APP[@]}"
+  info "checking the storefront's deployment environment"
+  # A storefront health check only proves the shell renders. Its env gate is what
+  # proves the catalogue, the newsletter and the beacon are configured; without
+  # this line a deploy reports success while every catalogue section is empty.
+  "${APP[@]}" exec -T storefront pnpm --filter @forma/storefront verify:env \
+    || die "the storefront is up but its environment is invalid (see above); the deploy is not complete"
   info "pruning old images"
   docker image prune -f --filter "label!=keep" >/dev/null || true
   ok "deployed $release"
@@ -233,6 +239,20 @@ cmd_doctor() {
     fi
   else
     warn "curl is not installed; health endpoints were not probed"
+  fi
+
+  info "storefront environment"
+  # The storefront fails *closed*: a bad production env renders pages with empty
+  # catalogue sections and a 200, so a healthy container proves nothing. Its own
+  # gate (`verify:env`) is the only thing that answers "is this deploy actually
+  # configured", and it is cheap enough to run every morning.
+  local envgate
+  if envgate="$("${APP[@]}" exec -T storefront pnpm --filter @forma/storefront verify:env 2>&1)"; then
+    ok "storefront env gate passes"
+  else
+    warn "storefront env gate fails — pages render, but empty:"
+    printf '%s\n' "$envgate" | grep -E "^\s+-|problem" | sed 's/^/    /' | head -8
+    failures=$((failures+1)); problems+=("storefront env")
   fi
 
   info "clamav signatures"

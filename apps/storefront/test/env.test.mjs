@@ -190,6 +190,19 @@ test("a private-network backend origin is allowed and may differ from the public
   });
   assert.equal(built.medusa?.backendUrl, "http://127.0.0.1:9000");
 
+  // The search box is reached the same way and follows the same rule.
+  const searched = parse({
+    ...validProduction,
+    MEDUSA_BACKEND_URL: "http://medusa:9000",
+    MEILISEARCH_HOST: "http://meilisearch:7700",
+    MEILISEARCH_API_KEY: "ms_0123456789abcdef0123456789abcdef",
+  });
+  assert.equal(searched.search.meilisearchHost, "http://meilisearch:7700");
+  expectIssues(
+    { ...validProduction, MEILISEARCH_HOST: "http://search.forma.example" },
+    "MEILISEARCH_HOST",
+  );
+
   // A dotted name is a public-shaped name, so it is still held to https and to
   // the one-backend rule.
   expectIssues(

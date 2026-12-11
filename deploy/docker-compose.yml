@@ -279,10 +279,17 @@ services:
       EUR_TO_RON_DISPLAY_RATE_DATE: ${EUR_TO_RON_DISPLAY_RATE_DATE:-}
       MEILISEARCH_HOST: http://meilisearch:7700
       MEILISEARCH_API_KEY: ${MEILISEARCH_API_KEY:-}
-      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      # Newsletter signup and the analytics beacon are pairs, and the storefront
+      # env gate refuses a half-configured pair in production on purpose: a form
+      # that silently drops a signup is worse than one that is not there. The
+      # storefront therefore gets its own Resend key (Medusa's transactional key
+      # stays on the API service) and neither pair is switched on until deploy/.env
+      # holds both halves — see the "newsletter + analytics" block in .env.example.
+      RESEND_API_KEY: ${RESEND_STOREFRONT_API_KEY:-}
+      RESEND_NEWSLETTER_AUDIENCE_ID: ${RESEND_NEWSLETTER_AUDIENCE_ID:-}
       # The funnel beacon endpoint forwards here (§9.6 item 2341). Server-only:
       # the browser posts to the storefront's own origin.
-      UMAMI_URL: http://umami:3000
+      UMAMI_URL: ${UMAMI_URL:-}
       UMAMI_WEBSITE_ID: ${UMAMI_WEBSITE_ID:-}
       UMAMI_HOSTNAME: ${UMAMI_HOSTNAME:-}
       # Error monitoring (§9.9). Server-only: the browser posts to /api/errors
