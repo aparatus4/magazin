@@ -57,7 +57,7 @@ code="$(curl -sS -o "$out" -w '%{http_code}' -m 20 \
 
 case "$code" in
   200|204|206)
-    echo "keepalive ok: HTTP $code from ${table:-the project root} ($(wc -c < "$out") bytes)"
+    echo "keepalive ok: HTTP $code from ${table:+table $table}${table:-$path} ($(wc -c < "$out") bytes)"
     ;;
   401|403)
     echo "keepalive FAILED: HTTP $code — the key is rejected for $url. A publishable key cannot read /rest/v1 (this project also has no public tables); use the default /storage/v1/bucket path, or a secret key. $(head -c 160 "$out" | tr -d '\n')" >&2
