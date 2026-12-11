@@ -127,15 +127,20 @@ curl -s -H "x-publishable-api-key: $(grep '^MEDUSA_PUBLISHABLE_KEY=' deploy/.env
   http://127.0.0.1:9000/store/products?limit=1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["count"])'
 ```
 
-Then create the first Admin user and grant the first role — both are
-deliberately operator-only, so they are not automated:
+Then create the first Admin user and grant the first role. Both are deliberately
+operator-only — Medusa's admin shows a plain sign-in form with no self-registration,
+and every Admin route needs a role the API cannot grant itself — so they live behind
+one interactive command:
 
 ```bash
-docker compose --project-name forma-app --env-file deploy/.env -f deploy/docker-compose.yml \
-  exec medusa pnpm --filter @forma/medusa exec medusa user --email you@forma.example --password '…'
-docker compose --project-name forma-app --env-file deploy/.env -f deploy/docker-compose.yml \
-  exec medusa pnpm --filter @forma/medusa exec medusa exec ./src/scripts/grant-staff-role.ts
+./deploy/bin/forma admin                      # prompts: email, then the password twice
+./deploy/bin/forma admin you@studio.example ops   # same, with email and role given
 ```
+
+Roles are `ops`, `artist`, `finance` and `admin` (§8.7.3 G12). The password is read
+without echo, handed to the container through its environment rather than its argv,
+and never written to `deploy/.env`, the shell history or the logs. Prefer a password
+manager and at least 16 characters; nothing rotates it for you.
 
 Bring up the sandbox box on its own host:
 

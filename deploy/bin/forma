@@ -13,6 +13,7 @@
 #   forma psql          open a psql shell on the shop database
 #   forma shell <svc>   open a shell inside a container
 #   forma backup        dump Postgres, verify it, optionally upload to R2
+#   forma admin [email] [role]  create the first Admin user and grant its role
 #   forma restore FILE  restore a dump (asks before destroying anything)
 #   forma sandbox <cmd> up | down | logs | status | doctor  (the other box)
 #   forma cron install  nightly backup + morning health check
@@ -173,6 +174,51 @@ cmd_restore() {
   ok "restore complete (new database: ${POSTGRES_DB}_restore)"
 }
 
+# The two things an operator cannot do over HTTP: create the first Admin user and
+# grant the first staff role (§8.7.3 G12, D-29). Deliberately interactive and
+# deliberately here — the runbook's two long `docker compose … exec …` lines were
+# unusable from a phone terminal (line continuations mangled, `@forma/medusa`
+# eaten by chat clients), and a password must never be pasted into a shell
+# history, a chat window or a deploy log.
+#
+#   forma admin                      prompts for the email and the password
+#   forma admin you@studio.test ops  same, with the email and role given
+cmd_admin() {
+  need_env; require_docker
+  local email="${1:-}" role="${2:-admin}" pass confirm user_id
+  case "$role" in ops|artist|finance|admin) ;; *) die "unknown role '$role' — expected one of: ops, artist, finance, admin" ;; esac
+
+  if [[ -z "$email" ]]; then
+    printf 'admin email: ' >&2
+    IFS= read -r email
+  fi
+  [[ "$email" == *@*.* ]] || die "'$email' is not an email address"
+
+  printf 'password for %s (not echoed): ' "$email" >&2
+  IFS= read -rs pass; echo >&2
+  printf 'repeat password: ' >&2
+  IFS= read -rs confirm; echo >&2
+  [[ "$pass" == "$confirm" ]] || die "the passwords do not match — nothing was created"
+  (( ${#pass} >= 8 )) || die "use at least 8 characters — nothing was created"
+
+  info "creating the Admin user $email"
+  # Through the environment, not argv: `ps` inside the container must not show it.
+  if ! "${APP[@]}" exec -T -e FORMA_ADMIN_PASSWORD="$pass" medusa \
+      sh -c 'exec pnpm --filter @forma/medusa exec medusa user --email "$1" --password "$FORMA_ADMIN_PASSWORD"' _ "$email" >/dev/null; then
+    unset pass confirm
+    die "creating the user failed — usually the email already exists; use another address or reset that account"
+  fi
+  unset pass confirm
+
+  info "granting the '$role' role"
+  "${APP[@]}" exec -T medusa pnpm --filter @forma/medusa exec medusa exec ./src/scripts/grant-staff-role.ts --email "$email" --role "$role" \
+    || die "the user exists but the role grant failed; re-run: forma admin $email $role"
+
+  user_id="$("${APP[@]}" exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc \
+    "select id from \"user\" where lower(email) = lower('$email') limit 1" 2>/dev/null | tr -d '[:space:]' || true)"
+  ok "admin ready: ${user_id:-$email} — sign in at https://${API_HOST:-the api host}/app with role '$role'"
+}
+
 cmd_doctor() {
   need_env
   local failures=0
@@ -328,6 +374,7 @@ main() {
     psql) cmd_psql "$@" ;;
     shell) cmd_shell "$@" ;;
     backup) cmd_backup "$@" ;;
+    admin)   cmd_admin "$@" ;;
     restore) cmd_restore "$@" ;;
     doctor) cmd_doctor "$@" ;;
     sandbox) cmd_sandbox "$@" ;;
