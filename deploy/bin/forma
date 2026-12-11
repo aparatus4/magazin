@@ -194,29 +194,48 @@ cmd_admin() {
   fi
   [[ "$email" == *@*.* ]] || die "'$email' is not an email address"
 
-  printf 'password for %s (not echoed): ' "$email" >&2
-  IFS= read -rs pass; echo >&2
-  printf 'repeat password: ' >&2
-  IFS= read -rs confirm; echo >&2
-  [[ "$pass" == "$confirm" ]] || die "the passwords do not match — nothing was created"
-  (( ${#pass} >= 8 )) || die "use at least 8 characters — nothing was created"
-
-  info "creating the Admin user $email"
-  # Through the environment, not argv: `ps` inside the container must not show it.
-  if ! "${APP[@]}" exec -T -e FORMA_ADMIN_PASSWORD="$pass" medusa \
-      sh -c 'exec pnpm --filter @forma/medusa exec medusa user --email "$1" --password "$FORMA_ADMIN_PASSWORD"' _ "$email" >/dev/null; then
-    unset pass confirm
-    die "creating the user failed — usually the email already exists; use another address or reset that account"
-  fi
-  unset pass confirm
-
-  info "granting the '$role' role"
-  "${APP[@]}" exec -T medusa pnpm --filter @forma/medusa exec medusa exec ./src/scripts/grant-staff-role.ts --email "$email" --role "$role" \
-    || die "the user exists but the role grant failed; re-run: forma admin $email $role"
-
+  # Ask the database first, so a re-run against an existing account never asks for
+  # a password it is about to discard. An existing user is a skip, not an error:
+  # the first version of this command reported it as a failure, which reads as
+  # "the command is broken" when in fact the account is fine.
   user_id="$("${APP[@]}" exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc \
     "select id from \"user\" where lower(email) = lower('$email') limit 1" 2>/dev/null | tr -d '[:space:]' || true)"
-  ok "admin ready: ${user_id:-$email} — sign in at https://${API_HOST:-the api host}/app with role '$role'"
+
+  if [[ -n "$user_id" ]]; then
+    ok "the user already exists (${user_id}) — keeping its password, continuing to the role"
+  else
+    printf 'password for %s (not echoed): ' "$email" >&2
+    IFS= read -rs pass; echo >&2
+    printf 'repeat password: ' >&2
+    IFS= read -rs confirm; echo >&2
+    [[ "$pass" == "$confirm" ]] || die "the passwords do not match — nothing was created"
+    (( ${#pass} >= 8 )) || die "use at least 8 characters — nothing was created"
+    info "creating the Admin user $email"
+    # Through the environment, not argv: `ps` inside the container must not show it.
+    if ! "${APP[@]}" exec -T -e FORMA_ADMIN_PASSWORD="$pass" medusa \
+        sh -c 'exec pnpm --filter @forma/medusa exec medusa user --email "$1" --password "$FORMA_ADMIN_PASSWORD"' _ "$email" >/dev/null; then
+      unset pass confirm
+      die "creating the user failed — run it again as: forma admin $email $role"
+    fi
+    unset pass confirm
+    user_id="$("${APP[@]}" exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc \
+      "select id from \"user\" where lower(email) = lower('$email') limit 1" 2>/dev/null | tr -d '[:space:]' || true)"
+    [[ -n "$user_id" ]] || die "the CLI reported success but no user row exists for $email"
+  fi
+
+  info "granting the '$role' role"
+  # In the environment, not on the command line: `medusa exec`'s yargs layer
+  # rejects an unknown --email, and the `--` that silences it turns the flags into
+  # positionals for the script's own parseArgs. This is the channel that works.
+  "${APP[@]}" exec -T -e FORMA_GRANT_EMAIL="$email" -e FORMA_GRANT_ROLE="$role" medusa \
+    pnpm --filter @forma/medusa exec medusa exec ./src/scripts/grant-staff-role.ts \
+    || die "the user exists but the role grant failed; re-run: forma admin $email $role"
+
+  local roles
+  roles="$("${APP[@]}" exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc \
+    "select role from staff_role_assignment where user_id = '$user_id' and revoked_at is null order by role" 2>/dev/null | paste -sd, - | tr -d '[:space:]')"
+  [[ -n "$roles" ]] || die "the grant reported success but no active role row exists for $user_id"
+  ok "admin ready: $user_id — sign in at https://${API_HOST:-the api host}/app (active roles: $roles)"
 }
 
 cmd_doctor() {

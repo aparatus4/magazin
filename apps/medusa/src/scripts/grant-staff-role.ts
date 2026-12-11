@@ -10,7 +10,18 @@ import { resolveStaffAccess } from "../lib/staff-access/container"
 /* eslint-disable no-console */
 
 /**
- * `pnpm --dir apps/medusa exec ./src/scripts/grant-staff-role.ts --email ops@studio.test --role ops`
+ * Flags: `--email` (required), `--role` (required), `--revoke`, `--reason "…"`.
+ *
+ * Run it through the CLI with the values in the environment, not as flags:
+ *
+ *   FORMA_GRANT_EMAIL=ops@studio.test FORMA_GRANT_ROLE=ops \
+ *     medusa exec ./src/scripts/grant-staff-role.ts
+ *
+ * `medusa exec` owns argv — its yargs layer rejects an unknown `--email`, and the
+ * `--` that would silence it makes node's own `parseArgs` treat the flags as
+ * positionals. Environment variables are the one channel that survives both, and
+ * they are what `forma admin` uses. A direct `node`/`tsx` run still accepts the
+ * flags, so both entry points work.
  *
  * The bootstrap path for staff roles (§8.7.3 G12, D-29).
  *
@@ -24,7 +35,6 @@ import { resolveStaffAccess } from "../lib/staff-access/container"
  * email that has no user, rather than writing a grant for an id nobody can log in
  * as.
  *
- * Flags: --email (required), --role (required), --revoke, --reason "…".
  */
 export default async function grantStaffRole({ container }: ExecArgs) {
   const { values } = parseArgs({
@@ -37,8 +47,8 @@ export default async function grantStaffRole({ container }: ExecArgs) {
     },
   })
 
-  const email = values.email?.trim().toLowerCase()
-  const role = values.role as StaffRole | undefined
+  const email = (values.email ?? process.env.FORMA_GRANT_EMAIL)?.trim().toLowerCase()
+  const role = (values.role ?? process.env.FORMA_GRANT_ROLE) as StaffRole | undefined
 
   if (!email) {
     throw new Error(
@@ -65,9 +75,11 @@ export default async function grantStaffRole({ container }: ExecArgs) {
   }
 
   const staffAccess = resolveStaffAccess(container)
-  const reason = values.reason?.trim() || "operator bootstrap"
+  const reason =
+    values.reason?.trim() || process.env.FORMA_GRANT_REASON?.trim() || "operator bootstrap"
+  const revoke = values.revoke || process.env.FORMA_GRANT_REVOKE === "true"
 
-  if (values.revoke) {
+  if (revoke) {
     const revoked = await staffAccess.revokeRole({
       user_id: user.id,
       role,
