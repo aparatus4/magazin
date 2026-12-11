@@ -119,6 +119,33 @@ export type PrivateStorageConfig = {
   quarantineSecretAccessKey: string
 }
 
+/**
+ * Whether a failed `ListObjectVersions` means *this provider has no version
+ * listing at all*, rather than "something went wrong".
+ *
+ * Cloudflare R2 does not implement `ListObjectVersions` (its S3 API table omits
+ * it), so an erasure there has no history to walk and the plain delete is the
+ * whole job. Anything else — a 403, a timeout, a region mistake — must be
+ * rethrown, because treating it as "unversioned" would delete only the live
+ * object and leave a customer's photograph recoverable by version id, silently.
+ */
+export function isVersionListingUnsupported(error: unknown): boolean {
+  const candidate = error as {
+    name?: string
+    message?: string
+    $metadata?: { httpStatusCode?: number }
+  } | null
+  if (!candidate || typeof candidate !== "object") return false
+  if (candidate.name === "NotImplemented" || candidate.name === "NotImplementedException") {
+    return true
+  }
+  if (candidate.$metadata?.httpStatusCode === 501) return true
+  // Some S3 implementations answer 400 InvalidArgument with a message instead.
+  return /not implemented|is not supported|does not support|unsupported/i.test(
+    candidate.message ?? ""
+  )
+}
+
 function clientFor(config: PrivateStorageConfig, which: "staging" | "quarantine"): S3Client {
   const accessKeyId =
     which === "staging" ? config.stagingAccessKeyId : config.quarantineAccessKeyId
@@ -321,25 +348,35 @@ export function createR2MediaStorage(config: PrivateStorageConfig): MediaStorage
       let keyMarker: string | undefined
       let versionIdMarker: string | undefined
 
-      do {
-        const page = await client.send(
-          new ListObjectVersionsCommand({
-            Bucket: bucketFor(bucket),
-            // Prefix is not exact-match, so the key is re-checked below.
-            Prefix: key,
-            KeyMarker: keyMarker,
-            VersionIdMarker: versionIdMarker,
-          })
-        )
-        for (const entry of [...(page.Versions ?? []), ...(page.DeleteMarkers ?? [])]) {
-          if (entry.Key !== key || !entry.VersionId) continue
-          versions.push(entry.VersionId)
-        }
-        const truncated = page.IsTruncated === true && Boolean(page.NextKeyMarker)
-        keyMarker = truncated ? page.NextKeyMarker : undefined
-        versionIdMarker = truncated ? page.NextVersionIdMarker : undefined
-        if (!truncated) break
-      } while (keyMarker)
+      try {
+        do {
+          const page = await client.send(
+            new ListObjectVersionsCommand({
+              Bucket: bucketFor(bucket),
+              // Prefix is not exact-match, so the key is re-checked below.
+              Prefix: key,
+              KeyMarker: keyMarker,
+              VersionIdMarker: versionIdMarker,
+            })
+          )
+          for (const entry of [...(page.Versions ?? []), ...(page.DeleteMarkers ?? [])]) {
+            if (entry.Key !== key || !entry.VersionId) continue
+            versions.push(entry.VersionId)
+          }
+          const truncated = page.IsTruncated === true && Boolean(page.NextKeyMarker)
+          keyMarker = truncated ? page.NextKeyMarker : undefined
+          versionIdMarker = truncated ? page.NextVersionIdMarker : undefined
+          if (!truncated) break
+        } while (keyMarker)
+      } catch (error) {
+        // R2 has no version listing, so there is no history to erase there and the
+        // plain delete is the whole job. A failure that is *not* "unsupported"
+        // (403, timeout, wrong region) is rethrown: downgrading it to a plain
+        // delete would leave the customer's bytes recoverable by version id.
+        if (!isVersionListingUnsupported(error)) throw error
+        await client.send(new DeleteObjectCommand({ Bucket: bucketFor(bucket), Key: key }))
+        return 0
+      }
 
       if (versions.length === 0) {
         await client.send(new DeleteObjectCommand({ Bucket: bucketFor(bucket), Key: key }))
