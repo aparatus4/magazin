@@ -634,6 +634,59 @@ export default async function verifyQuotes({ container }: ExecArgs) {
     if (row.state !== "deleted") throw new Error(`state ${row.state}`)
   })
 
+  await check("a replaced intent's staging bytes are swept, not stranded", async () => {
+    // The replacement path marks the prior intent `abandoned` and leaves its
+    // staging object alone — a browser PUT that landed first. Nothing selects an
+    // abandoned row except the expiry sweep (finalize refuses it, the restore
+    // gate is scoped to commissions), so this is the regression test for that
+    // sweep including `abandoned` in its state list.
+    const replaced = await run(createQuoteWorkflow as any, {
+      ...quoteInput,
+      owner_customer_id: owner,
+      actor: customer,
+    })
+    const first = await run(createQuoteUploadIntentWorkflow as any, {
+      quote_id: replaced.quote.id,
+      actor: customer,
+      display_filename: "model.stl",
+      request: { extension: "stl", byte_size: 134 },
+    })
+    storage.simulateBrowserUpload({
+      key: first.asset.staging_key!,
+      body: makeStl(),
+      contentType: "model/stl",
+      intentToken: first.intent.upload_token,
+      claimedByteSize: 134,
+    })
+    const second = await run(createQuoteUploadIntentWorkflow as any, {
+      quote_id: replaced.quote.id,
+      actor: customer,
+      display_filename: "model.stl",
+      request: { extension: "stl", byte_size: 134 },
+    })
+    if (second.asset.id === first.asset.id) throw new Error("the second intent reused the first row")
+
+    const abandoned = await service.retrieveAssetOrThrow(first.asset.id)
+    if (abandoned.state !== "abandoned") throw new Error(`state ${abandoned.state}`)
+    if (!storage.bucket("staging").has(first.asset.staging_key!)) {
+      throw new Error("the upload was not in staging to begin with")
+    }
+
+    // Its own expiry, reached: the sweep must collect it *as abandoned*.
+    await knex("quote_asset")
+      .where({ id: first.asset.id })
+      .update({ intent_expires_at: new Date(Date.now() - 60_000) })
+    const swept = await run(deleteExpiredAssetsWorkflow as any, {
+      cutoff: new Date(Date.now() - 30_000),
+    })
+    if (swept.expired_assets < 1) throw new Error("nothing expired")
+    if (storage.bucket("staging").has(first.asset.staging_key!)) {
+      throw new Error("an abandoned intent's staging object survived the sweep")
+    }
+    const after = await service.retrieveAssetOrThrow(first.asset.id)
+    if (after.state !== "deleted") throw new Error(`state ${after.state}`)
+  })
+
   await check("a fourth parse attempt is refused by the counter", async () => {
     if (QUOTE_MAX_PARSE_ATTEMPTS !== 3) throw new Error("attempt budget changed")
     const freshQuote = await run(createQuoteWorkflow as any, {

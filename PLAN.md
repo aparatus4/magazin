@@ -2919,6 +2919,8 @@ journey now uses one fixed account and signs in when it exists), and the naive a
 read the order history as `order_…` when the row renders `display_id`. Final state: **8/8**,
 suite **4/4**, and the guest `purchase` journey still 9/9.
 
+**The database gates were then run, with the Medusa server stopped as `verify:commissions` requires:** `verify:commissions` **82/0**, `verify:quotes` **44/0**, `verify:reviews` **54/0** (HTTP half included), `verify:object-existence` **12/0** on fixtures — every case passed, then the live half answered `ECONNREFUSED 127.0.0.1:9100` because the local S3 gateway is not running and this user has no docker socket to start it (environmental, recorded, not a code result). One of those numbers is new work: the existing "an abandoned intent is purged and tombstoned" check expires an `uploaded` row and never touches the `abandoned` state, so it would have passed either way — a real regression case for this pass's fix was added to `verify-quotes` (43 → 44) and it fails without the sweep change.
+
 ### 2026-12-11, QA pass — the shop was measured against the network, and the three things it got wrong were all deployment-shaped
 
 The ask was "do all the QA that is available", so the pass was scoped by what
