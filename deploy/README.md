@@ -100,6 +100,33 @@ docker compose --project-name forma-app --env-file deploy/.env -f deploy/docker-
 ./deploy/bin/forma logs medusa | grep -i seed
 ```
 
+**Then put the *seeded* publishable key into `deploy/.env`, not the first one you
+find.** Medusa creates a `Default Publishable API Key` scoped to an empty
+`Default Sales Channel` before the seed ever runs, so `select token … limit 1`
+hands you a key that can see zero products — the storefront then builds cleanly
+and renders honest empty states, which reads like a catalogue bug. Take the key
+scoped to the storefront channel, and check the count it can see:
+
+```bash
+docker compose --project-name forma-app --env-file deploy/.env -f deploy/docker-compose.yml \
+  exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA <<'SQL'
+select ak.token
+from api_key ak
+join publishable_api_key_sales_channel p on p.publishable_key_id = ak.id
+join sales_channel sc on sc.id = p.sales_channel_id
+where ak.type = 'publishable' and sc.name = 'FORMA Storefront';
+SQL
+```
+
+Write it into **both** `MEDUSA_PUBLISHABLE_KEY` and
+`NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY` (the second one is inlined by `next build`,
+so it needs a rebuild — `forma deploy` does that), then confirm the API agrees:
+
+```bash
+curl -s -H "x-publishable-api-key: $(grep '^MEDUSA_PUBLISHABLE_KEY=' deploy/.env | cut -d= -f2-)" \
+  http://127.0.0.1:9000/store/products?limit=1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["count"])'
+```
+
 Then create the first Admin user and grant the first role — both are
 deliberately operator-only, so they are not automated:
 
