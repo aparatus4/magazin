@@ -15,7 +15,14 @@
  * journey's last step would need does not exist yet either (B-1).
  *
  * Requires: seeded Medusa at :9000, the storefront at :3000, and the local S3
- * gateway at :9100 (`~/.local/share/forma-dev-storage/start.sh`). Run:
+ * gateway at :9100 (`~/.local/share/forma-dev-storage/start.sh`). One commission
+ * is created per run and left behind, like the purchase journeys' orders. Three
+ * hourly budgets bound repeated runs, and all three are the product working:
+ * `commission:create` 3/h (a fourth run reuses the newest brief — the step says
+ * which happened), the storefront's in-memory sign-in window 10/15 min, and the
+ * API's `auth:login-customer` 60 per address per hour, which is Redis-backed and
+ * survives restarts: once it is spent the login form answers "Autentificarea
+ * este indisponibilă momentan" until the hour turns. Run:
  *
  *     node scripts/e2e/journeys/portrait.mjs
  */
@@ -23,6 +30,9 @@ import { BASE, settle, createSuite, waitFor } from "../lib/harness.mjs";
 
 const suite = await createSuite("portrait");
 const { page, check } = suite;
+
+/** True when this run reused an existing brief instead of creating one. */
+let reused = false;
 
 const EMAIL = "e2e.portrait@forma.test";
 const PASSWORD = "Forma-e2e-portrait-2026";
@@ -67,10 +77,38 @@ const fill = async (selector, value) => {
 };
 
 /**
- * One fixed account, like the signed-in purchase journey: a new throwaway each
- * run would trip the storefront's own `account:register` throttle.
+ * Steady state is sign-in; the fixture account is created once, by the first run.
+ *
+ * Signing in first is deliberate. The earlier shape tried the register form every
+ * run, which cost a second auth call and a register slot for nothing — the auth
+ * limiter then answered 429 on the real sign-in and the journey failed two runs
+ * in three. Registration now happens only when the login says the credentials are
+ * unknown ("Emailul sau parola sunt incorecte.").
  */
 async function signInOrRegister() {
+  await settle(page, "/ro/account/login");
+  await fill("#account-email", EMAIL);
+  await fill("#account-password", PASSWORD);
+  await page.getByRole("button", { name: /Autentifică-te/ }).click();
+
+  const signedIn = await page
+    .waitForURL((url) => !url.pathname.includes("/account/login"), { timeout: 60_000 })
+    .then(() => true)
+    .catch(() => false);
+
+  if (signedIn) {
+    await settle(page);
+    return;
+  }
+
+  const alerts = (await page.locator('[role="alert"]').allInnerTexts().catch(() => []))
+    .join(" ")
+    .trim();
+
+  if (!/incorecte/.test(alerts)) {
+    throw new Error(`sign-in stayed on the login page; it says: ${alerts || "(nothing)"}`);
+  }
+
   await settle(page, "/ro/account/register");
   await fill("#account-email", EMAIL);
   await fill("#account-password", PASSWORD);
@@ -79,14 +117,12 @@ async function signInOrRegister() {
   await page.waitForTimeout(3_000);
 
   if (page.url().includes("/account/register")) {
-    await settle(page, "/ro/account/login");
-    await fill("#account-email", EMAIL);
-    await fill("#account-password", PASSWORD);
-    await page.getByRole("button", { name: /Autentifică-te/ }).click();
-    await page.waitForURL((url) => !url.pathname.includes("/account/login"), {
-      timeout: 60_000,
-    });
+    const why = (await page.locator('[role="alert"]').allInnerTexts().catch(() => []))
+      .join(" ")
+      .trim();
+    throw new Error(`registration did not complete: ${why || "(no error rendered)"}`);
   }
+
   await settle(page);
 }
 
@@ -109,7 +145,7 @@ if (!signedIn) {
 }
 
 await check(
-  "the brief is accepted and the page asks for photographs",
+  "the brief is accepted, or an existing brief is reused once the create budget is spent",
   async () => {
     await settle(page, "/ro/portrait-studio/start");
 
@@ -120,7 +156,39 @@ await check(
 
     // Step two is the uploader: its presence is the server's answer that a
     // commission row now exists for this customer.
-    await waitFor(page, "#photo-uploader-input", 60_000);
+    const appeared = await page
+      .locator("#photo-uploader-input")
+      .waitFor({ state: "visible", timeout: 20_000 })
+      .then(() => true)
+      .catch(() => false);
+
+    if (appeared) return;
+
+    // A second run inside the hour meets `commission:create`'s 5/h budget with a
+    // burst of 3 — the budget working, not a defect. Any *other* refusal is a
+    // real failure and must not be papered over.
+    const error = await page
+      .locator(".commission-form__error")
+      .innerText()
+      .catch(() => "");
+
+    if (!/Prea multe încercări/.test(error)) {
+      throw new Error(`the brief was refused: ${error || "(no error rendered)"}`);
+    }
+
+    // Reuse the newest commission the account already has. Its detail page
+    // renders the same uploader while the status still accepts photographs.
+    await settle(page, "/ro/account/commissions");
+    const row = page.locator(".commission-row").first();
+    if ((await row.count()) === 0) {
+      throw new Error(
+        "the create budget is spent and the account has no commission to reuse",
+      );
+    }
+    await row.click();
+    await page.waitForURL(/\/account\/commissions\/[^/?#]+/, { timeout: 30_000 });
+    await waitFor(page, "#photo-uploader-input", 30_000);
+    reused = true;
   },
   120_000,
 );
@@ -147,8 +215,15 @@ await check(
 await check(
   "the commission page lists the photograph by the name the customer chose",
   async () => {
-    await page.getByRole("button", { name: /Vezi portretul în cont/ }).click();
-    await page.waitForURL(/\/account\/commissions\/[^/?#]+/, { timeout: 60_000 });
+    if (!reused) {
+      await page.getByRole("button", { name: /Vezi portretul în cont/ }).click();
+      await page.waitForURL(/\/account\/commissions\/[^/?#]+/, { timeout: 60_000 });
+    }
+
+    // The list is a server render, so it reflects the stored row only after a
+    // load; a client-side uploader entry is not evidence. `settle` takes a path,
+    // never the absolute URL `page.url()` returns.
+    await settle(page, new URL(page.url()).pathname);
 
     await waitFor(page, ".proof-viewer__photo-name", 30_000);
     const names = await page.locator(".proof-viewer__photo-name").allInnerTexts();
