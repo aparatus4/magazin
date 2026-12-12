@@ -11230,6 +11230,28 @@ body:has(.home) .site-header.is-scrolled {
   background-repeat: no-repeat;
 }
 
+/* The same poster as a real image, so the preload scanner finds it in the
+   parsed HTML instead of waiting for the cascade: as a background it was
+   queued behind the route's JavaScript and painted at 3.0 s on a phone
+   (§9.10 VF-9). Absolute, so it adds nothing to the visual's layout, and
+   cleared by the same signal that clears the background — the study saying
+   it is ready. It holds the same box and the same `contain` fit as the
+   turntable's frame, so the swap is not a new, larger paint. */
+.hero__poster {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: center;
+  pointer-events: none;
+}
+
+.hero__visual:has(.hero-scene.is-ready) .hero__poster {
+  opacity: 0;
+}
+
 /* The footer's control row was pushed down 26 px by a stacked-layout rule that
    never releases at desktop width; the concept keeps it on the footer's centre
    line, and that 26 px was forcing the study 26 px shorter. */

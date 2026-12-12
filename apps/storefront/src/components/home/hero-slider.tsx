@@ -179,12 +179,6 @@ export function HeroSlider({
       aria-label={t("carouselLabel")}
       aria-roledescription="carousel"
     >
-      {/* The poster is the hero's largest paint. As a `background-image` it is
-          only discovered once the element is styled and is fetched at the
-          lowest priority, which put the first paint at 3.0 s on a phone; the
-          preload scanner sees markup, so this gets the same URL into the queue
-          at parse time (§9.10 VF-9). */}
-      <link rel="preload" as="image" href={poster} fetchPriority="high" />
       <div className="hero__backgrounds" aria-hidden="true">
         <div className="hero__bg hero__bg--portrait" />
         <div className="hero__bg hero__bg--objects" />
@@ -251,6 +245,22 @@ export function HeroSlider({
           onPointerEnter={() => setInspecting(true)}
           onPointerLeave={() => setInspecting(false)}
         >
+          {/* The poster is the hero's largest paint. As a `background-image`
+              it is only discovered once the element is styled and is fetched
+              at the lowest priority, which put the first paint at 3.0 s on a
+              phone; a real image is in the parser's HTML, so the preload
+              scanner queues it at parse time. It sits under the study and
+              steps aside when the scene or the turntable reports ready
+              (§9.10 VF-9). */}
+          {/* eslint-disable-next-line @next/next/no-img-element -- the LCP image, not content */}
+          <img
+            className="hero__poster"
+            src={poster}
+            alt=""
+            fetchPriority="high"
+            decoding="async"
+            aria-hidden="true"
+          />
           <div className="hero__visual-glow" aria-hidden="true" />
           <Hero3D variant={slide.variant} loadingLabel={t("sceneLoading")} />
 
