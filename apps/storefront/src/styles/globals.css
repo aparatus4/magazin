@@ -11153,14 +11153,16 @@ body:has(.home) .site-header.is-scrolled {
    The studio wordmark.
    The supplied artwork is one colour, so it is painted as a mask with
    currentColor: the same file reads correctly on the ivory header and the ink
-   footer. Ratio 2085:240 keeps the letters undistorted at any size.
+   footer. Ratio 2080.148:235.084 keeps the letters undistorted at any size —
+   the 2026-12-12 export is trimmed to the letterforms, so the ratio is the
+   artboard's, not a round number.
    ═══════════════════════════════════════════════════════════════════════════ */
 
 .wordmark {
   --wordmark-size: 19px;
   display: inline-block;
   height: var(--wordmark-size);
-  width: calc(var(--wordmark-size) * 8.6875);
+  width: calc(var(--wordmark-size) * 8.8485);
   background-color: currentColor;
   -webkit-mask: url("/brand/3d-print-studio.svg") no-repeat center / contain;
   mask: url("/brand/3d-print-studio.svg") no-repeat center / contain;
