@@ -47,7 +47,6 @@ esac
 export AWS_ACCESS_KEY_ID="${BACKUP_R2_ACCESS_KEY_ID:-}"
 export AWS_SECRET_ACCESS_KEY="${BACKUP_R2_SECRET_ACCESS_KEY:-}"
 
-download="$remote_dump"
 pulled=""
 
 if (( use_local )); then
