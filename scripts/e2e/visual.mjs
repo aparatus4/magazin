@@ -14,6 +14,7 @@
  * rendering. Re-record them deliberately after an intended change:
  *
  *     pnpm test:visual -- --update
+ *     pnpm test:visual -- --determinism   # capture every route twice and compare
  *
  * A diff writes `shots/visual/<route>__<viewport>.{actual,diff}.png` so the
  * failure can be looked at rather than guessed at.
@@ -28,11 +29,42 @@ import { resolveChromePath } from "../browser-path.mjs";
 import { settle } from "./lib/harness.mjs";
 
 const UPDATE = process.argv.includes("--update");
+/**
+ * `--determinism` captures every route twice and compares the two captures to
+ * each other. It is the only way to tell a stale baseline (re-record it) from a
+ * racing capture (fix the harness before re-recording), which is what §13's
+ * 2026-12-12 note about `home__mobile` could not do.
+ */
+const DETERMINISM = process.argv.includes("--determinism");
+/**
+ * `--route=home` narrows the run to one route (both viewports). Iterating on a
+ * single failing page should not cost twelve captures.
+ */
+const ONLY_ROUTE = process.argv
+  .find((argument) => argument.startsWith("--route="))
+  ?.slice("--route=".length);
 const BASELINE_DIR = path.resolve("scripts/e2e/visual/baseline");
 const ARTIFACT_DIR = path.resolve("shots", "visual");
 const MAX_WIDTH = 700;
 const TOLERANCE = Number(process.env.E2E_VISUAL_TOLERANCE ?? 0.002);
 const PIXEL_DELTA = 16;
+
+/**
+ * What the capture neutralises before the shot.
+ *
+ * WebGL is not pixel-deterministic here: the canvas paints when the portrait
+ * geometry resolves, which varies with SwiftShader timing, and an element
+ * capture of a canvas can be blank (PLAN.md §9.10 VF-9). `.hero-scene` covers
+ * both the live scene and the pre-rendered turntable, so the compared surface is
+ * the poster and the viewer panels: the canvas is hidden and the poster forced
+ * visible. Reveals are choreography, not layout, so a band caught mid-fade is a
+ * capture race rather than a regression.
+ */
+const STILL_FRAME_CSS = [
+  ".hero-scene, .viewer__canvas { display: none !important; }",
+  ".hero__media .hero__image.is-active { opacity: 1 !important; }",
+  ".reveal { opacity: 1 !important; transform: none !important; transition: none !important; }",
+].join("\n");
 
 /** A fixed instant, so a page that ever reads a clock still captures the same. */
 const FIXED_TIME = new Date("2026-01-01T10:00:00.000Z");
@@ -106,112 +138,86 @@ for (const viewport of VIEWPORTS) {
   await page.clock.install({ time: FIXED_TIME });
 
   for (const route of ROUTES) {
+    if (ONLY_ROUTE && route.name !== ONLY_ROUTE) continue;
+
     const key = `${route.name}__${viewport.name}`;
     const baselinePath = path.join(BASELINE_DIR, `${key}.png`);
 
     try {
-      await withTimeout(
-        (async () => {
-          await settle(page, route.path);
+      const shot = await captureRoute(page, cdp, route.path, viewport, key);
 
-          // WebGL is not pixel-deterministic here: the canvas paints when the
-          // portrait geometry resolves, which varies with SwiftShader timing,
-          // and an element capture of a canvas can be blank (PLAN.md §9.10
-          // VF-9). The compared surface is therefore the poster and the viewer
-          // panels: the live canvas is hidden and the poster forced visible.
-          await page.addStyleTag({
-            content: [
-              ".hero-scene, .viewer__canvas { display: none !important; }",
-              ".hero__media .hero__image.is-active { opacity: 1 !important; }",
-              // Reveals are choreography, not layout: a band caught mid-fade is
-              // a capture race, not a regression.
-              ".reveal { opacity: 1 !important; transform: none !important; transition: none !important; }",
-            ].join("\n"),
-          });
+      // Optional determinism gate (`--determinism`): capture the same tree a
+      // second time, through the same freeze, and require the two captures to
+      // agree inside the tolerance the baseline comparison already uses. Without
+      // it a *stale* baseline and a *racing* capture are indistinguishable: both
+      // read as "differs from the recorded bytes", and re-recording the baseline
+      // would bake the race in. The 2026-12-12 note in PLAN §13 says two
+      // captures of `home__mobile` differed; this is the gate that keeps that
+      // from returning unnoticed.
+      if (DETERMINISM) {
+        await page.clock.resume().catch(() => {});
+        const again = await captureRoute(page, cdp, route.path, viewport, `${key} (second)`);
+        const drift = await compare(page, shot, again);
 
-          // The carousel is the only timer on these pages; pausing the clock
-          // freezes it. Playwright's own screenshot would then wait on a
-          // requestAnimationFrame that cannot fire (the clock owns it), so the
-          // capture goes through CDP directly.
-          const frozen = await page.evaluate(() => Date.now());
-          // A millisecond can pass between the read above and the call below,
-          // and pausing "in the past" is an error in Playwright's clock. One
-          // second ahead is still a frozen instant (and lets the reveal
-          // fallback fire, so no band is captured mid-transition).
-          await page.clock.pauseAt(new Date(frozen + 1000));
-
-          // Top of the page only, capped: a 14,000 px home page is 80 MB of
-          // canvas in this browser, and the footer is the least likely thing to
-          // regress.
-          const height = await page.evaluate(
-            (cap) => Math.min(document.documentElement.scrollHeight, cap),
-            CAPTURE_HEIGHT,
-          );
-          const { data } = await cdp.send("Page.captureScreenshot", {
-            format: "png",
-            captureBeyondViewport: true,
-            clip: {
-              x: 0,
-              y: 0,
-              width: viewport.width,
-              height,
-              scale: 1,
-            },
-          });
-
-          return Buffer.from(data, "base64");
-        })(),
-        CAPTURE_TIMEOUT_MS,
-        `capture ${key}`,
-      ).then(async (raw) => {
-        const shot = await normalise(page, raw);
-
-        if (UPDATE) {
-          await fs.writeFile(baselinePath, shot);
-          results.push(["RECORD", key, `${shot.length} bytes`]);
-          console.log(`RECORD  ${key}`);
-          return;
+        if (drift.sizeMismatch) {
+          const message = `determinism: ${drift.baselineSize.join("x")} then ${drift.actualSize.join("x")}`;
+          results.push(["FAIL", key, message]);
+          console.log(`FAIL    ${key}  ${message}`);
+          continue;
         }
 
-        if (!existsSync(baselinePath)) {
-          throw new Error("no baseline: run pnpm test:visual -- --update");
+        if (drift.ratio > TOLERANCE) {
+          await fs.writeFile(path.join(ARTIFACT_DIR, `${key}.first.png`), shot);
+          await fs.writeFile(path.join(ARTIFACT_DIR, `${key}.second.png`), again);
+          const message = `determinism: two captures differ by ${(drift.ratio * 100).toFixed(2)}% (limit ${(TOLERANCE * 100).toFixed(2)}%), box ${drift.box.join(",")}`;
+          results.push(["FAIL", key, message]);
+          console.log(`FAIL    ${key}  ${message}`);
+          continue;
         }
 
-        const baseline = await fs.readFile(baselinePath);
-        const diff = await compare(page, baseline, shot);
+        console.log(`DETERM  ${key}  ${(drift.ratio * 100).toFixed(3)}% between two captures`);
+      }
 
-        if (diff.changed) {
+      if (UPDATE) {
+        await fs.writeFile(baselinePath, shot);
+        results.push(["RECORD", key, `${shot.length} bytes`]);
+        console.log(`RECORD  ${key}`);
+        continue;
+      }
+
+      if (!existsSync(baselinePath)) {
+        throw new Error("no baseline: run pnpm test:visual -- --update");
+      }
+
+      const baseline = await fs.readFile(baselinePath);
+      const diff = await compare(page, baseline, shot);
+
+      if (diff.changed) {
+        await fs.writeFile(path.join(ARTIFACT_DIR, `${key}.actual.png`), shot);
+        if (diff.diffPng) {
           await fs.writeFile(
-            path.join(ARTIFACT_DIR, `${key}.actual.png`),
-            shot,
+            path.join(ARTIFACT_DIR, `${key}.diff.png`),
+            diff.diffPng,
           );
-          if (diff.diffPng) {
-            await fs.writeFile(
-              path.join(ARTIFACT_DIR, `${key}.diff.png`),
-              diff.diffPng,
-            );
-          }
         }
+      }
 
-        if (diff.sizeMismatch) {
-          const message = `size ${diff.baselineSize.join("x")} -> ${diff.actualSize.join("x")}`;
-          results.push(["FAIL", key, message]);
-          console.log(`FAIL    ${key}  ${message}`);
-          return;
-        }
+      if (diff.sizeMismatch) {
+        const message = `size ${diff.baselineSize.join("x")} -> ${diff.actualSize.join("x")}`;
+        results.push(["FAIL", key, message]);
+        console.log(`FAIL    ${key}  ${message}`);
+        continue;
+      }
 
-        if (diff.ratio > TOLERANCE) {
-          const message = `${(diff.ratio * 100).toFixed(2)}% of pixels changed (limit ${(TOLERANCE * 100).toFixed(2)}%), box ${diff.box.join(",")}`;
-          results.push(["FAIL", key, message]);
-          console.log(`FAIL    ${key}  ${message}`);
-          return;
-        }
+      if (diff.ratio > TOLERANCE) {
+        const message = `${(diff.ratio * 100).toFixed(2)}% of pixels changed (limit ${(TOLERANCE * 100).toFixed(2)}%), box ${diff.box.join(",")}`;
+        results.push(["FAIL", key, message]);
+        console.log(`FAIL    ${key}  ${message}`);
+        continue;
+      }
 
-        results.push(["PASS", key, `${(diff.ratio * 100).toFixed(3)}%`]);
-        console.log(
-          `PASS    ${key}  ${(diff.ratio * 100).toFixed(3)}% changed`,
-        );
-      });
+      results.push(["PASS", key, `${(diff.ratio * 100).toFixed(3)}%`]);
+      console.log(`PASS    ${key}  ${(diff.ratio * 100).toFixed(3)}% changed`);
     } catch (error) {
       const detail = String(error?.message ?? error).split("\n")[0];
       results.push(["FAIL", key, detail]);
@@ -225,6 +231,56 @@ for (const viewport of VIEWPORTS) {
 
   await context.close();
   await browser.close();
+}
+
+/**
+ * One capture of one route: settle, force a still frame, shoot through CDP.
+ *
+ * The freeze has to be re-installed on every call: the clock is resumed between
+ * routes (a paused clock stops the rAF that hydration and settle wait on) and
+ * between the two captures the determinism gate takes. Playwright's own
+ * screenshot would wait on a rAF that the paused clock cannot fire, so the shot
+ * goes through CDP directly.
+ */
+async function captureRoute(page, cdp, routePath, viewport, key, extraCss = "") {
+  const raw = await withTimeout(
+    (async () => {
+      await settle(page, routePath);
+      await page.addStyleTag({ content: STILL_FRAME_CSS });
+      if (extraCss) await page.addStyleTag({ content: extraCss });
+
+      const frozen = await page.evaluate(() => Date.now());
+      // A millisecond can pass between the read above and the call below, and
+      // pausing "in the past" is an error in Playwright's clock. One second
+      // ahead is still a frozen instant — and it lets the reveal fallback fire,
+      // so no band is captured mid-transition.
+      await page.clock.pauseAt(new Date(frozen + 1000));
+
+      // Top of the page only, capped: a 14,000 px home page is 80 MB of canvas
+      // in this browser, and the footer is the least likely thing to regress.
+      const height = await page.evaluate(
+        (cap) => Math.min(document.documentElement.scrollHeight, cap),
+        CAPTURE_HEIGHT,
+      );
+      const { data } = await cdp.send("Page.captureScreenshot", {
+        format: "png",
+        captureBeyondViewport: true,
+        clip: {
+          x: 0,
+          y: 0,
+          width: viewport.width,
+          height,
+          scale: 1,
+        },
+      });
+
+      return Buffer.from(data, "base64");
+    })(),
+    CAPTURE_TIMEOUT_MS,
+    `capture ${key}`,
+  );
+
+  return normalise(page, raw);
 }
 
 const failed = results.filter(([status]) => status === "FAIL");

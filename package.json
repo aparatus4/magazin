@@ -24,6 +24,7 @@
     "test:e2e": "node scripts/e2e/run.mjs",
     "test:visual": "node scripts/e2e/visual.mjs",
     "test:visual:update": "node scripts/e2e/visual.mjs --update",
+    "test:visual:determinism": "node scripts/e2e/visual.mjs --determinism",
     "test:visual:self": "node scripts/e2e/visual.mjs --self-test",
     "test:workflows": "node scripts/e2e/workflows.mjs",
     "qa:crawl": "node scripts/qa/crawl-staging.mjs",
