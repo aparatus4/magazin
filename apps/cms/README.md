@@ -15,6 +15,21 @@ Payload 3 CMS for FORMA, running on Neon Postgres. Pinned to Payload `3.94.2` an
 
 The CMS runs at `http://localhost:3001`; the admin is at `/admin`.
 
+## Build and environment
+
+`next build` runs with `NODE_ENV=production` but is not a deployment: it reads
+`PAYLOAD_SECRET`, `DATABASE_URL` and `CMS_PUBLIC_URL` again when `next start`
+loads the config, so a build must not be validated as a deployment. A build
+therefore accepts what `CMS_ALLOW_INSECURE_ENV=1` accepts — a placeholder secret
+and a loopback HTTP origin — and prints one warning per relaxed value. A
+production server has no `NEXT_PHASE` and stays strict: it refuses the same
+environment, naming the variables, so a misconfigured deployment fails closed at
+boot rather than at the first publish.
+
+Structural mistakes still fail a build: a missing value, a malformed URL, and a
+secret shorter than 32 characters. `CMS_ALLOW_INSECURE_ENV=1` remains the
+explicit override for a non-deployment start.
+
 ## Commands
 
 ```powershell

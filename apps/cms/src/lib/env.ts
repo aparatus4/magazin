@@ -8,6 +8,21 @@ export type CmsEnv = {
   REVALIDATE_SECRET?: string
 }
 
+/**
+ * Where the environment is read from. `next build` runs with
+ * NODE_ENV=production but holds no deployment configuration, so a build must
+ * not be validated as a deployment: nothing it reads is baked into the output
+ * (every CMS route is dynamic, and `PAYLOAD_SECRET`/`DATABASE_URL` are read
+ * again by `next start`), while requiring them at build time makes a clean
+ * checkout or a laptop unable to build at all. This mirrors the storefront's
+ * `src/lib/env/index.ts` for the same reason.
+ *
+ * `runtime` is the default, so any caller that does not say otherwise — and
+ * every production server, which has no NEXT_PHASE — keeps the strict
+ * deployment rules and fails closed at boot.
+ */
+export type CmsEnvMode = "build" | "runtime"
+
 type EnvIssue = {
   variable: string
   reason: string
@@ -88,15 +103,26 @@ export const isPlaceholderEnvValue = isPlaceholderValue
  * Side-effect-free CMS environment validation. Nothing is read from process.env
  * until parseCmsEnv or cmsEnv is called.
  *
- * CMS_ALLOW_INSECURE_ENV=1 is an escape hatch for CI builds only. It permits
- * placeholder/dummy values and loopback HTTP in a production build, but missing
- * values, malformed URLs, and missing/too-short secrets still fail. Never set it
- * in a deployed environment.
+ * `mode` decides whether the deployment transport and placeholder rules apply.
+ * A `build` relaxes exactly what CMS_ALLOW_INSECURE_ENV=1 relaxes — placeholder
+ * values and a loopback HTTP origin, both reported as warnings — while every
+ * structural check stays: missing values, malformed URLs and a short secret
+ * still fail a build. `runtime` (the default) is strict.
+ *
+ * CMS_ALLOW_INSECURE_ENV=1 remains the explicit escape hatch for a
+ * non-deployment start. It permits placeholder/dummy values and loopback HTTP
+ * in a production build, but missing values, malformed URLs, and
+ * missing/too-short secrets still fail. Never set it in a deployed
+ * environment.
  */
-export const parseCmsEnv = (raw: NodeJS.ProcessEnv): CmsEnv => {
+export const parseCmsEnv = (
+  raw: NodeJS.ProcessEnv,
+  options: { mode?: CmsEnvMode } = {}
+): CmsEnv => {
   const nodeEnv = raw.NODE_ENV ?? "development"
-  const isProduction = nodeEnv === "production"
-  const allowInsecure = raw.CMS_ALLOW_INSECURE_ENV === "1"
+  const isBuild = options.mode === "build"
+  const isProduction = nodeEnv === "production" && !isBuild
+  const allowInsecure = raw.CMS_ALLOW_INSECURE_ENV === "1" || isBuild
   const issues: EnvIssue[] = []
   const warnings: EnvIssue[] = []
 
@@ -180,7 +206,9 @@ export const parseCmsEnv = (raw: NodeJS.ProcessEnv): CmsEnv => {
   }
 
   for (const { variable, reason } of warnings) {
-    console.warn(`Warning: ${variable} ${reason}. This is allowed only outside production.`)
+    console.warn(
+      `Warning: ${variable} ${reason}. Accepted for a build or outside production; a production server refuses it.`
+    )
   }
 
   return {
@@ -192,4 +220,11 @@ export const parseCmsEnv = (raw: NodeJS.ProcessEnv): CmsEnv => {
   }
 }
 
-export const cmsEnv = () => parseCmsEnv(process.env)
+/**
+ * `next build` sets NEXT_PHASE=phase-production-build; `next start` and
+ * `next dev` do not. Reading the phase is the only thing this module takes
+ * from process.env besides the values themselves.
+ */
+export const isBuildPhase = () => process.env.NEXT_PHASE === "phase-production-build"
+
+export const cmsEnv = () => parseCmsEnv(process.env, { mode: isBuildPhase() ? "build" : "runtime" })
