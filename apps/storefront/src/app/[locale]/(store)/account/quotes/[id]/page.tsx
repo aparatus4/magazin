@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo/page-metadata";
 import { ArrowUpRight, Lock } from "lucide-react";
 import { getTranslations } from "next-intl/server";
 import { notFound, redirect } from "next/navigation";
@@ -32,13 +33,7 @@ export async function generateMetadata({
   return {
     title: t("detailTitle"),
     description: t("detailIntro"),
-    alternates: {
-      canonical: `/${locale}/account/quotes`,
-      languages: {
-        ro: "/ro/account/quotes",
-        en: "/en/account/quotes",
-      },
-    },
+    ...pageMetadata({ locale, path: "/account/quotes" }),
     robots: { index: false, follow: false },
   };
 }

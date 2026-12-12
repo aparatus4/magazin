@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo/page-metadata";
 import { notFound, unstable_rethrow } from "next/navigation";
 import { Suspense } from "react";
 import { getTranslations } from "next-intl/server";
@@ -65,13 +66,7 @@ export async function generateMetadata({
     return {
       title: resolved.leaf.name,
       description: resolved.leaf.description?.trim() || undefined,
-      alternates: {
-        canonical: `/${locale}/shop/${category}/${subcategory}`,
-        languages: {
-          ro: `/ro/shop/${category}/${subcategory}`,
-          en: `/en/shop/${category}/${subcategory}`,
-        },
-      },
+      ...pageMetadata({ locale, path: `/shop/${category}/${subcategory}` }),
     };
   } catch (error) {
     unstable_rethrow(error);

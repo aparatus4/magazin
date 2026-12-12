@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo/page-metadata";
 import Image from "next/image";
 import { ArrowUpRight } from "lucide-react";
 import { getTranslations } from "next-intl/server";
@@ -29,10 +30,7 @@ export async function generateMetadata({
 
   return {
     title: t("orderDetailLabel"),
-    alternates: {
-      canonical: `/${locale}/account`,
-      languages: { ro: "/ro/account", en: "/en/account" },
-    },
+    ...pageMetadata({ locale, path: "/account" }),
     robots: { index: false, follow: false },
   };
 }

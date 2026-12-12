@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo/page-metadata";
 import Image from "next/image";
 import { getTranslations } from "next-intl/server";
 import { PageHero } from "@/components/ui/page-hero";
@@ -51,13 +52,7 @@ export async function generateMetadata({
   return {
     title: t("galleryMetaTitle"),
     description: t("galleryMetaDescription"),
-    alternates: {
-      canonical: `/${locale}/portrait-studio/gallery`,
-      languages: {
-        ro: "/ro/portrait-studio/gallery",
-        en: "/en/portrait-studio/gallery",
-      },
-    },
+    ...pageMetadata({ locale, path: "/portrait-studio/gallery" }),
   };
 }
 

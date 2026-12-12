@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo/page-metadata";
 import { Suspense } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { getTranslations } from "next-intl/server";
@@ -31,10 +32,7 @@ export async function generateMetadata({
     robots: shopQueryIsIndexable(query)
       ? undefined
       : { index: false, follow: true },
-    alternates: {
-      canonical: `/${locale}/shop`,
-      languages: { ro: "/ro/shop", en: "/en/shop" },
-    },
+    ...pageMetadata({ locale, path: "/shop" }),
   };
 }
 

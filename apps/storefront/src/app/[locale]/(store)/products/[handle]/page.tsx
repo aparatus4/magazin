@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo/page-metadata";
 import { notFound, unstable_rethrow } from "next/navigation";
 import { Suspense } from "react";
 import { ProductDetail } from "@/components/product/product-detail";
@@ -30,13 +31,7 @@ export async function generateMetadata({
       title: product.meta.seo?.title ?? product.title,
       description:
         product.meta.seo?.description ?? product.subtitle ?? undefined,
-      alternates: {
-        canonical: `/${locale}/products/${handle}`,
-        languages: {
-          ro: `/ro/products/${handle}`,
-          en: `/en/products/${handle}`,
-        },
-      },
+      ...pageMetadata({ locale, path: `/products/${handle}` }),
     };
   } catch (error) {
     unstable_rethrow(error);

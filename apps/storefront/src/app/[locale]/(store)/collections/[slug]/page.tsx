@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo/page-metadata";
 import { notFound, unstable_rethrow } from "next/navigation";
 import { Suspense } from "react";
 import { getTranslations } from "next-intl/server";
@@ -30,13 +31,7 @@ export async function generateMetadata({
     return {
       title: collection.title,
       description: collectionIntro(collection.metadata),
-      alternates: {
-        canonical: `/${locale}/collections/${slug}`,
-        languages: {
-          ro: `/ro/collections/${slug}`,
-          en: `/en/collections/${slug}`,
-        },
-      },
+      ...pageMetadata({ locale, path: `/collections/${slug}` }),
     };
   } catch (error) {
     unstable_rethrow(error);

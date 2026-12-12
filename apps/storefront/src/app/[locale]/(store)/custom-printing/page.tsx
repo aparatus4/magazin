@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo/page-metadata";
 import Image from "next/image";
 import { getTranslations } from "next-intl/server";
 import { PageHero } from "@/components/ui/page-hero";
@@ -17,10 +18,7 @@ export async function generateMetadata({
   return {
     title: t("label"),
     description: t("metaDescription"),
-    alternates: {
-      canonical: `/${locale}/custom-printing`,
-      languages: { ro: "/ro/custom-printing", en: "/en/custom-printing" },
-    },
+    ...pageMetadata({ locale, path: "/custom-printing" }),
   };
 }
 

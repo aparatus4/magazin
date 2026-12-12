@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo/page-metadata";
 import { ArrowUpRight } from "lucide-react";
 import { getTranslations } from "next-intl/server";
 import { PageHero } from "@/components/ui/page-hero";
@@ -22,10 +23,7 @@ export async function generateMetadata({
   return {
     title: t("label"),
     description: t("metaDescription"),
-    alternates: {
-      canonical: `/${locale}/materials`,
-      languages: { ro: "/ro/materials", en: "/en/materials" },
-    },
+    ...pageMetadata({ locale, path: "/materials" }),
   };
 }
 

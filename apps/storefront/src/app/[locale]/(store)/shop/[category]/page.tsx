@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo/page-metadata";
 import { Suspense } from "react";
 import { getTranslations } from "next-intl/server";
 import { CategoryResults } from "@/components/shop/category-results";
@@ -31,13 +32,7 @@ export async function generateMetadata({
     // An unknown handle renders an empty state rather than a hard 404 so new
     // Medusa categories stay reachable; keep those pages out of the index.
     robots: known ? undefined : { index: false, follow: true },
-    alternates: {
-      canonical: `/${locale}/shop/${category}`,
-      languages: {
-        ro: `/ro/shop/${category}`,
-        en: `/en/shop/${category}`,
-      },
-    },
+    ...pageMetadata({ locale, path: `/shop/${category}` }),
   };
 }
 

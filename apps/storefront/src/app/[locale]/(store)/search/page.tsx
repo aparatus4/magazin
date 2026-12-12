@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo/page-metadata";
 import { getTranslations } from "next-intl/server";
 import { reportPageView } from "@/lib/analytics/page-view";
 import { ProductCard } from "@/components/product/product-card";
@@ -47,8 +48,12 @@ export async function generateMetadata({
     // out of the index; links are still followed (PLAN.md §4.6, §8.1).
     robots: { index: false, follow: true },
     // Without this the locale layout's canonical (`/{locale}`) would claim the
-    // home page for every search URL.
-    alternates: { canonical: `/${locale}/search` },
+    // home page for every search URL. Search keeps a correct `og:url` and
+    // canonical — a shared result link should name the page it came from — and
+    // deliberately omits `hreflang` (`languages: null`): the ro/en pair would
+    // advertise two URLs for a `noindex` route, which is the contradiction
+    // `robots.ts` refuses to make for the sitemap.
+    ...pageMetadata({ locale, path: "/search", languages: null }),
   };
 }
 

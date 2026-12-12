@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo/page-metadata";
 import Image from "next/image";
 import { notFound, unstable_rethrow } from "next/navigation";
 import { getTranslations } from "next-intl/server";
@@ -44,13 +45,7 @@ export async function generateMetadata({
     return {
       title: project.seoTitle ?? project.title,
       description: project.seoDescription ?? firstParagraph(project.brief) ?? undefined,
-      alternates: {
-        canonical: `/${locale}/projects/${slug}`,
-        languages: {
-          ro: `/ro/projects/${slug}`,
-          en: `/en/projects/${slug}`,
-        },
-      },
+      ...pageMetadata({ locale, path: `/projects/${slug}` }),
     };
   } catch (error) {
     unstable_rethrow(error);

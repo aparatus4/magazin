@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo/page-metadata";
 import { getTranslations } from "next-intl/server";
 import { AuthForm } from "@/components/account/auth-form";
 import { PageHero } from "@/components/ui/page-hero";
@@ -15,10 +16,7 @@ export async function generateMetadata({
   return {
     title: t("signInLabel"),
     description: t("signInIntro"),
-    alternates: {
-      canonical: `/${locale}/account/login`,
-      languages: { ro: "/ro/account/login", en: "/en/account/login" },
-    },
+    ...pageMetadata({ locale, path: "/account/login" }),
     robots: { index: false, follow: false },
   };
 }

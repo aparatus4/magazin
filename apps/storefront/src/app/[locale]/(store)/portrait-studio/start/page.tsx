@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo/page-metadata";
 import { getTranslations } from "next-intl/server";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
@@ -23,13 +24,7 @@ export async function generateMetadata({
   return {
     title: t("metaTitle"),
     description: t("metaDescription"),
-    alternates: {
-      canonical: `/${locale}/portrait-studio/start`,
-      languages: {
-        ro: "/ro/portrait-studio/start",
-        en: "/en/portrait-studio/start",
-      },
-    },
+    ...pageMetadata({ locale, path: "/portrait-studio/start" }),
     // A brief is private and account-bound: no crawler needs it.
     robots: { index: false, follow: true },
   };

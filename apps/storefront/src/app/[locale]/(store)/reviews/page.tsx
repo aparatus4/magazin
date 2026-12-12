@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo/page-metadata";
 import Image from "next/image";
 import { ArrowUpRight, BadgeCheck } from "lucide-react";
 import { getTranslations } from "next-intl/server";
@@ -39,10 +40,7 @@ export async function generateMetadata({
   return {
     title: t("label"),
     description: t("metaDescription"),
-    alternates: {
-      canonical: `/${locale}/reviews`,
-      languages: { ro: "/ro/reviews", en: "/en/reviews" },
-    },
+    ...pageMetadata({ locale, path: "/reviews" }),
   };
 }
 

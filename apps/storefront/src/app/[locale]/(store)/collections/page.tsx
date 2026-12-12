@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo/page-metadata";
 import { Suspense } from "react";
 import { getTranslations } from "next-intl/server";
 import { CollectionsIndex } from "@/components/shop/collections-index";
@@ -16,10 +17,7 @@ export async function generateMetadata({
   return {
     title: t("label"),
     description: t("metaDescription"),
-    alternates: {
-      canonical: `/${locale}/collections`,
-      languages: { ro: "/ro/collections", en: "/en/collections" },
-    },
+    ...pageMetadata({ locale, path: "/collections" }),
   };
 }
 

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo/page-metadata";
 import { getTranslations } from "next-intl/server";
 
 import { QuoteStart } from "@/components/quote/quote-start";
@@ -27,10 +28,7 @@ export async function generateMetadata({
   return {
     title: t("label"),
     description: t("metaDescription"),
-    alternates: {
-      canonical: `/${locale}/custom-printing/quote`,
-      languages: { ro: "/ro/custom-printing/quote", en: "/en/custom-printing/quote" },
-    },
+    ...pageMetadata({ locale, path: "/custom-printing/quote" }),
   };
 }
 

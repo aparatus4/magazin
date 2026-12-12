@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo/page-metadata";
 import Image from "next/image";
 import { ArrowUpRight } from "lucide-react";
 import { getTranslations } from "next-intl/server";
@@ -23,10 +24,7 @@ export async function generateMetadata({
   return {
     title: t("label"),
     description: t("intro"),
-    alternates: {
-      canonical: `/${locale}/cart`,
-      languages: { ro: "/ro/cart", en: "/en/cart" },
-    },
+    ...pageMetadata({ locale, path: "/cart" }),
     robots: { index: false, follow: true },
   };
 }

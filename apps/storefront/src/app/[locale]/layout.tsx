@@ -5,7 +5,9 @@ import { notFound } from "next/navigation";
 import { routing } from "@/i18n/routing";
 import { JsonLd } from "@/components/seo/json-ld";
 import { getSiteUrl } from "@/lib/env";
+import { SITE_NAME } from "@/lib/seo/metadata";
 import { organizationJsonLd, websiteJsonLd } from "@/lib/seo/json-ld";
+import { pageMetadata } from "@/lib/seo/page-metadata";
 import "../../styles/tokens.css";
 import "../../styles/globals.css";
 
@@ -28,26 +30,21 @@ export async function generateMetadata({
     metadataBase: new URL(getSiteUrl()),
     title: {
       default: t("title"),
-      template: "%s — 3D Print Studio",
+      template: `%s — ${SITE_NAME}`,
     },
     description: t("description"),
-    alternates: {
-      canonical: `/${safeLocale}`,
-      languages: {
-        ro: "/ro",
-        en: "/en",
-        "x-default": "/ro",
-      },
-    },
-    // Shared card fields only. `title`, `description` and `images` are
-    // deliberately absent: Next fills them per page from that page's own
-    // metadata and its `opengraph-image`, so a product link shows the product.
-    // Declaring them here made every share say the site's tagline.
-    openGraph: {
-      type: "website",
-      siteName: "3D Print Studio",
-      locale: safeLocale === "ro" ? "ro_RO" : "en_GB",
-    },
+    // The canonical and the share card's `og:url` are one fact written twice,
+    // so both come from the one helper: a page that emits a canonical cannot
+    // leave `og:url` behind (F-05; the QA crawl of 2026-12-11 found it missing
+    // on all 70 URLs). The site-wide card fields (`type`, `siteName`,
+    // `locale`) live there too, and `title`, `description` and `images` stay
+    // per page from that page's own metadata and its `opengraph-image` — a
+    // page-level `openGraph` replaces this one whole (D-64).
+    ...pageMetadata({
+      locale: safeLocale,
+      path: "/",
+      languages: { ro: "/ro", en: "/en", "x-default": "/ro" },
+    }),
   };
 }
 
