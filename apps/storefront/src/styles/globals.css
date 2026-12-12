@@ -11218,3 +11218,54 @@ body:has(.home) .site-header.is-scrolled {
     margin-top: 0;
   }
 }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   Wordmark sizing, and the light inside the footer's big one.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.wordmark {
+  --wordmark-size: 28px;
+}
+
+.wordmark--footer {
+  --wordmark-size: 28px;
+}
+
+/* The ghost mark: the letters keep their faint base tone, and a radial gradient
+   follows the pointer. The gradient is the element's background under a mask,
+   so it is only ever visible through the letterforms — the footer itself never
+   catches the light. */
+.wordmark--mega {
+  --wordmark-size: clamp(38px, 9vw, 168px);
+  background-color: rgba(246, 241, 231, 0.075);
+  background-image: radial-gradient(
+    circle 240px at var(--wordmark-x, 50%) var(--wordmark-y, 50%),
+    rgba(246, 241, 231, 0.92) 0%,
+    rgba(246, 241, 231, 0.45) 45%,
+    rgba(246, 241, 231, 0) 78%
+  );
+  transition: background-color 0.4s ease;
+}
+
+@media (max-width: 560px) {
+  .wordmark:not(.wordmark--mega) {
+    --wordmark-size: 14px;
+  }
+
+  /* No pointer to follow on touch; keep the ghost quiet. */
+  .wordmark--mega {
+    background-image: none;
+  }
+}
+
+@media (max-width: 430px) {
+  .wordmark:not(.wordmark--mega) {
+    --wordmark-size: 10.5px;
+  }
+}
+
+@media (max-width: 380px) {
+  .wordmark:not(.wordmark--mega) {
+    --wordmark-size: 9px;
+  }
+}

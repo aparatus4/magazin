@@ -53,7 +53,7 @@ export async function SiteFooter() {
         </div>
 
         <div className="footer__wordmark" aria-hidden="true">
-          <Wordmark className="wordmark wordmark--mega" />
+          <Wordmark className="wordmark wordmark--mega" spotlight />
         </div>
 
         <div className="footer__bottom">
