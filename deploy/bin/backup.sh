@@ -93,7 +93,12 @@ ok "archive lists $table_data tables with data"
 sha="$(sha256sum "$out" | cut -d' ' -f1)"
 bytes="$(stat -c %s "$out")"
 printf '%s  %s\n' "$sha" "$(basename "$out")" > "$out.sha256"
-ok "dumped $(( bytes / 1024 / 1024 )) MB, sha256 ${sha:0:12}…"
+# Integer division twice printed "0 MB" for every dump under a megabyte.
+if (( bytes >= 1048576 )); then
+  ok "dumped $(( bytes / 1048576 )) MB, sha256 ${sha:0:12}…"
+else
+  ok "dumped $(( bytes / 1024 )) KB, sha256 ${sha:0:12}…"
+fi
 
 if (( upload )); then
   [[ -n "${BACKUP_R2_ENDPOINT:-}" ]] || die "--upload needs BACKUP_R2_ENDPOINT"

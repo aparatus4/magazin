@@ -364,6 +364,11 @@ cmd_doctor() {
   # warning, and it reads the remote listing rather than trusting the local file.
   if [[ -n "${BACKUP_R2_ENDPOINT:-}" && -n "${BACKUP_R2_BUCKET:-}" ]]; then
     local remote newest_remote age_remote remote_epoch
+    # The .env names the pair BACKUP_R2_*; the aws client reads AWS_*. Without the
+    # alias `docker run -e AWS_ACCESS_KEY_ID` copies an empty value and this line
+    # reported an empty bucket while the upload was in fact landing (2026-12-12).
+    export AWS_ACCESS_KEY_ID="${BACKUP_R2_ACCESS_KEY_ID:-}"
+    export AWS_SECRET_ACCESS_KEY="${BACKUP_R2_SECRET_ACCESS_KEY:-}"
     # `-e NAME` with no value: docker copies the value from this process's
     # environment (need_env sourced .env with `set -a`), so the secret is never in
     # the client's argv where any local user could read it.
