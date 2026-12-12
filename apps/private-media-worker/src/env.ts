@@ -42,12 +42,37 @@ const redisUrl = z
   .trim()
   .refine((value) => /^rediss?:\/\//.test(value), "must be a redis:// or rediss:// URL")
 /**
- * The result sink is https everywhere, or plain http on loopback for a local
- * Medusa. The same rule the upload contract applies to a presigned PUT: a
- * loopback dev server is not a production exemption, and the Medusa side refuses
- * a non-HTTPS upload URL when `NODE_ENV=production`.
+ * `https` anywhere, or plain `http` to an **internal** host: loopback, an RFC1918
+ * address, or a single-label name (a compose service such as `medusa`).
+ *
+ * The result sink is the case this exists for. `docker-compose.sandbox.yml`
+ * always addressed it as `http://${APP_PRIVATE_IP}:9000`, and the app box uses
+ * `http://medusa:9000`; both are plain http in production, inside a private
+ * network, and the earlier loopback-only rule made the worker refuse to boot
+ * (measured on 2026-12-12: `boot.invalid_environment`, restart loop). A public
+ * http sink is still refused, which is the property that matters.
  */
-const resultUrl = httpOnLoopback("the result sink")
+const internalUrl = z
+  .string()
+  .trim()
+  .min(1)
+  .refine((value) => {
+    try {
+      const url = new URL(value)
+      if (url.protocol === "https:") return true
+      if (url.protocol !== "http:") return false
+      const host = url.hostname
+      if (["127.0.0.1", "localhost", "[::1]"].includes(host)) return true
+      if (/^10\./.test(host)) return true
+      if (/^192\.168\./.test(host)) return true
+      if (/^172\.(1[6-9]|2\d|3[01])\./.test(host)) return true
+      // A single label has no dot: a compose service name, never a public host.
+      return /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(host)
+    } catch {
+      return false
+    }
+  }, "must be https, or http to a loopback, private or single-label host")
+const resultUrl = internalUrl
 const bucketName = z
   .string()
   .trim()

@@ -103,6 +103,31 @@ test("http off loopback is refused in every mode", () => {
   }
 })
 
+test("the result sink may be plain http on an internal host", () => {
+  // The app box posts to http://medusa:9000 and the sandbox compose to
+  // http://10.0.0.2:9000 — both production, both private network. A loopback-only
+  // rule refused the first one and the worker restart-looped.
+  for (const sink of [
+    "http://medusa:9000/internal/custom/media/results",
+    "http://10.0.0.2:9000/internal/custom/media/results",
+    "http://172.16.4.9:9000/internal/custom/media/results",
+    "http://127.0.0.1:9000/internal/custom/media/results",
+    "https://api.forma.test/internal/custom/media/results",
+  ]) {
+    const env = parseWorkerEnv({ ...base, MEDUSA_RESULT_URL: sink })
+    assert.equal(env.MEDUSA_RESULT_URL, sink)
+  }
+})
+
+test("a public plain-http result sink is still refused", () => {
+  for (const sink of [
+    "http://api.forma.test/internal/custom/media/results",
+    "http://93.184.216.34/internal/custom/media/results",
+  ]) {
+    assert.ok(expectIssues({ ...base, MEDUSA_RESULT_URL: sink }), sink)
+  }
+})
+
 test("concurrency and clamav port are bounded", () => {
   assert.ok(expectIssues({ ...base, WORKER_CONCURRENCY: "9" }))
   assert.ok(expectIssues({ ...base, WORKER_CONCURRENCY: "0" }))
