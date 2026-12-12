@@ -1,0 +1,75 @@
+# FORMA — edge. Three hostnames, three upstreams, automatic TLS.
+#
+# Cloudflare sits in front (proxied DNS). Keep SSL/TLS mode on "Full (strict)"
+# with an Origin CA certificate, or leave it on "Full" and let Caddy's
+# Let's Encrypt certificate validate — either works; "Flexible" does not,
+# because it would make the origin speak plain HTTP to Cloudflare and the
+# storefront's origin checks would see http.
+{
+	email {$ACME_EMAIL}
+	admin 127.0.0.1:2019
+	servers {
+		protocols h1 h2
+	}
+}
+
+# Cloudflare Authenticated Origin Pulls, zone-level, imported by every site.
+#
+# The zone toggle alone does nothing: Cloudflare presents a client certificate
+# only once one is uploaded to the zone (SSL/TLS → Origin Server → Authenticated
+# Origin Pulls → Zone-level → Upload certificate). This verifies that certificate
+# against the CA that signed it, so a connection that did not come through the
+# edge cannot finish the TLS handshake.
+#
+# Unlike an address allowlist this survives source NAT: the platform gateway
+# rewrites the peer address, which is why a `remote_ip` list refused real visitors
+# rather than only strangers.
+#
+# Material in `deploy/caddy/aop/`: `rootca.crt` (trusted here) and `client.crt`
+# (uploaded to Cloudflare); both are public. The private keys are gitignored, and
+# the CA key is only needed to re-issue the client certificate.
+(origin_pull) {
+	tls {
+		client_auth {
+			mode require_and_verify
+			trust_pool file /etc/caddy/aop/rootca.crt
+		}
+	}
+}
+
+{$SITE_HOST} {
+	encode zstd gzip
+	import origin_pull
+	# Cache-Control is NOT set here either. Next already answers HTML with
+	# `private, no-cache, no-store, must-revalidate` and static assets with
+	# `public, max-age=31536000, immutable`; a blanket `no-store` here appended a
+	# second value to every asset, so Cloudflare bypassed the edge cache for the
+	# whole JS bundle (cf-cache-status: BYPASS). The proxy shapes transport, not
+	# cache policy.
+	reverse_proxy storefront:3000 {
+		header_up X-Real-IP {remote_host}
+	}
+}
+
+{$API_HOST} {
+	encode zstd gzip
+	import origin_pull
+	# Webhooks are Stripe's POSTs; never buffer or retry them here.
+	reverse_proxy medusa:9000 {
+		header_up X-Real-IP {remote_host}
+		flush_interval -1
+		transport http {
+			read_timeout 120s
+		}
+	}
+}
+
+{$ANALYTICS_HOST} {
+	encode zstd gzip
+	import origin_pull
+	# The tracker posts from the browser; keep it anonymous and cookie-free.
+	header {
+		Referrer-Policy "no-referrer"
+	}
+	reverse_proxy umami:3000
+}

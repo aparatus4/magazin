@@ -1,0 +1,476 @@
+# FORMA — app box (CloudV 2: 4 vCPU / 8 GB)
+#
+# Runs everything that faces a customer or holds a secret: Caddy, the storefront,
+# Medusa, Postgres, Valkey, Meilisearch, Umami, and the queue Redis the media
+# worker consumes from.
+#
+# The hostile-input box is separate: deploy/docker-compose.sandbox.yml.
+#
+# Memory ceilings are per-container so the kernel kills the offender, not the
+# neighbour. They are caps, not reservations: steady state is ~3.2 GiB, and the
+# caps total 3.76 GiB today — 4.2 GiB once Payload joins — which is 47–52% of
+# this box. That ratio is the point. cgroups do not arbitrate between containers,
+# so a set of caps that sums to the size of the machine just moves the kill back
+# to the host, which is the failure mode the caps exist to prevent. Keep the sum
+# under roughly 60% of RAM and leave the rest to the OS, page cache and builds.
+#
+# **One deliberate exception (2026-12-12):** `clamd` (1.5 GiB) and `media-worker`
+# (0.4 GiB) bring the cap total to 5.66 GiB, 71% of the box. They are here because
+# the hostile-input box does not exist yet and nothing turns an upload into an
+# `available` asset without them; measured steady state stays around 4.4 GiB
+# because clamd's signatures are the only large resident and the worker idles
+# below 100 MiB. Moving both to `docker-compose.sandbox.yml` — their intended
+# home — is the correction once that box is provisioned.
+#
+#   forma up | forma deploy | forma status | forma logs
+#
+# Nothing but Caddy publishes a port.
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-restart: &default-restart unless-stopped
+x-medusa-env: &medusa-env
+  NODE_ENV: production
+  # The media queue is its own Valkey (`valkey-queue`, password-protected): a
+  # worker bug must not be able to touch workflow state. Without this line
+  # Medusa enqueues into the workflow Redis and the media worker waits forever
+  # on the other instance — which is exactly what happened on 2026-12-12.
+  MEDIA_REDIS_URL: redis://:${QUEUE_REDIS_PASSWORD:?set QUEUE_REDIS_PASSWORD in deploy/.env}@valkey-queue:6379
+  # Leave V8 room to GC above the working set but below the 900m cgroup
+  # ceiling, so a leak is collected instead of being SIGKILLed abruptly.
+  NODE_OPTIONS: "--enable-source-maps --max-old-space-size=640"
+  # `sslmode=disable` is load-bearing, not decoration. Medusa's
+  # `getDefaultDriverOptions()` treats every host that is not `localhost` /
+  # `127.0.0.1` as remote and hands the module connections
+  # `ssl: {rejectUnauthorized: false}` — but this Postgres speaks plaintext over
+  # the compose network, so that mode fails with "The server does not support SSL
+  # connections" inside a pool created with `propagateCreateError: false`, which
+  # swallows it and waits the full acquire timeout: `medusa db:migrate` prints a
+  # generic "connection timed out" after three successful queries, and the API
+  # never boots. The parameter is matched by Medusa's own heuristic and honoured
+  # by node-postgres, so it fixes both. Do not remove it.
+  DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable
+  REDIS_URL: redis://valkey:6379
+  JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in deploy/.env}
+  COOKIE_SECRET: ${COOKIE_SECRET:?set COOKIE_SECRET in deploy/.env}
+  STORE_CORS: ${STORE_CORS}
+  ADMIN_CORS: ${ADMIN_CORS}
+  AUTH_CORS: ${AUTH_CORS}
+  STRIPE_API_KEY: ${STRIPE_API_KEY:-}
+  STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+  UPLOAD_INTENT_SECRET: ${UPLOAD_INTENT_SECRET:-}
+  TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
+  RESEND_API_KEY: ${RESEND_API_KEY:-}
+  RESEND_FROM: ${RESEND_FROM:-}
+  # Error monitoring (§9.9). Empty disables the SDK entirely.
+  SENTRY_DSN: ${SENTRY_DSN:-}
+  SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-production}
+  MEDIA_RESULT_KEYS: ${MEDIA_RESULT_KEYS:-}
+  R2_PRIVATE_ENDPOINT: ${R2_PRIVATE_ENDPOINT:-}
+  R2_PRIVATE_REGION: ${R2_PRIVATE_REGION:-auto}
+  R2_UPLOAD_STAGING_BUCKET: ${R2_UPLOAD_STAGING_BUCKET:-}
+  R2_UPLOAD_STAGING_ACCESS_KEY_ID: ${R2_UPLOAD_STAGING_ACCESS_KEY_ID:-}
+  R2_UPLOAD_STAGING_SECRET_ACCESS_KEY: ${R2_UPLOAD_STAGING_SECRET_ACCESS_KEY:-}
+  R2_UPLOAD_QUARANTINE_BUCKET: ${R2_UPLOAD_QUARANTINE_BUCKET:-}
+  R2_UPLOAD_QUARANTINE_ACCESS_KEY_ID: ${R2_UPLOAD_QUARANTINE_ACCESS_KEY_ID:-}
+  R2_UPLOAD_QUARANTINE_SECRET_ACCESS_KEY: ${R2_UPLOAD_QUARANTINE_SECRET_ACCESS_KEY:-}
+  R2_DOWNLOAD_SIGNER_ACCESS_KEY_ID: ${R2_DOWNLOAD_SIGNER_ACCESS_KEY_ID:-}
+  R2_DOWNLOAD_SIGNER_SECRET_ACCESS_KEY: ${R2_DOWNLOAD_SIGNER_SECRET_ACCESS_KEY:-}
+  R2_PUBLIC_URL: ${R2_PUBLIC_URL:-}
+  # Portrait funnel analytics (§9.6 item 2341): server-side deposit, balance
+  # and approval events. Empty values simply disable the sends.
+  UMAMI_URL: http://umami:3000
+  UMAMI_WEBSITE_ID: ${UMAMI_WEBSITE_ID:-}
+  UMAMI_HOSTNAME: ${UMAMI_HOSTNAME:-}
+  PORT: "9000"
+  R2_PUBLIC_ENDPOINT: ${R2_PUBLIC_ENDPOINT:-}
+  R2_PUBLIC_REGION: ${R2_PUBLIC_REGION:-auto}
+  R2_PUBLIC_BUCKET: ${R2_PUBLIC_BUCKET:-}
+  R2_PUBLIC_ACCESS_KEY_ID: ${R2_PUBLIC_ACCESS_KEY_ID:-}
+  R2_PUBLIC_SECRET_ACCESS_KEY: ${R2_PUBLIC_SECRET_ACCESS_KEY:-}
+  QUOTE_ANALYSIS_FAILURE_KEYS: ${QUOTE_ANALYSIS_FAILURE_KEYS:-}
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: *default-restart
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      SITE_HOST: ${SITE_HOST:?set SITE_HOST in deploy/.env}
+      API_HOST: ${API_HOST:?set API_HOST in deploy/.env}
+      ANALYTICS_HOST: ${ANALYTICS_HOST:?set ANALYTICS_HOST in deploy/.env}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in deploy/.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # The CA that signed the client certificate Cloudflare presents (zone-level
+      # Authenticated Origin Pulls). Public material; the private keys stay out of
+      # git and are only needed to re-issue the certificate.
+      - ./caddy/aop:/etc/caddy/aop:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      storefront:
+        condition: service_healthy
+      medusa:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    mem_limit: 80m
+    logging: *default-logging
+
+  postgres:
+    image: postgres:17-alpine
+    restart: *default-restart
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in deploy/.env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in deploy/.env}
+      UMAMI_DB: ${UMAMI_DB:-umami}
+      # UTC keeps timestamps comparable with the app's ISO strings.
+      TZ: UTC
+      PGTZ: UTC
+    command:
+      - postgres
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - work_mem=8MB
+      - -c
+      - maintenance_work_mem=64MB
+      - -c
+      - max_connections=100
+      - -c
+      - log_min_duration_statement=2000
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    mem_limit: 1200m
+    logging: *default-logging
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    restart: *default-restart
+    command: ["valkey-server", "--save", "60", "1", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - valkeydata:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+    mem_limit: 160m
+    logging: *default-logging
+
+  # BullMQ queue for the media worker. Separate instance with its own password,
+  # so a worker bug cannot touch workflow state. Published on the private IP only.
+  valkey-queue:
+    image: valkey/valkey:8-alpine
+    restart: *default-restart
+    command:
+      - valkey-server
+      - --requirepass
+      - ${QUEUE_REDIS_PASSWORD:?set QUEUE_REDIS_PASSWORD in deploy/.env}
+      - --appendonly
+      - "yes"
+      - --maxmemory
+      - 128mb
+      - --maxmemory-policy
+      - noeviction
+    ports:
+      - "${APP_PRIVATE_IP:?set APP_PRIVATE_IP in deploy/.env}:6379:6379"
+    volumes:
+      - valkeyqueuedata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli -a \"$${QUEUE_REDIS_PASSWORD}\" ping | grep -q PONG"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+    environment:
+      QUEUE_REDIS_PASSWORD: ${QUEUE_REDIS_PASSWORD}
+    mem_limit: 160m
+    logging: *default-logging
+
+  # ClamAV for the private media worker (§8.7.3 B). It is on this box because it
+  # scans *images* only: the mesh parser, which needs gVisor, is what belongs on
+  # the hostile-input box (`docker-compose.sandbox.yml`). The resident cost is the
+  # signature database (~1.2 GiB), which is why this was first pencilled in there.
+  clamd:
+    image: clamav/clamav:stable
+    restart: *default-restart
+    volumes:
+      - ./clamd/clamd.conf:/etc/clamav/clamd.conf:ro
+      - clamdb:/var/lib/clamav
+    healthcheck:
+      # `clamdcheck.sh` looks for a Unix socket, and this config deliberately has
+      # none (TCPSocket only, so the worker can reach it over the compose
+      # network). The check is therefore the listening port itself — bash is not
+      # in the image, netstat is.
+      test: ["CMD-SHELL", "netstat -lnt | grep -q ':3310'"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      # First boot downloads ~250 MB of signatures through freshclam.
+      start_period: 300s
+    mem_limit: 1500m
+    logging: *default-logging
+
+  # The private media worker (apps/private-media-worker): one quarantined image
+  # → verify → scan → decode → normalise WebP → one signed result back to Medusa.
+  # It holds exactly one credential, read-only quarantine access: never the
+  # database, the upload signer or an Admin token (§8.7.3 A4).
+  media-worker:
+    build:
+      context: ..
+      dockerfile: apps/private-media-worker/Dockerfile
+    image: forma/media-worker:${RELEASE:-local}
+    restart: *default-restart
+    depends_on:
+      clamd:
+        condition: service_healthy
+      valkey-queue:
+        condition: service_started
+      medusa:
+        condition: service_started
+    # The root filesystem is read-only; the decoder gets one scratch tmpfs.
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=768m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      NODE_ENV: production
+      # One image at a time: a decode is CPU-bound and these vCPUs also serve
+      # the shop.
+      WORKER_CONCURRENCY: "1"
+      CLAMAV_HOST: clamd
+      CLAMAV_PORT: "3310"
+      # Must match Medusa's producer default (apps/medusa/src/lib/media/queue.ts).
+      QUEUE_NAME: forma-private-media-quarantine
+      REDIS_URL: redis://:${QUEUE_REDIS_PASSWORD:?set QUEUE_REDIS_PASSWORD in deploy/.env}@valkey-queue:6379
+      MEDUSA_RESULT_URL: http://medusa:9000/internal/custom/media/results
+      MEDIA_RESULT_KEY_ID: ${MEDIA_RESULT_KEY_ID:?set MEDIA_RESULT_KEY_ID in deploy/.env}
+      MEDIA_RESULT_SECRET: ${MEDIA_RESULT_SECRET:?set MEDIA_RESULT_SECRET in deploy/.env}
+      R2_PRIVATE_ENDPOINT: ${R2_PRIVATE_ENDPOINT:-}
+      R2_PRIVATE_REGION: ${R2_PRIVATE_REGION:-auto}
+      R2_UPLOAD_QUARANTINE_BUCKET: ${R2_UPLOAD_QUARANTINE_BUCKET:-}
+      R2_WORKER_ACCESS_KEY_ID: ${R2_WORKER_ACCESS_KEY_ID:-}
+      R2_WORKER_SECRET_ACCESS_KEY: ${R2_WORKER_SECRET_ACCESS_KEY:-}
+    mem_limit: 400m
+    logging: *default-logging
+
+  meilisearch:
+    image: getmeili/meilisearch:v1.10
+    restart: *default-restart
+    environment:
+      MEILI_ENV: production
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:?set MEILI_MASTER_KEY in deploy/.env}
+      MEILI_NO_ANALYTICS: "true"
+    volumes:
+      - meilidata:/meili_data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:7700/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    mem_limit: 400m
+    logging: *default-logging
+
+  medusa:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.medusa
+    image: forma/medusa:${RELEASE:-local}
+    restart: *default-restart
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      meilisearch:
+        condition: service_healthy
+    environment: *medusa-env
+    expose:
+      - "9000"
+    ports:
+      # Loopback only: `forma deploy` builds the storefront image with
+      # --network=host, and its prerender step reads the catalogue from here.
+      # Nothing outside this machine can reach it.
+      - "127.0.0.1:9000:9000"
+    healthcheck:
+      # 9000/health is Medusa's own liveness route.
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9000/health || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    mem_limit: 900m
+    logging: *default-logging
+
+  storefront:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.storefront
+      # The build prerenders catalogue pages, so it must reach the API. Host
+      # network + Medusa published on 127.0.0.1:9000 is how; `forma deploy`
+      # starts Medusa and waits for health before invoking this.
+      network: host
+      args:
+        # NEXT_PUBLIC_* is inlined by `next build`; changing one needs a rebuild.
+        NEXT_PUBLIC_MEDUSA_URL: ${NEXT_PUBLIC_MEDUSA_URL}
+        NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY: ${NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY:-}
+        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL}
+        NEXT_PUBLIC_ASSET_BASE_URL: ${NEXT_PUBLIC_ASSET_BASE_URL:-}
+        NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY:-}
+        NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${NEXT_PUBLIC_TURNSTILE_SITE_KEY:-}
+        # The build reads the catalogue, so it needs the API too. `forma deploy`
+        # overrides MEDUSA_BACKEND_URL with http://127.0.0.1:9000 and builds with
+        # --network=host after Medusa is healthy.
+        MEDUSA_BACKEND_URL: ${MEDUSA_BUILD_BACKEND_URL:-http://127.0.0.1:9000}
+        MEDUSA_PUBLISHABLE_KEY: ${MEDUSA_PUBLISHABLE_KEY:-}
+        MEDUSA_SALES_CHANNEL_ID: ${MEDUSA_SALES_CHANNEL_ID:-}
+        # Crawl policy. An arg because robots.txt is prerendered by this build;
+        # an unset value keeps the site closed (see lib/seo/robots.ts).
+        SITE_INDEXABLE: ${SITE_INDEXABLE:-false}
+        # The uploader PUTs customer photographs straight to this origin, so the
+        # CSP built here has to name it; next.config freezes the header rules
+        # into routes-manifest at this moment.
+        R2_PRIVATE_ENDPOINT: ${R2_PRIVATE_ENDPOINT:-}
+        # Fails the image build when the Stripe publishable key is empty, so a
+        # shop that cannot take money cannot be built by accident. "false" is for
+        # an image that deliberately has no payment provider (D-89).
+        REQUIRE_PUBLIC_STRIPE_KEY: ${REQUIRE_PUBLIC_STRIPE_KEY:-true}
+    image: forma/storefront:${RELEASE:-local}
+    restart: *default-restart
+    depends_on:
+      medusa:
+        condition: service_started
+    environment:
+      NODE_ENV: production
+      # Same reasoning as Medusa: cap the heap under the 700m ceiling so the
+      # garbage collector acts before the kernel does.
+      NODE_OPTIONS: "--max-old-space-size=512"
+      MEDUSA_BACKEND_URL: http://medusa:9000
+      MEDUSA_PUBLISHABLE_KEY: ${MEDUSA_PUBLISHABLE_KEY:-}
+      MEDUSA_SALES_CHANNEL_ID: ${MEDUSA_SALES_CHANNEL_ID:-}
+      NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL}
+      # The public values again, at runtime — and this is not a duplicate of the
+      # build args above. The storefront's env schema reads them through
+      # `process.env[key]`, a *computed* lookup that `next build` never rewrites
+      # into the bundle (measured on a production build: 0 of 1,836 built files
+      # carry the Stripe key, while the variable name is still read from
+      # `process.env` in four server chunks). A value that exists only as a build
+      # arg is therefore **null inside the running container**: on the deployed
+      # box the checkout rendered "card payment not configured" and the
+      # commission form had no Turnstile widget to solve (D-89). They stay in the
+      # build args as well because prerendered copy reads them then.
+      NEXT_PUBLIC_MEDUSA_URL: ${NEXT_PUBLIC_MEDUSA_URL}
+      NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY: ${NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY:-}
+      NEXT_PUBLIC_ASSET_BASE_URL: ${NEXT_PUBLIC_ASSET_BASE_URL:-}
+      NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY:-}
+      NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${NEXT_PUBLIC_TURNSTILE_SITE_KEY:-}
+      # SITE_INDEXABLE is deliberately not set here: it is a *build* argument
+      # (see the build block above), because robots.txt is prerendered and
+      # next.config's header rules are frozen into routes-manifest at the same
+      # moment. A runtime value would do nothing and read like a second switch.
+      REVALIDATE_SECRET: ${REVALIDATE_SECRET:-}
+      EUR_TO_RON_DISPLAY_RATE: ${EUR_TO_RON_DISPLAY_RATE:-}
+      EUR_TO_RON_DISPLAY_RATE_DATE: ${EUR_TO_RON_DISPLAY_RATE_DATE:-}
+      MEILISEARCH_HOST: http://meilisearch:7700
+      MEILISEARCH_API_KEY: ${MEILISEARCH_API_KEY:-}
+      # Newsletter signup and the analytics beacon are pairs, and the storefront
+      # env gate refuses a half-configured pair in production on purpose: a form
+      # that silently drops a signup is worse than one that is not there. The
+      # storefront therefore gets its own Resend key (Medusa's transactional key
+      # stays on the API service) and neither pair is switched on until deploy/.env
+      # holds both halves — see the "newsletter + analytics" block in .env.example.
+      RESEND_API_KEY: ${RESEND_STOREFRONT_API_KEY:-}
+      RESEND_NEWSLETTER_AUDIENCE_ID: ${RESEND_NEWSLETTER_AUDIENCE_ID:-}
+      # The funnel beacon endpoint forwards here (§9.6 item 2341). Server-only:
+      # the browser posts to the storefront's own origin.
+      UMAMI_URL: ${UMAMI_URL:-}
+      UMAMI_WEBSITE_ID: ${UMAMI_WEBSITE_ID:-}
+      UMAMI_HOSTNAME: ${UMAMI_HOSTNAME:-}
+      # Error monitoring (§9.9). Server-only: the browser posts to /api/errors
+      # and this process forwards. Empty disables the SDK entirely.
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-production}
+      PORT: "3000"
+      HOSTNAME: 0.0.0.0
+    expose:
+      - "3000"
+    healthcheck:
+      # /ro is the default locale's entry point; a 200 means the server renders.
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/ro >/dev/null || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    mem_limit: 700m
+    logging: *default-logging
+
+  umami:
+    image: docker.umami.is/umami-software/umami:latest
+    restart: *default-restart
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${UMAMI_DB:-umami}
+      APP_SECRET: ${UMAMI_APP_SECRET:?set UMAMI_APP_SECRET in deploy/.env}
+      DATABASE_TYPE: postgresql
+    expose:
+      - "3000"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/heartbeat >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 45s
+    mem_limit: 250m
+    logging: *default-logging
+
+  # One-shot schema migration. `forma deploy` runs this before restarting the API.
+  medusa-migrate:
+    profiles: ["tools"]
+    # The image's WORKDIR is the generated server directory (the API must start
+    # there); a migration runs from the app root, so pin it explicitly.
+    working_dir: /repo
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.medusa
+    image: forma/medusa:${RELEASE:-local}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment: *medusa-env
+    command: ["pnpm", "--filter", "@forma/medusa", "exec", "medusa", "db:migrate"]
+    restart: "no"
+    logging: *default-logging
+
+volumes:
+  pgdata:
+  valkeydata:
+  valkeyqueuedata:
+  clamdb:
+  meilidata:
+  caddy_data:
+  caddy_config:

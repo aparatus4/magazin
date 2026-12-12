@@ -1,0 +1,114 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - migration/medusa
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NEXT_TELEMETRY_DISABLED: "1"
+  MEDUSA_TELEMETRY_DISABLED: "1"
+  # Dummy build-time values only. Never add real secrets to this workflow.
+  # The CMS build accepts them because a build is not a deployment (D-88); its
+  # deployment gate is `pnpm --filter @forma/cms verify:env`, run where the CMS
+  # would be released.
+  DATABASE_URL: postgres://ci:ci@127.0.0.1:5432/forma_ci
+  PAYLOAD_SECRET: ci-only-secret-ci-only-secret-000000
+  CMS_PUBLIC_URL: http://localhost:3001
+  NEXT_PUBLIC_CMS_URL: http://localhost:3001
+
+jobs:
+  verify:
+    name: Install, lint, typecheck, build, test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out repository
+        # Pinned to a reviewed commit (v4.4.0); never float a major tag.
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        with:
+          run_install: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Fails on critical/high production advisories unless the advisory is
+      # listed with a reason and expiry in scripts/security/audit-exceptions.json.
+      # Moderate and low findings are reported, not blocking.
+      - name: Production dependency audit
+        run: pnpm security:audit
+
+      - name: Generate SBOM (CycloneDX)
+        run: pnpm sbom --sbom-format cyclonedx --lockfile-only --out sbom.cdx.json
+
+      - name: Upload SBOM
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sbom-cyclonedx
+          path: sbom.cdx.json
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Build
+        # `pnpm build` runs every workspace, and exactly one of them cannot build
+        # here: the storefront prerenders its catalogue pages by reading Medusa,
+        # so `next build` throws MissingMedusaConfigError without a live, seeded
+        # API. It is built where that API exists — `forma deploy` starts Medusa
+        # and waits for health first (deploy/bin/forma). Everything else is
+        # hermetic against the dummy env above, the CMS included: a build is not
+        # a deployment, so it accepts those values on a warning (D-88) and this
+        # step is what proves that derivation still works. `pnpm typecheck`
+        # below still covers the storefront's types, so this excludes the build,
+        # not the package.
+        run: |
+          pnpm --filter @forma/contracts build
+          pnpm --filter @forma/private-media-worker build
+          pnpm --filter @forma/medusa build
+          pnpm --filter @forma/cms build
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Legacy functional checks
+        run: |
+          pnpm dev:legacy > /tmp/legacy-dev.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:5173 > /dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          if ! curl -fsS http://127.0.0.1:5173 > /dev/null; then
+            echo "Legacy dev server did not start" >&2
+            cat /tmp/legacy-dev.log >&2
+            exit 1
+          fi
+          pnpm test:legacy
+
+      # TODO(Phase 0/8.7.5): add scripts/security/check-invariants.sh,
+      # migration drift checks, and the hostile-fixture suite once those
+      # scripts exist.

@@ -1,0 +1,104 @@
+# FORMA storefront image.
+#
+# Build context is the repository root:
+#   docker build -f deploy/Dockerfile.storefront -t forma/storefront .
+#
+# NEXT_PUBLIC_* values are inlined by `next build`, so they arrive as build
+# args. Changing one is a rebuild, not a restart — `forma deploy` handles that,
+# and deploy/.env.example says which ones they are.
+
+FROM node:24.22-alpine AS builder
+WORKDIR /repo
+RUN corepack enable
+
+COPY pnpm-workspace.yaml pnpm-lock.yaml package.json tsconfig.base.json ./
+COPY packages/contracts/package.json ./packages/contracts/package.json
+COPY apps/storefront/package.json ./apps/storefront/package.json
+RUN pnpm install --frozen-lockfile --filter @forma/storefront... --filter @forma/contracts...
+
+COPY packages ./packages
+COPY apps/storefront ./apps/storefront
+
+# Public runtime config is baked here.
+ARG NEXT_PUBLIC_MEDUSA_URL
+ARG NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY
+ARG NEXT_PUBLIC_SITE_URL
+ARG NEXT_PUBLIC_ASSET_BASE_URL
+ARG NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY
+ARG NEXT_PUBLIC_TURNSTILE_SITE_KEY
+# Not public, but required at build time all the same: catalogue pages prerender
+# by reading the Medusa API, so the builder needs a reachable API and a valid
+# publishable key or `next build` fails on the first product route with
+# MissingMedusaConfigError. `forma deploy` therefore starts Medusa before it
+# builds this image and passes http://127.0.0.1:9000 (host network).
+ARG MEDUSA_BACKEND_URL
+ARG MEDUSA_PUBLISHABLE_KEY
+ARG MEDUSA_SALES_CHANNEL_ID
+# Crawl policy. robots.txt is prerendered by this build and next.config's
+# header rules are written into routes-manifest at the same moment, so both
+# halves are decided here — an undeclared arg is silently dropped by Docker and
+# would leave the site permanently `Disallow: /` however deploy/.env is set.
+ARG SITE_INDEXABLE=false
+# The private bucket the browser uploads to. It is not a secret (the signature
+# is minted per request), and it has to be known at build like SITE_INDEXABLE:
+# the CSP `connect-src` names its origin and next.config writes the header rules
+# into routes-manifest during this build. An undeclared arg would ship a CSP that
+# blocks every customer photograph (E2E journey 2, 2026-12-12).
+ARG R2_PRIVATE_ENDPOINT
+ENV NEXT_PUBLIC_MEDUSA_URL=$NEXT_PUBLIC_MEDUSA_URL \
+    NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY=$NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY \
+    NEXT_PUBLIC_SITE_URL=$NEXT_PUBLIC_SITE_URL \
+    NEXT_PUBLIC_ASSET_BASE_URL=$NEXT_PUBLIC_ASSET_BASE_URL \
+    NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=$NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY \
+    NEXT_PUBLIC_TURNSTILE_SITE_KEY=$NEXT_PUBLIC_TURNSTILE_SITE_KEY \
+    MEDUSA_BACKEND_URL=$MEDUSA_BACKEND_URL \
+    MEDUSA_PUBLISHABLE_KEY=$MEDUSA_PUBLISHABLE_KEY \
+    MEDUSA_SALES_CHANNEL_ID=$MEDUSA_SALES_CHANNEL_ID \
+    SITE_INDEXABLE=$SITE_INDEXABLE \
+    R2_PRIVATE_ENDPOINT=$R2_PRIVATE_ENDPOINT \
+    NEXT_TELEMETRY_DISABLED=1
+
+# The one public value the shop cannot earn without: no Stripe publishable key
+# means every payment surface — shop checkout, commission deposit, quote payment
+# — renders its "not configured" state, while the image builds, boots, answers
+# `/ro` and passes its health check. A keyless image is therefore a shop that
+# only looks healthy, so it must not exist.
+#
+# The app reads this value at *runtime* (see the runtime env block in
+# docker-compose.yml, D-89), so this check is a sentinel on `deploy/.env` rather
+# than on the bundle: the build stops before an image exists when the value the
+# deploy needs has gone missing. `REQUIRE_PUBLIC_STRIPE_KEY=false` is the escape
+# hatch for an image that deliberately has no payment provider (a staging box
+# before Stripe exists) — the same build-arg switch pattern as `SITE_INDEXABLE`,
+# declared with a default so a deploy cannot skip the check by forgetting it.
+# The value is never printed: only whether it is present and shaped like a
+# publishable key.
+ARG REQUIRE_PUBLIC_STRIPE_KEY=true
+RUN if [ "$REQUIRE_PUBLIC_STRIPE_KEY" = "true" ]; then \
+      case "$NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY" in \
+        pk_test_*|pk_live_*) echo "storefront: Stripe publishable key present" ;; \
+        "") echo "storefront: NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY is empty and this build requires it (REQUIRE_PUBLIC_STRIPE_KEY=true). Set it in deploy/.env, or pass REQUIRE_PUBLIC_STRIPE_KEY=false for an image that deliberately has no payment provider." >&2; exit 1 ;; \
+        *) echo "storefront: NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY is set but is not a Stripe publishable key (expected pk_test_... or pk_live_...); a secret key (sk_...) never belongs in the browser." >&2; exit 1 ;; \
+      esac; \
+    fi
+
+RUN pnpm --filter @forma/contracts build \
+ && pnpm --filter @forma/storefront build
+
+FROM node:24.22-alpine AS runtime
+WORKDIR /repo
+RUN corepack enable \
+ && addgroup -g 10001 -S storefront \
+ && adduser -u 10001 -S storefront -G storefront
+
+COPY --from=builder --chown=10001:10001 /repo /repo
+
+ENV NODE_ENV=production \
+    PORT=3000 \
+    HOSTNAME=0.0.0.0 \
+    NEXT_TELEMETRY_DISABLED=1
+
+USER 10001:10001
+EXPOSE 3000
+
+CMD ["pnpm", "--filter", "@forma/storefront", "start"]

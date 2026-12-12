@@ -12,13 +12,27 @@ out/
 .turbo/
 .cache/
 .medusa/
+.pnpm-store/
 npm-cache-temp/
+
+# Python (the mesh parser in apps/private-media-worker/parser)
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.uv/
+
+# TypeScript build info
+*.tsbuildinfo
 
 # Test output
 coverage/
 playwright-report/
 test-results/
 blob-report/
+
+# Generated visual-baseline screenshots
+shots/
 
 # Local environment and secrets
 .env
@@ -35,3 +49,7 @@ pnpm-debug.log*
 # Operating system files
 .DS_Store
 Thumbs.db
+
+# deployment state: secrets, dumps, cron log
+deploy/.env
+deploy/backups/

@@ -1,0 +1,80 @@
+name: images
+
+# Proves the parts of the deploy path that can be proven without infrastructure.
+#
+# What this cannot do, and why: the storefront image is NOT buildable in
+# isolation. Its catalogue pages prerender by reading Medusa, so `next build`
+# fails with MissingMedusaConfigError unless a migrated, seeded API is reachable
+# and MEDUSA_BACKEND_URL / MEDUSA_PUBLISHABLE_KEY are set. `forma deploy` does
+# exactly that (Medusa on 127.0.0.1:9000, build with --network=host). Making CI
+# do it means shipping Postgres + migrations + seed into the job — worth adding
+# once the shop is deployed and the seed is known to run headless with
+# placeholder provider credentials. Until then that image is proven by the first
+# `forma deploy`, and this job proves everything around it.
+#
+# Why CI at all: building needs a Docker daemon, and on the dev workstation that
+# means either the docker group (root-equivalent) or a rootless setup whose
+# network driver is not installed.
+
+on:
+  push:
+    branches: [migration/medusa]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the Medusa image
+        run: docker build -f deploy/Dockerfile.medusa -t forma/medusa:ci .
+
+      # A compose file that does not parse is a deploy that fails after the build.
+      - name: Validate compose files
+        run: |
+          sed -E 's|^([A-Z0-9_]+)=$|\1=ci|; s|^(POSTGRES_PASSWORD)=.*|\1=ci|' \
+            deploy/.env.example > /tmp/ci.env
+          docker compose --project-name forma-app --env-file /tmp/ci.env \
+            -f deploy/docker-compose.yml config --quiet
+          docker compose --project-name forma-sandbox --env-file /tmp/ci.env \
+            -f deploy/docker-compose.sandbox.yml config --quiet
+
+      # Validated with the static binary, the same way it was verified locally —
+      # the container image adds its own environment (entrypoint, /data) and a
+      # validation step should not inherit that as a variable.
+      - name: Validate the Caddyfile
+        run: |
+          CA=$(curl -s https://api.github.com/repos/caddyserver/caddy/releases/latest \
+            | grep -oE 'https://[^"]*linux_amd64\.tar\.gz' | head -1)
+          curl -sfL "$CA" | tar xz -C /tmp caddy
+          /tmp/caddy version
+          SITE_HOST=www.example.test \
+          API_HOST=api.example.test \
+          ANALYTICS_HOST=analytics.example.test \
+          ACME_EMAIL=ci@example.test \
+          /tmp/caddy validate --config deploy/Caddyfile --adapter caddyfile
+
+      - name: Lint the Dockerfiles
+        run: |
+          curl -sfL -o /tmp/hadolint \
+            https://github.com/hadolint/hadolint/releases/latest/download/hadolint-Linux-x86_64
+          chmod +x /tmp/hadolint
+          /tmp/hadolint --version
+          /tmp/hadolint deploy/Dockerfile.medusa deploy/Dockerfile.storefront
+
+      # The images are what `forma deploy` ships, and the scripts are what the
+      # operator runs; both should parse on a clean checkout.
+      - name: Report images and check the operator scripts
+        if: always()
+        run: |
+          docker images --format 'table {{.Repository}}\t{{.Tag}}\t{{.Size}}'
+          bash -n deploy/bin/forma
+          bash -n deploy/bin/backup.sh
+          echo "operator scripts parse"
