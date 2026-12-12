@@ -323,8 +323,15 @@ node scripts/qa/perf-live.mjs --base=https://www.3dprintstudio.ro --runs=5
 `--dpr=`, `--cpu=`, `--network=none` and `--out=` are the knobs.) It writes
 `docs/qa/last-perf-live.json` — every run, every budget check, and the full
 resource list — and exits non-zero when a budget is missed. Measured against
-the deployed storefront image `forma/storefront:cd92595`, which is the current
-tree's storefront code.
+the deployed storefront image `forma/storefront:cd92595` (the box was at
+`abe169b`, a docs-only commit), on 2026-12-12 at 05:41 UTC.
+
+The tree has moved since that image was built: `cd92595..HEAD` is 35 storefront
+files / +342 lines (the `og:url` helper and the hero's rating switch) with **no
+dependency change**, none of which can account for 128 kB of initial JavaScript
+or a 6× LCP. The numbers below are what the deployed production build ships;
+the next deploy is the confirmation, and the follow-up fix re-runs this
+command anyway.
 
 ### Conditions (D-66's, held fixed)
 
