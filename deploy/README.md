@@ -289,6 +289,13 @@ sha256sum backups/<stamp>.dump backups/pulled.dump     # must match
 Restoring *from the bucket* is the same drill with one extra step — pull the dump
 with `s3 cp` as above, then `forma restore backups/pulled.dump`.
 
+**`forma restore-drill` does the whole round trip for you**: it pulls the newest
+object back down from the bucket, checks it against the checksum stored beside it,
+restores it into `<database>_restore`, compares row counts with the live shop, and
+drops the throwaway database. It never writes to the live one. Run it after any
+change to the backup path, and on a schedule you will actually keep — a restore
+you have never tried is a hope, not a backup.
+
 What this does not cover, on purpose: object storage. R2 keeps the photographs;
 Postgres keeps the rows that point at them. That is why `verify:object-existence`
 exists — a database restored into an empty bucket is not a recovery.

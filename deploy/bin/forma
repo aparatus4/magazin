@@ -13,6 +13,8 @@
 #   forma psql          open a psql shell on the shop database
 #   forma shell <svc>   open a shell inside a container
 #   forma backup        dump Postgres, verify it, optionally upload to R2
+#   forma restore-drill restore the newest off-box dump into a throwaway database
+#                       and compare it with the live one (nothing is overwritten)
 #   forma admin [--reset] [email] [role]  create the first Admin user and grant its role
 #   forma restore FILE  restore a dump (asks before destroying anything)
 #   forma sandbox <cmd> up | down | logs | status | doctor  (the other box)
@@ -586,7 +588,12 @@ cmd_config() {
   "${SANDBOX[@]}" config --quiet && ok "sandbox compose is valid"
 }
 
-cmd_help() { sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+cmd_restore_drill() {
+  need_env; require_docker
+  "$DEPLOY_DIR/bin/restore-drill.sh" "$@"
+}
+
+cmd_help() { sed -n '2,28p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 main() {
   local cmd="${1:-help}"; shift || true
@@ -601,6 +608,7 @@ main() {
     backup) cmd_backup "$@" ;;
     admin)   cmd_admin "$@" ;;
     restore) cmd_restore "$@" ;;
+    restore-drill) cmd_restore_drill "$@" ;;
     doctor) cmd_doctor "$@" ;;
     sandbox) cmd_sandbox "$@" ;;
     cron) cmd_cron "$@" ;;
