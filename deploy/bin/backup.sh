@@ -99,10 +99,17 @@ if (( upload )); then
   [[ -n "${BACKUP_R2_ENDPOINT:-}" ]] || die "--upload needs BACKUP_R2_ENDPOINT"
   [[ -n "${BACKUP_R2_ACCESS_KEY_ID:-}" && -n "${BACKUP_R2_SECRET_ACCESS_KEY:-}" ]] \
     || die "set BACKUP_R2_ACCESS_KEY_ID and BACKUP_R2_SECRET_ACCESS_KEY in $ENV_FILE"
+  # The .env names the pair BACKUP_R2_*, while the aws client reads AWS_*. Export
+  # the aliases here so `docker run -e AWS_ACCESS_KEY_ID` (which copies from this
+  # process's environment) has something to copy: with the names mismatched it
+  # passed an empty value and every upload died with NoCredentialsError, which is
+  # why the bucket stayed empty while the doctor line blamed the bucket.
+  export AWS_ACCESS_KEY_ID="$BACKUP_R2_ACCESS_KEY_ID"
+  export AWS_SECRET_ACCESS_KEY="$BACKUP_R2_SECRET_ACCESS_KEY"
   info "uploading to s3://$BACKUP_R2_BUCKET/$REMOTE_PREFIX/"
   # `-e NAME` with no value: docker copies the variable from this process's
-  # environment (the .env was sourced with `set -a`), so the secret never appears
-  # in the client's argv where any local user can read it from /proc.
+  # environment (exported above), so the secret never appears in the client's argv
+  # where any local user can read it from /proc.
   docker run --rm \
     -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY \
     -e AWS_DEFAULT_REGION="${BACKUP_R2_REGION:-auto}" \
