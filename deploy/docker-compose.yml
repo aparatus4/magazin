@@ -218,7 +218,11 @@ services:
       - ./clamd/clamd.conf:/etc/clamav/clamd.conf:ro
       - clamdb:/var/lib/clamav
     healthcheck:
-      test: ["CMD", "clamdcheck.sh"]
+      # `clamdcheck.sh` looks for a Unix socket, and this config deliberately has
+      # none (TCPSocket only, so the worker can reach it over the compose
+      # network). The check is therefore the listening port itself — bash is not
+      # in the image, netstat is.
+      test: ["CMD-SHELL", "netstat -lnt | grep -q ':3310'"]
       interval: 30s
       timeout: 10s
       retries: 5
