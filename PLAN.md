@@ -2677,6 +2677,8 @@ export const QuoteEvent = model.define("quote_event", {
 - [x] **VF-13 The studio wordmark, and the brand renamed.** Use the owner's artwork (`public/brand/3d-print-studio.svg`) through `components/site/wordmark.tsx`, which paints it as a CSS mask with `currentColor` so one white-only file reads on the ivory header and the ink footer; replace the header and footer lockups and the footer's oversized ghost word, and drop the now-dead `BrandMark`. Rename FORMA to **3D Print Studio** in the copy the owner authorized: page title and template, `siteName`, legal line, aria-labels, image alts, OG card, JSON-LD and both message files. Done when the wordmark renders at every breakpoint without horizontal overflow and "FORMA" appears nowhere in `src/` or `messages/`. _(Done 2026-12-11: header 19 px, footer 23 px, footer ghost 1126 px at 1440 and 330 px at 390, overflow **0 at 1440/768/390/360**; the rename touched 37 message strings and 14 source files.)_
 - [x] **VF-14 The hero opens the page.** Start the hero under the header with the bar transparent until the first scroll, as the concept does (`.hero { margin-top: calc(-1 * var(--nav-height)) }` plus `body:has(.home) .site-header:not(.is-scrolled)`), and size the hero shell between the header's edge and the band container instead of locking it to the concept's 1392 px. Done when the hero top sits under the announcement bar, the nav stays legible over the gradient, and the shell widens with the viewport at 1600/2200 px. _(Done 2026-12-11: hero top 37 px, header transparent at rest and restored past 16 px of scroll, hero aligned with the bands (340 px inset at 2560) and narrower than the menu's 220 px edge.)_
 
+- [x] **VF-15 The hero's geometry is pinned to the legacy measurements, not approximated.** Three drifting rules (the hero's 100.8 px bottom pad, the inner's 8 px top pad, and a 26 px margin above the footer controls) were squeezing the study by 127 px, and the visual had become a tinted 34 px card where the concept has a transparent stage. Done when `.hero__inner`, `.hero__visual` and `.hero__footer` measure what the legacy app measures at 1440 × 900. _(Done 2026-12-11: 705 / 701 / 72 against legacy 705 / 701 / 72, radius 0, transparent, verified on the live origin.)_
+
 **Done when:** at 1440 × 1000 and 390 × 844 in a real browser, both locales, the home measures inside the D-84 band, the hero plays three WebGL studies poster-first and pauses offscreen and under reduced motion, the disciplines are ten tinted cards with live counts and only resolving pills, both proof bands carry imagery without inventing a review or a number, the portrait preview and finish viewer render from the real option keys, the 27 choreographies are mapped and reduced-motion safe, every gate in VF-9 is green in one recorded run, and no `three` chunk reaches a route that does not use it, and the mega menu renders in its two-pane sketch form with every link resolving.
 
 ---
@@ -2895,6 +2897,22 @@ export const QuoteEvent = model.define("quote_event", {
 ---
 
 ## 13. Session log
+
+### 2026-12-11, latest — The hero stops being an approximation
+
+The owner's last word on it was that the hero still did not feel like the legacy one. He was right, and the cause was not the markup — that has been the legacy port since the "import, don't recreate" correction. It was three floats that had drifted: a `100.8px` bottom pad on `.hero` where the concept has none, an `8px` top pad on `.hero__inner`, and a `26px` margin above the footer controls from a stacked-layout rule that never releases at desktop width. Together they squeezed the study by 127 px, and the visual had additionally become a tinted 34 px card where the concept has a transparent stage.
+
+Measured side by side against the running legacy app (`localhost:5175`) at 1440 × 900 before and after:
+
+| | Ours, before | Ours, now | Legacy |
+| --- | --- | --- | --- |
+| `.hero__inner` height | 578 | **705** | 705 |
+| `.hero__visual` height | 566 | **701** | 701 |
+| `.hero__footer` height | 98 | **72** | 72 |
+| `.hero__visual` radius | 34 px | **0** | 0 |
+| `.hero__visual` background | sand | **transparent** | transparent |
+
+The portrait slide's poster is now a transparent turntable frame rather than the bust photograph, so even the no-WebGL fallback puts no rectangle behind the object. Baselines re-recorded (12/12) and re-verified; typecheck and lint clean; deployed and measured on the live origin at the same numbers.
 
 ### 2026-12-11, late — The hero becomes cheap, the brand becomes the studio
 
