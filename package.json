@@ -28,6 +28,8 @@
     "test:workflows": "node scripts/e2e/workflows.mjs",
     "qa:crawl": "node scripts/qa/crawl-staging.mjs",
     "qa:a11y": "node scripts/qa/a11y-staging.mjs",
+    "qa:perf": "node scripts/qa/perf-live.mjs",
+    "qa:turntables": "node scripts/qa/turntable-fallback.mjs",
     "load:read": "node scripts/load/read-paths.mjs"
   },
   "devDependencies": {
