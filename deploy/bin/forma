@@ -578,8 +578,12 @@ cmd_cron() {
     printf '15 3 * * * %s/bin/forma backup --prune-remote >> %s/cron.log 2>&1 %s\n' "$DEPLOY_DIR" "$BACKUP_DIR" "$mark"
     printf '0 6 * * * %s/bin/keepalive.sh >> %s/cron.log 2>&1 %s\n' "$DEPLOY_DIR" "$BACKUP_DIR" "$mark"
     printf '0 8 * * * %s/bin/forma doctor >> %s/cron.log 2>&1 %s\n' "$DEPLOY_DIR" "$BACKUP_DIR" "$mark"
+    # A backup nobody restores is a hope. Monthly, on the first, the newest
+    # off-box dump is pulled back and restored into a throwaway database; a
+    # failure notifies like doctor's does. Cheap: the archive is half a megabyte.
+    printf '30 4 1 * * %s/bin/forma restore-drill >> %s/cron.log 2>&1 %s\n' "$DEPLOY_DIR" "$BACKUP_DIR" "$mark"
   } | crontab -
-  ok "installed: nightly backup 03:15, doctor 08:00 (see $BACKUP_DIR/cron.log)"
+  ok "installed: nightly backup 03:15, keepalive 06:00, doctor 08:00, restore drill on the 1st at 04:30 (see $BACKUP_DIR/cron.log)"
 }
 
 cmd_config() {
@@ -590,7 +594,10 @@ cmd_config() {
 
 cmd_restore_drill() {
   need_env; require_docker
-  "$DEPLOY_DIR/bin/restore-drill.sh" "$@"
+  if ! "$DEPLOY_DIR/bin/restore-drill.sh" "$@"; then
+    notify "restore drill FAILED on $(hostname -s 2>/dev/null || printf 'unknown') — the newest dump did not restore cleanly; see $BACKUP_DIR/cron.log"
+    die "restore drill failed"
+  fi
 }
 
 cmd_help() { sed -n '2,28p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
