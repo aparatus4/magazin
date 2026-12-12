@@ -92,7 +92,10 @@ committed verifiers cover everything except the real byte round trip.
 2. Staging lifecycle rule: delete objects 1 day after creation. Quarantine gets
    none — deletion there is the tombstone sweep, not a lifecycle rule.
 3. Staging CORS: the storefront origins, `PUT`, headers `content-type`,
-   `if-none-match`, `x-amz-meta-intent`.
+   `if-none-match`, `x-amz-meta-intent`. **Add the Admin origin too**
+   (`https://api.3dprintstudio.ro` in production) — measured 2026-12-12, the
+   deployed rule allows the storefront (`204` with `allow-origin`) and answers the
+   Admin origin with `403` and no CORS headers, which is the whole of §12 B-4.
 4. Four API tokens, each scoped to one bucket: staging (read+write), quarantine
    (read+write), download signer (read), worker (read). The reconciler's
    `list`/`purge` need list + delete + version permissions, which read+write
