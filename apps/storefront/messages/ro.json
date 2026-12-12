@@ -147,6 +147,7 @@
       "secondary2": "Explorează toate obiectele",
       "secondary3": "Încarcă fișierul",
       "metaNote": "Livrare în toată România · TVA inclus",
+      "ratingNote": "{rating} din {count, plural, one {# recenzie} few {# recenzii} other {# de recenzii}}",
       "sideNote": "Studiu de obiect · 3D Print Studio",
       "footerBadge": "Proiectat, imprimat și finisat în studio",
       "footerNote": "Livrare în toată România. Prețurile includ TVA.",

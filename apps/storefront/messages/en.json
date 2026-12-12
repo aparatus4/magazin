@@ -147,6 +147,7 @@
       "secondary2": "Explore all objects",
       "secondary3": "Upload your file",
       "metaNote": "Delivery across Romania · VAT included",
+      "ratingNote": "{rating} from {count, plural, one {# review} other {# reviews}}",
       "sideNote": "Object study · 3D Print Studio",
       "footerBadge": "Designed, printed and finished in the studio",
       "footerNote": "Delivery across Romania. Prices include VAT.",

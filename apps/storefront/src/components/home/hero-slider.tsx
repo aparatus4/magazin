@@ -8,11 +8,13 @@ import {
   Pause,
   Play,
   Sparkles,
+  Star,
 } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 
 import { Link } from "@/i18n/navigation";
+import type { HeroRating } from "@/lib/reviews/hero-rating";
 import { DISCIPLINE_VISUALS } from "@/lib/visual/discipline-visuals";
 import { Hero3D } from "./hero-3d";
 import type { HeroVariant } from "./hero-scene";
@@ -68,8 +70,19 @@ const SLIDE_DURATION = 9000;
  * product with a real RON price, the portrait slide quotes no price (still §3
  * decision 2), and the concept's "4.9 from 2,480 reviews" line is not ported
  * because it was never true.
+ *
+ * The proof row keeps the concept's *shape* without its number: when
+ * `HeroSection` hands over a published aggregate, the row renders the star row
+ * and the real count; with no published reviews it renders nothing but the
+ * delivery-and-VAT copy it renders today (§9.2, §9.10 VF-5, D-85).
  */
-export function HeroSlider({ feature }: { feature: HeroFeature | null }) {
+export function HeroSlider({
+  feature,
+  rating,
+}: {
+  feature: HeroFeature | null;
+  rating: HeroRating | null;
+}) {
   const t = useTranslations("Home.Hero");
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
@@ -187,7 +200,26 @@ export function HeroSlider({ feature }: { feature: HeroFeature | null }) {
           <div className="hero__meta-row">
             <span className="hero__meta">{t(`meta${slide.msg}`)}</span>
             <span className="hero__meta-sep" aria-hidden="true" />
-            <span className="hero__rating">{t("metaNote")}</span>
+            <span className="hero__rating">
+              {rating ? (
+                <>
+                  {/* Decorative: the sentence beside it carries the claim. */}
+                  <span className="star-row" aria-hidden="true">
+                    {[1, 2, 3, 4, 5].map((position) => (
+                      <Star
+                        key={position}
+                        size={11}
+                        strokeWidth={1.7}
+                        fill={position <= rating.filled ? "currentColor" : "none"}
+                      />
+                    ))}
+                  </span>
+                  {t("ratingNote", { rating: rating.average, count: rating.count })}
+                </>
+              ) : (
+                t("metaNote")
+              )}
+            </span>
           </div>
         </div>
 

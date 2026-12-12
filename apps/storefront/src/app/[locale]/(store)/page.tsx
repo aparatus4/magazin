@@ -33,7 +33,7 @@ export default async function HomePage({
         the poster and the copy paint immediately, and the card fills in when
         Medusa answers or stays price-free if it does not.
       */}
-      <Suspense fallback={<HeroSlider feature={null} />}>
+      <Suspense fallback={<HeroSlider feature={null} rating={null} />}>
         <HeroSection locale={locale} />
       </Suspense>
 

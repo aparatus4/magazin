@@ -6492,6 +6492,18 @@ ol {
   gap: 7px;
 }
 
+/* The star row, from `legacy/src/styles/base.css` — the layout rule only.
+   The concept's `.star-row svg { fill: currentColor }` is deliberately not
+   ported: it fills all five stars, which is honest at the concept's 4.9 and a
+   lie beside a real 3,4 average. Each star's fill is set per position in
+   `hero-slider.tsx` instead. */
+.star-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: #b9792e;
+}
+
 .hero__rating .star-row {
   color: #a87334;
 }

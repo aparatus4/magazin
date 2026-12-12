@@ -248,6 +248,18 @@ faithful; the granularity is coarser.
   today. The markup and CSS are in place for the day the assortment grows.
 - **The reviews band still shows no review.** Placeholders are authorized for
   copy and imagery (D-85); an invented review is not one of them.
+- **The hero's proof row is a switch, not a port of the concept's star row.**
+  The concept reads "4.9 from 2,480 reviews"; that number is a demo claim, and
+  the reviews table holds no row in any status today, so the row renders the
+  delivery-and-VAT line instead (`lib/reviews/hero-rating.ts`, VF-17). It turns
+  on by data — the first `published` row — with the API's own count and average,
+  so no code change and no deploy stand between this page and an honest rating.
+- **The star row fills to the rounded average, not to five.** The concept's
+  `.star-row svg { fill: currentColor }` fills all five stars, which is honest at
+  4.9 and a lie beside a real 3,4 average; the ported block keeps the concept's
+  layout rule and drops the fill, and each star's `fill` is set per position in
+  `hero-slider.tsx`. Recorded here because it is a deliberate divergence from
+  the markup, not an oversight a later parity pass should "fix".
 - **`sandstone` reads lighter in the render than its swatch.** The concept's
   `createVase` clamps roughness to 0.48 for the glaze, so a matte finish renders
   glossier and paler than its swatch. Labelled indicative, as the band says.
