@@ -65,6 +65,32 @@ wait_healthy() {
   }
 }
 
+# How many product links the shop page actually serves. Both other gates are
+# blind to this: the health check only proves the shell renders, and `verify:env`
+# only proves the configuration parses — on 2026-12-12 the deployed shop answered
+# 200 on every route with **zero products** for minutes while both were green,
+# and the only thing that noticed was a visitor. The count comes from the served
+# HTML, so it measures the same page a customer gets.
+shop_product_links() {
+  "${APP[@]}" exec -T storefront sh -c \
+    "wget -qO- http://127.0.0.1:3000/ro/shop" 2>/dev/null \
+    | grep -o 'href="/ro/products/[^"]*"' | sort -u | wc -l | tr -d ' '
+}
+
+# A deploy that ships an empty catalogue is not a deploy. `$1` is the minimum the
+# caller will accept (1 for a live shop; 0 skips the check, for a box that is
+# legitimately waiting on its first product).
+require_catalogue() {
+  local minimum="${1:-1}" links
+  links="$(shop_product_links)"
+  [[ "$links" =~ ^[0-9]+$ ]] || links=0
+  if (( links < minimum )); then
+    "${APP[@]}" logs --tail=40 storefront >&2 || true
+    die "the shop page serves $links product links (expected at least $minimum) — the catalogue is empty; see the storefront log above"
+  fi
+  ok "the shop page serves $links product links"
+}
+
 cmd_up() {
   need_env; require_docker
   wait_healthy "the app box" "${APP[@]}"
@@ -111,6 +137,11 @@ cmd_deploy() {
   # this line a deploy reports success while every catalogue section is empty.
   "${APP[@]}" exec -T storefront pnpm --filter @forma/storefront verify:env \
     || die "the storefront is up but its environment is invalid (see above); the deploy is not complete"
+  info "checking the shop actually sells something"
+  # `verify:env` proves the configuration; it cannot prove the catalogue read
+  # works. This asks the served page for product links, so a deploy that ships
+  # an empty shop fails here instead of being announced as `✓ deployed`.
+  require_catalogue 1
   info "pruning old images"
   docker image prune -f --filter "label!=keep" >/dev/null || true
   ok "deployed $release"
@@ -456,6 +487,20 @@ cmd_doctor() {
     warn "storefront env gate fails — pages render, but empty:"
     printf '%s\n' "$envgate" | grep -E "^\s+-|problem" | sed 's/^/    /' | head -8
     failures=$((failures+1)); problems+=("storefront env")
+  fi
+
+  info "shop catalogue"
+  # The morning check asked "is the env valid" and never "does the shop have
+  # anything to sell". Both answers are needed: the 2026-12-12 incident was a
+  # green env gate over an empty catalogue.
+  local links
+  links="$(shop_product_links)"
+  [[ "$links" =~ ^[0-9]+$ ]] || links=0
+  if (( links > 0 )); then
+    ok "the shop page serves $links product links"
+  else
+    warn "the shop page serves no product links — the catalogue is empty (see the storefront log)"
+    failures=$((failures+1)); problems+=("empty catalogue")
   fi
 
   info "clamav signatures"

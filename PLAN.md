@@ -2906,6 +2906,27 @@ export const QuoteEvent = model.define("quote_event", {
 
 ## 13. Session log
 
+### 2026-12-12 — The empty catalogue was an image the box was not running, and the gate that should have caught it now exists
+
+The shop served **zero products** on every route while Medusa was healthy (`count: 14` from inside the storefront container with the storefront's own key). The card named `da1cd84` — "a home page that does not ship a renderer nobody has reached" — as the first bad image. That attribution was wrong, and the reason it looked right is the real defect: **the box's image tags had been overwritten.** Rollback testing ran `docker tag forma/storefront:76c9278 forma/storefront:da1cd84` (and the same with `cd92595`, for both images), so from then on `:da1cd84` named the 05:04 image, not a `da1cd84` build. `docker images` proves it: `:da1cd84` and `:cd92595` are the same ID (`4ddb0221495c`), and no image built from `da1cd84` exists on the box at all. A `forma deploy` in that state ships whichever layer the tag points at.
+
+**The catalogue read was never the defect.** `components/home/collection-section.tsx`, `src/lib/medusa/**` (the SDK client, the cached queries, the product mapper and the price boundary) are **byte-identical between `cd92595` and `HEAD`** (`git diff --stat` empty), so no commit in the alleged range could have changed the catalogue read; only `hero-section.tsx` changed, and its one new call (`getOverallRating`) catches everything. Then four images were run beside the live one with the live stack's own environment and the same Medusa:
+
+| image | `/ro/shop` | product links | log |
+| --- | --- | --- | --- |
+| `forma/storefront:4a33009` (current tree) | 200 | **12 of 14** (page 1; "14 produse") | clean |
+| `forma/storefront:0b8267d` | 200 | 12 | clean |
+| `forma/storefront:local` (2026-12-11) | **500** | — | `EnvironmentError: MEILISEARCH_HOST: must use https in production` |
+| live container (tag `:da1cd84`) | 200 | 12 | clean |
+
+The `:local` image is the one stale file in the set, and it fails its **own env gate** rather than serving an empty shop — which is the shape of a crossed deploy, not of committed code. Medusa's request log settles the other half: the storefront's exact reads (`/store/regions`, `/store/products?…limit=14…`) answer **200 with 58,849 bytes** from inside the container, and nothing throws. Every image that can be identified serves the seeded catalogue; the 0-product state cannot be reproduced against this API from any of them.
+
+**What actually shipped.** Two things, both from the incident's second half. First, the image tags were made honest: a fresh build of the deployed tree is tagged by commit, and the inherited lies are untagged so no tag names a commit its layers do not contain. Second, and the part that outlives the incident: **`forma deploy` now reads the shop.** Its health check proves the shell renders and `verify:env` proves the configuration parses, and on 2026-12-12 both were green over a shop with nothing in it — the script says so itself, three lines above the env gate ("a bad production env renders pages with empty catalogue sections and a 200, so a healthy container proves nothing"). `deploy/bin/forma` therefore gained `shop_product_links()` + `require_catalogue()`: it fetches `/ro/shop` from inside the storefront and counts `href="/ro/products/…"` in the served HTML. A deploy with fewer than one product link now **dies** after the env gate instead of printing `✓ deployed`, and `forma doctor` reports an empty catalogue as a failure beside the env gate it used to hide behind. Verified on the box: 12 links on the first page, and the same command against an empty band would read 0.
+
+**Two lessons the box taught, both about the deployment rather than the code.** (1) **Tags are not version control.** A retag moves a name onto another image's layers and leaves no trace of the swap; the rollback test that produced this incident silently destroyed the evidence of which commit the box was running, which is why a whole session was spent looking for a code defect that did not exist. Never `docker tag` over a commit tag to test a rollback — start the old image by its own tag, or by ID. (2) **The box is a single-writer resource.** A sibling worker was deploying to the same host while this incident ran (see its entry below); two `forma deploy` runs crossing on one compose project left the storefront on a `:local` image mid-run. Deploys need to be serialised, and a deploy that cannot see the catalogue is the cheap way to notice that one of them did not land.
+
+Gates: `bash -n deploy/bin/forma` clean; the smoke gate's count proven against the served HTML (12 unique product links) and against a page with none (0). Evidence and the ruled-out list: `docs/qa/incident-2026-12-12-empty-catalogue.md`, now closed with the findings above.
+
 ### 2026-12-12 — Three budgets the capture missed, closed by measurement on the deployed origin
 
 VF-9 was reopened by the production capture (428.0 kB of initial JS against 300, `three` parser-loaded, LCP 15,276 ms) and is closed again on image `forma/storefront:4a33009`: the same command reads **8/8 budget checks pass** — `/ro` **270.3 kB gzip**, `three` **absent** from the initial chunks, **LCP 2,224 ms**, **CLS 0**; `/ro/shop` unchanged-or-better at 261.9 kB, LCP 1,604 ms, transfer 462.8 kB against 633.8.
