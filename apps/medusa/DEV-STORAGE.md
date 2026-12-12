@@ -13,7 +13,7 @@ probes — no code.**
 | Address | `http://127.0.0.1:9100` |
 | Buckets | `forma-upload-staging`, `forma-upload-quarantine` (both private) |
 | Versioning | enabled on both (`--versioning-dir`) |
-| CORS (staging) | `http://localhost:3000`, `http://127.0.0.1:3000`; `PUT, GET, HEAD`; headers `content-type, if-none-match, x-amz-*` |
+| CORS (staging) | `http://localhost:3000`, `http://127.0.0.1:3000`; `PUT, GET, HEAD`; headers `content-type, if-none-match, x-amz-*`. **The Admin origin matters too** (`http://localhost:9000` here, `https://api.3dprintstudio.ro` in production): the commission board's "Upload proof" PUTs straight to the bucket from the Admin page (`§12 B-1`), so an R2 private bucket needs that origin in its CORS rule as well as the storefront's. versitygw answers permissive CORS here, which is why no flag appears below. |
 | Data | `~/.local/share/forma-dev-storage/{versity-gw,versity-versions}` — outside the repo, so no upload ever lands in git |
 
 Start and stop it with the scripts beside the data:

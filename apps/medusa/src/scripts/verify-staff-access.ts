@@ -188,7 +188,12 @@ export default async function verifyStaffAccess({ container }: ExecArgs) {
     assign: ["/admin/custom/commissions/com_1/assign"],
     transition: ["/admin/custom/commissions/com_1/transition"],
     price: ["/admin/custom/commissions/com_1/price"],
-    proof: ["/admin/custom/commissions/com_1/proof"],
+    proof: [
+      "/admin/custom/commissions/com_1/proof",
+      // The upload pair is the same authority as the send (§12 B-1).
+      "/admin/custom/commissions/com_1/assets/upload-intents",
+      "/admin/custom/commissions/com_1/assets/ast_1/finalize",
+    ],
     checkout: ["/admin/custom/commissions/com_1/checkout/balance"],
     mismatch: ["/admin/custom/commissions/com_1/charges/chg_1/mismatch"],
     marketing: ["/admin/custom/commissions/com_1/assets/ast_1/marketing"],
@@ -307,6 +312,8 @@ export default async function verifyStaffAccess({ container }: ExecArgs) {
     "/admin/custom/commissions/com_1/proof",
     "/admin/custom/commissions/com_1/checkout/balance",
     "/admin/custom/commissions/com_1/charges/chg_1/mismatch",
+    "/admin/custom/commissions/com_1/assets/upload-intents",
+    "/admin/custom/commissions/com_1/assets/ast_1/finalize",
   ]
   for (const path of MUTATION_PATHS) {
     const entry = COMMISSION_ADMIN_BODY_PARSER_ROUTES.find((route) =>
@@ -995,6 +1002,58 @@ export default async function verifyStaffAccess({ container }: ExecArgs) {
       },
     })
     assertEqual("a user with no role cannot transition", plainTransition.status, 403)
+
+    // 6b. The staff proof upload (§12 B-1): the door the board was missing.
+    //
+    // The happy path needs private storage (a presigned PUT and a finalize that
+    // measures bytes), which `verify:commissions` covers in-process. What this
+    // matrix owns is who may knock at all: the same authority as sending a proof,
+    // no anonymous call, and a body that tries to name the role is a 400.
+    const uploadPath = path("/assets/upload-intents")
+    const uploadBody = {
+      content_type: "image/png",
+      display_filename: "proof-verify.png",
+      claimed_byte_size: 2048,
+    }
+
+    const anonymousUpload = await call({ method: "POST", path: uploadPath, body: uploadBody })
+    assertEqual("an anonymous proof upload is refused", anonymousUpload.status, 401)
+
+    const opsUpload = await call({
+      method: "POST",
+      path: uploadPath,
+      token: tokens.ops,
+      body: uploadBody,
+    })
+    assertEqual("ops may not upload a proof", opsUpload.status, 403)
+
+    const financeUpload = await call({
+      method: "POST",
+      path: uploadPath,
+      token: tokens.finance,
+      body: uploadBody,
+    })
+    assertEqual("finance may not upload a proof", financeUpload.status, 403)
+
+    const roleInBody = await call({
+      method: "POST",
+      path: uploadPath,
+      token: tokens.artist,
+      body: { ...uploadBody, role: "source_photo" },
+    })
+    assertEqual("the upload route refuses a body that names a role", roleInBody.status, 400)
+    assert(
+      "the 400 names role",
+      typeof roleInBody.body?.message === "string" && roleInBody.body.message.includes("role"),
+      String(roleInBody.body?.message)
+    )
+
+    const anonymousFinalize = await call({
+      method: "POST",
+      path: path("/assets/asset_missing/finalize"),
+      body: { claimed_byte_size: 1024 },
+    })
+    assertEqual("an anonymous proof finalize is refused", anonymousFinalize.status, 401)
 
     // 7. Proof, mismatch and checkout guards.
     const financeProof = await call({

@@ -109,6 +109,20 @@ export const COMMISSION_ADMIN_BODY_PARSER_ROUTES = [
     methods: ["POST"],
     bodyParser: { sizeLimit: ADMIN_BODY_LIMITS.marketing },
   },
+  {
+    // The staff proof upload (§12 B-1). Two small JSON bodies; the file itself
+    // goes straight to the signed URL, never through this server.
+    matcher:
+      /^\/admin\/custom\/commissions\/[^/]+\/assets\/upload-intents(?:\/+)?$/i,
+    methods: ["POST"],
+    bodyParser: { sizeLimit: ADMIN_BODY_LIMITS.proofUpload },
+  },
+  {
+    matcher:
+      /^\/admin\/custom\/commissions\/[^/]+\/assets\/[^/]+\/finalize(?:\/+)?$/i,
+    methods: ["POST"],
+    bodyParser: { sizeLimit: ADMIN_BODY_LIMITS.proofFinalize },
+  },
 ] satisfies Array<{
   matcher: RegExp
   methods: ("POST" | "GET" | "PUT" | "PATCH" | "DELETE" | "OPTIONS" | "HEAD" | "ALL" | "USE")[]
@@ -164,6 +178,21 @@ export const COMMISSION_ADMIN_ROLE_ROUTES = [
       /^\/admin\/custom\/commissions\/[^/]+\/assets\/[^/]+\/marketing(?:\/+)?$/i,
     methods: ["POST", "DELETE"],
     allowed: STAFF_ROUTE_ROLES.marketing,
+  },
+  {
+    // Uploading and finalizing a proof is the same authority as sending one
+    // (§12 B-1): the artist who draws it, and an admin. `ops` and `finance`
+    // write no files into a commission.
+    matcher:
+      /^\/admin\/custom\/commissions\/[^/]+\/assets\/upload-intents(?:\/+)?$/i,
+    methods: ["POST"],
+    allowed: STAFF_ROUTE_ROLES.proof,
+  },
+  {
+    matcher:
+      /^\/admin\/custom\/commissions\/[^/]+\/assets\/[^/]+\/finalize(?:\/+)?$/i,
+    methods: ["POST"],
+    allowed: STAFF_ROUTE_ROLES.proof,
   },
 ] satisfies Array<{
   matcher: RegExp

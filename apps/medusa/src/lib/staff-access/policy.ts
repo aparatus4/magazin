@@ -96,6 +96,12 @@ export const ADMIN_BODY_LIMITS = {
   transition: "4kb",
   price: "8kb",
   proof: "4kb",
+  /**
+   * The proof upload is two calls with small JSON bodies — the file itself goes
+   * to the signed URL, never through this server (§12 B-1).
+   */
+  proofUpload: "4kb",
+  proofFinalize: "4kb",
   checkout: "4kb",
   mismatch: "4kb",
   marketing: "4kb",

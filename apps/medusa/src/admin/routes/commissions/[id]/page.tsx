@@ -89,6 +89,8 @@ const CommissionDetailPage = () => {
   const [customerMessage, setCustomerMessage] = useState("")
   const [privateNote, setPrivateNote] = useState("")
   const [proofAssetId, setProofAssetId] = useState<string>(NONE)
+  const [proofUploading, setProofUploading] = useState(false)
+  const proofFileRef = useRef<HTMLInputElement | null>(null)
   const [priceTotal, setPriceTotal] = useState("")
   const [priceDeposit, setPriceDeposit] = useState("")
   const [priceBalance, setPriceBalance] = useState("")
@@ -189,6 +191,57 @@ const CommissionDetailPage = () => {
       }
     },
     []
+  )
+
+  /**
+   * Upload a proof sheet (§12 B-1).
+   *
+   * Three calls, and the file touches none of them: the board asks for one
+   * presigned PUT, sends the bytes straight to private storage, then asks Medusa
+   * to finalize against the bytes it can measure. The asset lands `processing`
+   * and becomes `available` after the media worker's result — which is why an
+   * upload can succeed while "Send proof" still has nothing to choose.
+   */
+  const uploadProof = useCallback(
+    async (file: File) => {
+      setProofUploading(true)
+      setActionError(null)
+      setActionOk(null)
+      try {
+        const intent = await adminFetch<{
+          asset: { id: string }
+          upload_intent: { upload_url: string; required_headers: Record<string, string> }
+        }>(`/admin/custom/commissions/${encodeURIComponent(id)}/assets/upload-intents`, {
+          method: "POST",
+          body: {
+            content_type: file.type,
+            display_filename: file.name,
+            claimed_byte_size: file.size,
+          },
+        })
+
+        const uploaded = await fetch(intent.upload_intent.upload_url, {
+          method: "PUT",
+          headers: intent.upload_intent.required_headers,
+          body: file,
+        })
+        if (!uploaded.ok) throw new Error(`the bucket answered ${uploaded.status}`)
+
+        await adminFetch(
+          `/admin/custom/commissions/${encodeURIComponent(id)}/assets/${encodeURIComponent(intent.asset.id)}/finalize`,
+          { method: "POST", body: { claimed_byte_size: file.size } }
+        )
+
+        setActionOk(`${file.name} uploaded — it becomes available when the media worker finishes`)
+        await load()
+      } catch (cause) {
+        setActionError(`Proof upload failed — ${failureMessage(cause)}`)
+      } finally {
+        setProofUploading(false)
+        if (proofFileRef.current) proofFileRef.current.value = ""
+      }
+    },
+    [id, load]
   )
 
   const preview = useCallback(
@@ -423,9 +476,33 @@ const CommissionDetailPage = () => {
           <Container className="divide-y p-0">
             <div className="flex items-center justify-between px-6 py-4">
               <Heading level="h2">Photos and proofs</Heading>
-              <Text size="small" className="text-ui-fg-subtle">
-                {commission.assets.length} asset(s)
-              </Text>
+              <div className="flex items-center gap-x-3">
+                <Text size="small" className="text-ui-fg-subtle">
+                  {commission.assets.length} asset(s)
+                </Text>
+                {allowed("proof") && (
+                  <>
+                    <input
+                      ref={proofFileRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      className="hidden"
+                      onChange={(event) => {
+                        const file = event.target.files?.[0]
+                        if (file) void uploadProof(file)
+                      }}
+                    />
+                    <Button
+                      size="small"
+                      variant="secondary"
+                      disabled={proofUploading}
+                      onClick={() => proofFileRef.current?.click()}
+                    >
+                      {proofUploading ? "Uploading…" : "Upload proof"}
+                    </Button>
+                  </>
+                )}
+              </div>
             </div>
             <div className="px-6 py-4">
               {commission.assets.length === 0 ? (
@@ -920,6 +997,12 @@ const CommissionDetailPage = () => {
                       ))}
                     </Select.Content>
                   </Select>
+                  {proofAssets.length === 0 && (
+                    <Text size="small" className="text-ui-fg-subtle">
+                      No available proof asset yet. An upload becomes available once the media
+                      worker has processed it.
+                    </Text>
+                  )}
                 </div>
                 <Button
                   size="small"

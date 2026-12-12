@@ -3,7 +3,10 @@ import { z } from "zod"
 
 import {
   CommissionStatusSchema,
+  FinalizeUploadInputSchema,
+  MAX_SOURCE_BYTE_SIZE,
   SetCommissionPriceSchema,
+  UploadContentTypeSchema,
 } from "@forma/contracts/commission"
 
 /**
@@ -91,6 +94,25 @@ export const AdminListQuerySchema = z
     offset: z.coerce.number().int().min(0).optional(),
   })
   .strict()
+
+/**
+ * The staff proof upload (§12 B-1).
+ *
+ * There is deliberately no `role` field: this route mints a `proof` intent and
+ * nothing else, and `.strict()` turns an attempt to name a role into a 400 that
+ * says which key. `content_type` is the shared raster enum and the size the
+ * source-photo ceiling, because the same worker decodes a proof (§8.7.2 F-17).
+ */
+export const AdminProofUploadIntentBodySchema = z
+  .object({
+    content_type: UploadContentTypeSchema,
+    display_filename: z.string().trim().min(1).max(180),
+    claimed_byte_size: z.number().int().positive().max(MAX_SOURCE_BYTE_SIZE),
+  })
+  .strict()
+
+/** The claim is the browser's; the workflow measures the stored object. */
+export const AdminFinalizeUploadBodySchema = FinalizeUploadInputSchema
 
 function describeIssues(error: z.ZodError): string {
   return error.issues
