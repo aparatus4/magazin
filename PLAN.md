@@ -2919,6 +2919,12 @@ Work that is known, not scheduled into a phase, and not waiting on the owner. Ea
 
 ## 13. Session log
 
+### 2026-12-12 — The wordmark the studio ships
+
+The owner's updated artwork replaced `apps/storefront/public/brand/3d-print-studio.svg`: a 14-path re-export of the same lockup (the previous file carried 17), the identical viewBox 2085×240 — exactly the 8.6875 ratio `.wordmark` computes — and still one-colour white, so it keeps working as a `currentColor` mask on the ivory header and the ink footer with no component change. Measured before adopting it: 1,599 pixels of 500,400 differ at full size (0.0032 %, concentrated in letter edges — a spacing re-cut, not a redesign), so the visual suite stays **12/12** (0.003–0.014 % per page) and no baseline needed rewriting. After `forma deploy 57360a2` the live asset hashes to the same sha256 the repo holds (`3d1123fa…`), the served CSS still points at `/brand/3d-print-studio.svg`, and a crop of the production header reads cleanly. Storefront units 402/0, typecheck clean.
+
+What the wordmark does not cover: `apps/storefront/src/app/icon.svg` is still a hand-drawn placeholder arch whose `aria-label` says **FORMA** — a square icon cannot be cut from an 8.7:1 lockup, so it waits for the studio's icon artwork. The share card (`lib/seo/og-card.tsx`) draws the brand as text for the same reason.
+
 ### 2026-12-12 — The box runs the worker, and a photograph made the whole trip
 
 The portrait pipeline is live: `forma deploy` shipped `5a7d5bd` (`✓ deployed 5a7d5bd`, env gate PASS, shop gate 12 product links) and the private-media worker came up beside ClamAV on the app box — `worker.ready`, queue `forma-private-media-quarantine`, `node_env: production`. The round trip was then measured on the deployment itself, from inside the Medusa container against `http://127.0.0.1:9000`: a commission, an upload intent, a presigned PUT into `forma-upload-staging`, a finalize that answered `processing`, the worker's result that turned it `available`, and the proxy answering `200 image/png` with **70 B out of 70 B in**. That is journey 2's chain, end to end, with the real scanner.
