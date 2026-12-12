@@ -9,7 +9,7 @@ import type { HeroVariant } from "./hero-scene";
 type SceneProps = { variant: HeroVariant; loadingLabel: string };
 
 /** Studies that have a pre-rendered spin in `public/turntables/`. */
-const TURNTABLES = new Set<HeroVariant>(["portrait"]);
+const TURNTABLES = new Set<HeroVariant>(["portrait", "vase", "printer"]);
 
 type Capability = "pending" | "live" | "fallback";
 
