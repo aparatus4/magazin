@@ -2679,6 +2679,8 @@ export const QuoteEvent = model.define("quote_event", {
 
 - [x] **VF-15 The hero's geometry is pinned to the legacy measurements, not approximated.** Three drifting rules (the hero's 100.8 px bottom pad, the inner's 8 px top pad, and a 26 px margin above the footer controls) were squeezing the study by 127 px, and the visual had become a tinted 34 px card where the concept has a transparent stage. Done when `.hero__inner`, `.hero__visual` and `.hero__footer` measure what the legacy app measures at 1440 × 900. _(Done 2026-12-11: 705 / 701 / 72 against legacy 705 / 701 / 72, radius 0, transparent, verified on the live origin.)_
 
+- [x] **VF-16 The wordmark reads larger, and the footer's ghost mark has a light inside it.** Header and footer marks step from 19/23 px to **28 px**, with phone steps (14 / 10.5 / 9 px) that keep the header's actions on screen. The oversized footer mark gains a cursor-following radial gradient painted on the masked element and positioned by a pointer listener, so the illumination exists only inside the letterforms and the footer surface never catches it; the gradient is not drawn at all on touch widths. Done when the mark measures 28 px at desktop, overflow is 0 at every breakpoint, and the light's position tracks the pointer in production. _(Done 2026-12-11: header and footer 243 × 28 px, mega 1126 × 130, overflow 0 at 1440/768/560/390/360, `--wordmark-x` written by a real pointer on the live origin.)_
+
 **Done when:** at 1440 × 1000 and 390 × 844 in a real browser, both locales, the home measures inside the D-84 band, the hero plays three WebGL studies poster-first and pauses offscreen and under reduced motion, the disciplines are ten tinted cards with live counts and only resolving pills, both proof bands carry imagery without inventing a review or a number, the portrait preview and finish viewer render from the real option keys, the 27 choreographies are mapped and reduced-motion safe, every gate in VF-9 is green in one recorded run, and no `three` chunk reaches a route that does not use it, and the mega menu renders in its two-pane sketch form with every link resolving.
 
 ---
@@ -2897,6 +2899,14 @@ export const QuoteEvent = model.define("quote_event", {
 ---
 
 ## 13. Session log
+
+### 2026-12-11, later still — The wordmark grows, and the ghost mark gets a lamp
+
+The header and footer marks were sized for the concept's two-word lockup, so the owner asked for 28 px; the phone steps were retuned with them (14 / 10.5 / 9 px) and overflow measured 0 at 560, 390 and 360.
+
+The oversized footer mark now takes light. Because the artwork is already a mask, the effect needed no new asset and no blend modes: a radial gradient sits under the mask, its centre written by a passive `pointermove` listener through `requestAnimationFrame` into `--wordmark-x/--wordmark-y`. The consequence the owner asked for falls out of the mask — the light can only appear *through* the letters, so the footer around them stays unlit, and the letters keep their faint base tone until the pointer nears. Touch widths draw no gradient at all.
+
+Verified on the live origin: both marks 243 × 28 px, mega 1126 × 130 px, zero overflow, and `--wordmark-x` written by a real pointer in production.
 
 ### 2026-12-11, latest — The hero stops being an approximation
 
