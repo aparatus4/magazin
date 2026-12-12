@@ -28,7 +28,10 @@ COPY tsconfig.base.json ./tsconfig.base.json
 COPY apps/private-media-worker/src ./apps/private-media-worker/src
 COPY apps/private-media-worker/tsconfig.json ./apps/private-media-worker/tsconfig.json
 RUN pnpm --filter @forma/private-media-worker build
-RUN pnpm --filter @forma/private-media-worker deploy --prod /out
+# `--legacy`: pnpm v10 refuses to deploy from a workspace without
+# `inject-workspace-packages=true`, and turning that on for the whole repo would
+# change every install. The flag keeps the exception in this image.
+RUN pnpm --filter @forma/private-media-worker deploy --prod --legacy /out
 
 # The parser: Python 3.12 with the versions the triangle caps were measured on
 # (trimesh 5.2.2 / numpy), installed into a venv the runtime copies verbatim.
