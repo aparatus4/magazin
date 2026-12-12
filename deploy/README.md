@@ -190,7 +190,12 @@ old build until the switch.
 
 Two things that are **not** a restart:
 
-- `NEXT_PUBLIC_*` values are inlined at build time. Change one, then `forma deploy`.
+- `NEXT_PUBLIC_*` values are build arguments **and** runtime environment: the
+  storefront's env schema reads them at runtime through a computed `process.env`
+  lookup, which `next build` never inlines (D-89), so a value that exists only as
+  a build arg is null inside the container. Both come from the same `deploy/.env`
+  line — change one, then `forma deploy` (the rebuild is needed because
+  prerendered copy reads them at build time).
 - Dependency bumps that cross a major need `pnpm install` in the repo and a
   migration before the API restarts — which is what `forma deploy` already does
   in that order.

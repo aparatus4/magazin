@@ -267,6 +267,10 @@ services:
         # Crawl policy. An arg because robots.txt is prerendered by this build;
         # an unset value keeps the site closed (see lib/seo/robots.ts).
         SITE_INDEXABLE: ${SITE_INDEXABLE:-false}
+        # Fails the image build when the Stripe publishable key is empty, so a
+        # shop that cannot take money cannot be built by accident. "false" is for
+        # an image that deliberately has no payment provider (D-89).
+        REQUIRE_PUBLIC_STRIPE_KEY: ${REQUIRE_PUBLIC_STRIPE_KEY:-true}
     image: forma/storefront:${RELEASE:-local}
     restart: *default-restart
     depends_on:
@@ -281,6 +285,21 @@ services:
       MEDUSA_PUBLISHABLE_KEY: ${MEDUSA_PUBLISHABLE_KEY:-}
       MEDUSA_SALES_CHANNEL_ID: ${MEDUSA_SALES_CHANNEL_ID:-}
       NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL}
+      # The public values again, at runtime — and this is not a duplicate of the
+      # build args above. The storefront's env schema reads them through
+      # `process.env[key]`, a *computed* lookup that `next build` never rewrites
+      # into the bundle (measured on a production build: 0 of 1,836 built files
+      # carry the Stripe key, while the variable name is still read from
+      # `process.env` in four server chunks). A value that exists only as a build
+      # arg is therefore **null inside the running container**: on the deployed
+      # box the checkout rendered "card payment not configured" and the
+      # commission form had no Turnstile widget to solve (D-89). They stay in the
+      # build args as well because prerendered copy reads them then.
+      NEXT_PUBLIC_MEDUSA_URL: ${NEXT_PUBLIC_MEDUSA_URL}
+      NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY: ${NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY:-}
+      NEXT_PUBLIC_ASSET_BASE_URL: ${NEXT_PUBLIC_ASSET_BASE_URL:-}
+      NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY:-}
+      NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${NEXT_PUBLIC_TURNSTILE_SITE_KEY:-}
       # SITE_INDEXABLE is deliberately not set here: it is a *build* argument
       # (see the build block above), because robots.txt is prerendered and
       # next.config's header rules are frozen into routes-manifest at the same
