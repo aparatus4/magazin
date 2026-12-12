@@ -11184,3 +11184,37 @@ body:has(.home) .site-header.is-scrolled {
 .wordmark--mega {
   --wordmark-size: clamp(38px, 9vw, 168px);
 }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   Hero geometry, pinned to the legacy app's own measurements at 1440 × 900.
+   Ours had grown a 100.8 px bottom pad and an 8 px inner pad, which squeezed
+   the study by 135 px, and the visual had become a tinted 34 px card where the
+   concept has a transparent stage. Values below reproduce the legacy computed
+   styles, not an interpretation of them.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.hero {
+  padding-bottom: 0;
+}
+
+.hero__inner {
+  padding-top: 0;
+}
+
+.hero__visual {
+  border-radius: 0;
+  background-color: transparent;
+  background-image: var(--hero-poster, none);
+  background-size: contain;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+/* The footer's control row was pushed down 26 px by a stacked-layout rule that
+   never releases at desktop width; the concept keeps it on the footer's centre
+   line, and that 26 px was forcing the study 26 px shorter. */
+@media (min-width: 900px) {
+  .hero__controls {
+    margin-top: 0;
+  }
+}

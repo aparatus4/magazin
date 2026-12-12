@@ -117,8 +117,10 @@ export function HeroSlider({ feature }: { feature: HeroFeature | null }) {
 
   // The poster is what a visitor sees while the study loads, and what stays if
   // their browser never gets a WebGL context. It must belong to the slide.
+  // A transparent frame of the study, not a photograph: the concept's stage has
+  // no card behind the object, and a JPEG poster would put one back.
   const poster = {
-    portrait: "/renders/portrait-bust.jpg",
+    portrait: "/turntables/portrait/00.webp",
     objects: "/renders/mobius-vase.jpg",
     custom: "/renders/echo-house.jpg",
   }[slide.id];
