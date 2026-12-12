@@ -32,7 +32,7 @@ const COLLECTOR_TIMEOUT_MS = 2_000;
  * matches the agent (`isbot` flags "3D Print Studio …"), so this is browser-shaped on
  * purpose. The beacon route passes the visitor's real agent instead.
  */
-export const FALLBACK_ANALYTICS_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) 3D Print Studio/1.0";
+export const FALLBACK_ANALYTICS_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) 3DPrintStudio/1.0";
 
 export type AnalyticsSendResult = "sent" | "disabled" | "refused" | "failed";
 
