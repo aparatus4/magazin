@@ -295,9 +295,9 @@ grep -rn "PLACEHOLDER" apps/storefront/src/lib/visual
 
 - Real photography and the ten taglines (owner).
 - Per-product AR (Phase 7).
-- The three home-page budgets this section's capture shows missed — see
-  "Production capture" for the cause and the arithmetic; they are VF-9's
-  remaining clauses, not a new phase.
+- The three home-page budgets this section's first capture missed are **closed**
+  as of image `forma/storefront:4a33009` — see "Production capture" for the
+  numbers, the three causes and the fix that closed them.
 - INP is still unmeasured. This harness records TBT, which is a lab proxy for
   main-thread blocking, not the interaction latency a customer feels; D-66's
   rule stands that p75 INP needs real traffic (RUM), so no number is claimed.
@@ -311,7 +311,10 @@ per route (300 kB budget, `three` absent from home), LCP, CLS and INP under
 D-66's conditions". It could not run on this workstation: the storefront's env
 gate refuses loopback origins in production mode (`next start` on
 `http://localhost` fails validation by design, PLAN.md §9.9), so the only place
-that measurement exists is a deployed host. This is that run.
+that measurement exists is a deployed host. It has been run twice on the same
+day: once against `forma/storefront:cd92595`, which missed three of the four home
+budgets, and once against `forma/storefront:4a33009` — the deploy that carried
+the fix for all three — which passes every one of them. Both captures are below.
 
 ### The command
 
@@ -322,16 +325,18 @@ node scripts/qa/perf-live.mjs --base=https://www.3dprintstudio.ro --runs=5
 (`pnpm qa:perf` is the same thing; `--routes=`, `--width=`, `--height=`,
 `--dpr=`, `--cpu=`, `--network=none` and `--out=` are the knobs.) It writes
 `docs/qa/last-perf-live.json` — every run, every budget check, and the full
-resource list — and exits non-zero when a budget is missed. Measured against
-the deployed storefront image `forma/storefront:cd92595` (the box was at
-`abe169b`, a docs-only commit), on 2026-12-12 at 05:41 UTC.
+resource list — and exits non-zero when a budget is missed.
 
-The tree has moved since that image was built: `cd92595..HEAD` is 35 storefront
-files / +342 lines (the `og:url` helper and the hero's rating switch) with **no
-dependency change**, none of which can account for 128 kB of initial JavaScript
-or a 6× LCP. The numbers below are what the deployed production build ships;
-the next deploy is the confirmation, and the follow-up fix re-runs this
-command anyway.
+| Capture | Image | Box | At (UTC) | Result |
+| --- | --- | --- | --- | --- |
+| first | `forma/storefront:cd92595` | `abe169b` (docs-only commit) | 05:41 | **8/8 → 5/8** — three misses |
+| second | `forma/storefront:4a33009` | `4a33009` | 06:13 | **8/8 pass** |
+
+`cd92595` was 35 storefront files behind the tree (the `og:url` helper and the
+hero's rating switch) with **no dependency change**, none of which can account
+for 128 kB of initial JavaScript or a 6× LCP — which is exactly why the numbers
+were treated as real rather than as a stale artefact, and why the fix was
+measured instead of argued.
 
 ### Conditions (D-66's, held fixed)
 
@@ -352,44 +357,39 @@ Two definitions matter for reproducing the number:
   negotiates `zstd` for some responses, so the wire figure is reported beside it
   and is not the budget's denominator.
 
-### The numbers (median of five runs, 2026-12-12 05:41 UTC)
+### The numbers (median of five runs, before and after the fix)
 
-| | `/ro` | `/ro/shop` | Budget | Verdict |
+Both columns are the same command, the same conditions and the same profile.
+"Before" is image `forma/storefront:cd92595`, captured 2026-12-12 05:41 UTC;
+"after" is `forma/storefront:4a33009`, captured 06:13 UTC — the deploy that
+carried the three fixes below. Nothing else changed: no dependency, no route.
+
+| | `/ro` before | `/ro` after | Budget | Verdict |
 | --- | --- | --- | --- | --- |
-| Initial JS, gzip | **428.0 kB** | **261.9 kB** | ≤ 300 kB | ✗ home / ✓ shop |
-| Initial JS, wire | 450.0 kB | 279.6 kB | — | — |
-| Initial chunks / decoded | 18 chunks, 1,689.1 kB | 15 chunks, 1,030.9 kB | — | — |
-| `three` in initial chunks | **yes, 2 chunks (155.0 kB gzip / 620.1 kB decoded)** | no | absent | ✗ home / ✓ shop |
-| LCP | **15,276 ms** (`div.hero__visual`) | **1,700 ms** (`h1.page-hero__title`) | < 2.5 s | ✗ home / ✓ shop |
-| CLS | **0.009** | **0** | < 0.1 | ✓ both |
-| TBT (lab) | 4,609 ms | 171 ms | — (not a budget) | — |
-| FCP / TTFB / load | 2,244 / 199 / 4,073 ms | 1,700 / 203 / 2,474 ms | — | — |
-| Total transfer | 1,583.6 kB | 633.8 kB | — | — |
+| Initial JS, gzip | **428.0 kB** | **270.3 kB** | ≤ 300 kB | ✗ → ✓ |
+| Initial JS, wire | 450.0 kB | 289.4 kB | — | — |
+| Initial chunks / decoded | 18 chunks, 1,689.1 kB | 16 chunks, 1,063.2 kB | — | — |
+| `three` in initial chunks | **yes, 2 chunks (155.0 kB gzip / 620.1 kB decoded)** | **absent (0)** | absent | ✗ → ✓ |
+| LCP | **15,276 ms** (`div.hero__visual`) | **2,224 ms** | < 2.5 s | ✗ → ✓ |
+| CLS | 0.009 | 0 | < 0.1 | ✓ → ✓ |
+| TBT (lab) | 4,609 ms | 2,621 ms | — (not a budget) | — |
+| FCP / TTFB / load | 2,244 / 199 / 4,073 ms | 2,224 / 314 / 3,583 ms | — | — |
+| Total transfer | 1,583.6 kB | 1,623.3 kB | — | — |
 
-Per-run LCP, `/ro`: 16,268 · 15,276 · 14,772 · 14,988 · 15,504 ms (spread 9.8 %
-around the median); `/ro/shop`: 1,728 · 1,628 · 1,752 · 1,700 · 1,700 ms (7.3 %).
+`/ro/shop` was inside every budget before and stays inside them: **261.9 kB**
+gzip (unchanged), LCP **1,604 ms** (was 1,700), CLS 0, `three` absent, total
+transfer 462.8 kB (was 633.8 — the home's router prefetch no longer drags both
+renderer chunks behind it).
 
-### Reproducibility
+Per-run LCP, `/ro` after: 2,596 · 2,224 · 2,096 · 2,260 · 2,088 ms (spread 22.8 %
+— the first run pays a cold edge, which is why the median and not the best run
+is reported). `/ro/shop`: 1,620 · 1,588 · 1,600 · 1,664 · 1,604 ms (4.7 %).
 
-The identical command was run again straight afterwards (a second full capture,
-finished two minutes later at 05:43 UTC, kept as
-`docs/qa/last-perf-live-repro.json`). The measured quantities agree; the derived
-one does not:
+Reproducibility, measured on the pre-fix image and unchanged as a property of
+the instrument: the identical command run twice agrees on initial JS gzip
+(0.0 %), CLS (0.0 %) and LCP (−1.7 % / −3.1 %), while TBT moves by tens of
+percent between runs and is therefore reported as context, never as a gate.
 
-| | capture A | capture B | Δ |
-| --- | --- | --- | --- |
-| `/ro` initial JS gzip | 428.0 kB | 428.0 kB | 0.0 % |
-| `/ro` CLS | 0.009 | 0.009 | 0.0 % |
-| `/ro` LCP | 15,276 ms | 15,012 ms | −1.7 % |
-| `/ro/shop` initial JS gzip | 261.9 kB | 261.9 kB | 0.0 % |
-| `/ro/shop` LCP | 1,700 ms | 1,648 ms | −3.1 % |
-| `/ro` TBT | 4,609 ms | 2,715 ms | −41 % |
-
-The budgeted metrics reproduce inside a few percent; **TBT does not**, and is
-reported as context rather than a gate. An earlier pass also produced one run
-where the hero's frame burst never started: 1,130.8 kB transferred, LCP
-**3,012 ms**. That run is the useful floor — even with the turntable silent, the
-home misses 2.5 s.
 
 ### Why the home is 428 kB, and 155 kB of it is `three`
 
@@ -413,15 +413,28 @@ or lives on a route that uses it (`portrait-studio/page.tsx`,
 `product-detail.tsx` → `finish-viewer`). The printer stage is the one that rides
 the home's initial graph.
 
-The arithmetic is the fix's specification: **428.0 − 82.0 − 73.0 = 273.0 kB**,
-i.e. removing those two chunks from the home's initial set alone puts the route
-27 kB inside the budget. Nothing else needs to change to pass the JS gate.
+The arithmetic was the fix's specification: **428.0 − 82.0 − 73.0 = 273.0 kB**.
 
-### Why LCP is 15 s: a discovery order, not a slow image
+**The fix, and what it measured.** `custom-band.tsx` now renders
+`components/home/custom-stage.tsx`, a client component that imports the study
+with `next/dynamic` and mounts it only when two conditions hold: the band is
+within 600 px of the viewport (`IntersectionObserver`) and the device can afford
+a renderer (`min-width: 1040px`, no `save-data`, `supportsWebGL()`). Below that
+the stage keeps the poster `custom-stage::before` already paints — which is what
+a browser without WebGL has always shown there. Measured: `/ro` initial JS
+**270.3 kB gzip / 1,063.2 kB decoded in 16 chunks**, `three` absent from the
+initial set, and the two chunks appear only after the load event, 3.6–3.8 s in,
+as a `script`-initiated dynamic import (a client component other than the
+printer stage reaches three on mount — it is outside the budget's definition and
+did not move LCP, but it is real bytes on a phone and is named here rather than
+hidden).
+
+
+### Why LCP was 15 s: a discovery order, not a slow image
 
 The LCP element is `div.hero__visual`, whose background is the slide's poster
-(`--hero-poster`, set inline by `hero-slider.tsx:228`). The candidate list from
-one run says what happened:
+(`--hero-poster`, set inline by `hero-slider.tsx`). The candidate list from one
+pre-fix run says what happened:
 
 | Candidate | Time | Size |
 | --- | --- | --- |
@@ -437,23 +450,53 @@ that paint lands at 16.3 s because the main thread is saturated: 1,689 kB of
 decoded JS at 4× CPU produced 2.3–8.5 s of blocking time in these runs. The
 image itself is 17–48 kB; nothing here is a slow file.
 
-The hero also asks for its frame sequence eagerly on a phone: 24 distinct
-`/turntables/portrait/*.webp` URLs (449.4 kB in the recorded run), requested
-once per mounted slide — 32–66 requests per page load, of which up to 39 were
-aborted when a slide unmounted. That traffic competes with the JS for the same
-1.6 Mbps and is the difference between the 3.0 s floor and the 15–16 s measured
-LCP. `turntable.tsx:32` loads all 24 frames on mount and waits for every one to
-decode before claiming ready, so this is by design — the design just does not
-account for three slides sharing one phone link.
+The hero also asked for its frame sequence eagerly on a phone: 24 distinct
+`/turntables/portrait/*.webp` URLs (449.4 kB in the pre-fix run), requested once
+per mounted slide — 32–66 requests per load, of which up to 39 were aborted when
+a slide unmounted. That traffic competed with the JS for the same 1.6 Mbps.
+`turntable.tsx` loaded all 24 frames on mount and waited for every one to decode
+before claiming ready, so the stage stayed blank until the whole burst had
+crossed the link — by design, and the design did not account for three slides
+sharing one phone link.
+
+**The three fixes, and what they measured.**
+
+1. **The poster is a real image.** `<img class="hero__poster" fetchPriority="high">`
+   inside `.hero__visual`, in the parser's HTML, so the preload scanner queues it
+   at parse time instead of after the cascade. The first attempt used a
+   `<link rel="preload" as="image">` and React dropped it: the deployed HTML
+   carried no `as="image"` preload at all. The image holds the same box and the
+   same `contain` fit as the turntable frame, so the handover is not a new and
+   larger paint, and `:has(.hero-scene.is-ready)` clears it exactly as it clears
+   the background.
+2. **The carousel no longer advances itself on a phone.** Autoplay now requires
+   `min-width: 1040px` — the width at which the hero is the concept's two-column
+   layout and the next slide is a swap under the same heading. Below it the
+   stacked hero is taller than the screen, so an advance replaces copy the
+   visitor is reading mid-sentence *and* repaints a 420 px image while the page
+   is still loading, which is the 3.0 s → 16.3 s step in the candidate list
+   above. Arrows, dots and drag still move it at every width.
+3. **The turntable fetches one frame, then the rest when idle.** Frame 00 alone
+   is decoded before `is-ready`; the other 23 are requested on the first idle
+   callback and the spin starts when they have decoded. Until then the study is
+   a still, which is what the poster was.
+
+Measured effect: LCP **2,224 ms** (median; 2,596 on the cold first run, 2,088 on
+the best), CLS **0**, and the frame burst now starts at 389 ms instead of
+competing with the document — 112 requests over the five runs (24 distinct URLs),
+most of them aborted at teardown because the harness closes the context while
+the idle prefetch is still in flight.
+
 
 ### `/ro/shop` passes, with a caveat worth recording
 
-261.9 kB gzip, 15 chunks, LCP 1.70 s, CLS 0 — every budget met, and `three` is
-absent from its initial chunks. It is not free, though: after load the router
-prefetches four chunks totalling **661.7 kB decoded**, which includes both
-three chunks, because the home route is linked from every page. That prefetch
-does not count against the initial-JS budget (by definition) but it is real
-bytes on a phone, and it disappears as a side effect of the fix above.
+261.9 kB gzip, 15 chunks, LCP 1.60 s, CLS 0 — every budget met, and `three` is
+absent from its initial chunks. It was not free before: after load the router
+prefetched four chunks totalling **661.7 kB decoded**, which included both three
+chunks, because the home route is linked from every page. That prefetch never
+counted against the initial-JS budget (by definition) but it was real bytes on a
+phone, and after the fix the route's total transfer is 462.8 kB against 633.8 —
+the renderer chunks no longer ride behind it.
 
 ### Not measured, and said plainly
 
