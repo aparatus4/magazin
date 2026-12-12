@@ -519,10 +519,10 @@ cmd_doctor() {
       [[ -n "$sig_age" ]] && break
       sig_age="$(docker compose --project-name forma-app --env-file "$ENV_FILE" \
         -f "$DEPLOY_DIR/docker-compose.yml" exec -T clamd sh -c \
-        'newest=$(ls -t /var/lib/clamav/*.c[v]d 2>/dev/null | head -1); [ -n "$newest" ] && echo $(( ( $(date +%s) - $(stat -c %Y "$newest") ) / 3600 ))' 2>/dev/null || true)"
+        'newest=$(ls -t /var/lib/clamav/*.c[lv]d 2>/dev/null | head -1); [ -n "$newest" ] && echo $(( ( $(date +%s) - $(stat -c %Y "$newest") ) / 3600 ))' 2>/dev/null || true)"
       [[ -n "$sig_age" ]] || sig_age="$(docker compose --project-name forma-sandbox --env-file "$ENV_FILE" \
         -f "$compose_file" exec -T clamd sh -c \
-        'newest=$(ls -t /var/lib/clamav/*.c[v]d 2>/dev/null | head -1); [ -n "$newest" ] && echo $(( ( $(date +%s) - $(stat -c %Y "$newest") ) / 3600 ))' 2>/dev/null || true)"
+        'newest=$(ls -t /var/lib/clamav/*.c[lv]d 2>/dev/null | head -1); [ -n "$newest" ] && echo $(( ( $(date +%s) - $(stat -c %Y "$newest") ) / 3600 ))' 2>/dev/null || true)"
     done
     if [[ -n "${sig_age:-}" ]] && (( sig_age > 48 )); then warn "signatures are ${sig_age}h old — freshclam is not updating"; failures=$((failures+1)); problems+=("clamav signatures ${sig_age}h");
     elif [[ -n "${sig_age:-}" ]]; then ok "signatures are ${sig_age}h old"; fi

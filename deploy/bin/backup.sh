@@ -64,13 +64,22 @@ info "verifying the archive"
 # migrated, zero-row database passes this floor. Emptiness is observable where it
 # actually matters — the live database, which `doctor` and the storefront's env
 # gate read — not inside the archive.
-if ! listing="$("${COMPOSE[@]}" exec -T postgres pg_restore --list < "$out")"; then
+#
+# The listing goes to a file, not a variable piped into `grep -q`. With
+# `set -o pipefail`, `printf … | grep -q` is a trap: grep exits at its first
+# match, printf takes SIGPIPE (141), pipefail reports the pipeline as failed and
+# the check reports "no product rows" for an archive that has them. It passed
+# while the listing fitted in the 64 KB pipe buffer and started failing on
+# 2026-12-12, when the schema outgrew it — every nightly backup was deleted.
+listing_file="$(mktemp)"
+trap 'rm -f "$listing_file"' EXIT
+if ! "${COMPOSE[@]}" exec -T postgres pg_restore --list < "$out" > "$listing_file"; then
   rm -f "$out"
   die "dump failed verification and was deleted"
 fi
-table_data="$(printf '%s\n' "$listing" | grep -c 'TABLE DATA public' || true)"
+table_data="$(grep -c 'TABLE DATA public' "$listing_file" || true)"
 for table in product customer; do
-  if ! printf '%s\n' "$listing" | grep -q "TABLE DATA public $table "; then
+  if ! grep -q "TABLE DATA public $table " "$listing_file"; then
     rm -f "$out"
     die "dump has no $table rows — wrong or empty database; deleted"
   fi
