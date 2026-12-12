@@ -98,7 +98,16 @@ export type PrivateMediaConfig = {
   queueName: string
 }
 
-/** Validates the private-media slice of the environment and never echoes a value. */
+/**
+ * The queue's Redis, which is a different instance from the workflow one.
+ *
+ * `MEDIA_REDIS_URL` names it (`valkey-queue` on the app box), so a worker bug
+ * cannot touch workflow state — the reason the compose file runs two Valkeys.
+ * `REDIS_URL` is the fallback for a single-Redis deployment and for the dev
+ * stack, where both share one instance. On 2026-12-12 the producer read
+ * `REDIS_URL` only and therefore enqueued into `valkey` while the worker
+ * consumed from `valkey-queue`: the deploy was green and nothing processed.
+ */
 export function readPrivateMediaConfig(
   source: NodeJS.ProcessEnv = process.env
 ): PrivateMediaConfig {
@@ -108,8 +117,8 @@ export function readPrivateMediaConfig(
   })
   if (missing.length > 0) notConfigured(`missing or placeholder ${missing.join(", ")}`)
 
-  const redisUrl = source.REDIS_URL
-  if (!redisUrl) notConfigured("missing REDIS_URL")
+  const redisUrl = (source.MEDIA_REDIS_URL ?? "").trim() || source.REDIS_URL
+  if (!redisUrl) notConfigured("missing MEDIA_REDIS_URL and REDIS_URL")
 
   const value = (key: (typeof PRIVATE_ENV_KEYS)[number]) => (source[key] as string).trim()
 

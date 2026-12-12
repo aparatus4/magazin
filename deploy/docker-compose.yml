@@ -35,6 +35,11 @@ x-logging: &default-logging
 x-restart: &default-restart unless-stopped
 x-medusa-env: &medusa-env
   NODE_ENV: production
+  # The media queue is its own Valkey (`valkey-queue`, password-protected): a
+  # worker bug must not be able to touch workflow state. Without this line
+  # Medusa enqueues into the workflow Redis and the media worker waits forever
+  # on the other instance — which is exactly what happened on 2026-12-12.
+  MEDIA_REDIS_URL: redis://:${QUEUE_REDIS_PASSWORD:?set QUEUE_REDIS_PASSWORD in deploy/.env}@valkey-queue:6379
   # Leave V8 room to GC above the working set but below the 900m cgroup
   # ceiling, so a leak is collected instead of being SIGKILLed abruptly.
   NODE_OPTIONS: "--enable-source-maps --max-old-space-size=640"
