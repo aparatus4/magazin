@@ -89,6 +89,7 @@ export function HeroSlider({
   const [inspecting, setInspecting] = useState(false);
   const [progress, setProgress] = useState(0);
   const [reduceMotion, setReduceMotion] = useState(false);
+  const [autoAdvance, setAutoAdvance] = useState(false);
   const progressRef = useRef(0);
 
   useEffect(() => {
@@ -99,7 +100,22 @@ export function HeroSlider({
     return () => media.removeEventListener("change", update);
   }, []);
 
-  const canAutoplay = !reduceMotion && !paused && !inspecting;
+  // The hero only advances itself where it is one screen: at 1040 px and up it
+  // is the concept's two-column layout, and the next slide is a swap under the
+  // same heading. Below that it is a stacked column taller than the phone, so
+  // advancing it replaces the copy the visitor is reading mid-sentence — and
+  // each swap repaints a 420 px image on a link the page is still loading,
+  // which is what turned a 3.0 s first paint into a 16 s LCP (§9.10 VF-9).
+  // Arrows, dots and drag still move it at every width.
+  useEffect(() => {
+    const media = window.matchMedia("(min-width: 1040px)");
+    const update = () => setAutoAdvance(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+
+  const canAutoplay = !reduceMotion && !paused && !inspecting && autoAdvance;
 
   useEffect(() => {
     if (!canAutoplay) return;
@@ -163,6 +179,12 @@ export function HeroSlider({
       aria-label={t("carouselLabel")}
       aria-roledescription="carousel"
     >
+      {/* The poster is the hero's largest paint. As a `background-image` it is
+          only discovered once the element is styled and is fetched at the
+          lowest priority, which put the first paint at 3.0 s on a phone; the
+          preload scanner sees markup, so this gets the same URL into the queue
+          at parse time (§9.10 VF-9). */}
+      <link rel="preload" as="image" href={poster} fetchPriority="high" />
       <div className="hero__backgrounds" aria-hidden="true">
         <div className="hero__bg hero__bg--portrait" />
         <div className="hero__bg hero__bg--objects" />

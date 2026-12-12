@@ -20,37 +20,71 @@ type Props = { variant: string };
  * it is what phones, data-saver connections and browsers without WebGL get.
  * The study still rotates, still responds to drag, and looks identical on a
  * five-year-old phone — the live scene is the enhancement, not the baseline.
+ *
+ * The frames are fetched in two steps, and that is a measurement, not a
+ * preference: decoding all 24 before claiming ready kept the stage blank until
+ * the whole ~290 kB burst had crossed the link, which on a throttled phone put
+ * the hero's largest paint at 16 s (PLAN.md §9.10 VF-9). Frame 00 is the
+ * poster's replacement and the only one the first paint needs, so it is
+ * fetched alone; the other 23 arrive on the first idle callback and the spin
+ * starts once they have decoded. Until then the study holds one frame.
  */
 export function Turntable({ variant }: Props) {
   const [index, setIndex] = useState(0);
   const [ready, setReady] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; index: number } | null>(null);
+  const frames = useRef<HTMLImageElement[]>([]);
 
   useEffect(() => {
     let alive = true;
-    const images = Array.from({ length: FRAMES }, (_, i) => {
-      const image = new Image();
-      image.src = frameUrl(variant, i);
-      return image;
-    });
 
-    // Every frame must decode before the stage claims to be ready: if one is
-    // missing the poster underneath stays visible instead of a blank box.
-    void Promise.all(images.map((image) => image.decode())).then(
+    const first = new Image();
+    first.src = frameUrl(variant, 0);
+    frames.current = [first];
+
+    // `ready` means "one frame is paintable", not "the spin is ready": the
+    // poster underneath can step aside as soon as a frame has decoded, and if
+    // it never does the poster stays instead of a blank box.
+    void first.decode().then(
       () => {
         if (alive) setReady(true);
       },
       () => undefined,
     );
 
+    const prefetch = () => {
+      if (!alive) return;
+      const rest = Array.from({ length: FRAMES - 1 }, (_, step) => {
+        const image = new Image();
+        image.src = frameUrl(variant, step + 1);
+        return image;
+      });
+      // Held so the decoded bitmaps stay addressable while the sequence plays.
+      frames.current = [first, ...rest];
+
+      void Promise.all(rest.map((image) => image.decode())).then(
+        () => {
+          if (alive) setLoaded(true);
+        },
+        () => undefined,
+      );
+    };
+
+    const idle = window.requestIdleCallback
+      ? window.requestIdleCallback(prefetch, { timeout: 2_000 })
+      : window.setTimeout(prefetch, 1_200);
+
     return () => {
       alive = false;
+      if (window.cancelIdleCallback) window.cancelIdleCallback(idle);
+      else window.clearTimeout(idle);
     };
   }, [variant]);
 
   useEffect(() => {
-    if (!ready) return;
+    if (!loaded) return;
     const element = wrap.current;
     if (!element) return;
 
@@ -73,7 +107,7 @@ export function Turntable({ variant }: Props) {
       window.clearTimeout(timer);
       observer.disconnect();
     };
-  }, [ready]);
+  }, [loaded]);
 
   return (
     <div

@@ -5,7 +5,7 @@ import { Reveal } from "@/components/motion/reveal";
 import { Link } from "@/i18n/navigation";
 import { DISCIPLINE_VISUALS } from "@/lib/visual/discipline-visuals";
 
-import { PrinterStage } from "./printer-stage";
+import { CustomStage } from "./custom-stage";
 
 const POINTS = ["point1", "point2", "point3"] as const;
 const SERVICES = [
@@ -87,7 +87,7 @@ export async function CustomBand() {
                   </span>
                   <span className="custom-stage__spec">{tBand("stageSpec")}</span>
                 </div>
-                <PrinterStage label={tBand("stageCanvas")} />
+                <CustomStage label={tBand("stageCanvas")} />
                 <div className="custom-stage__foot">
                   <div className="custom-stage__foot-item">
                     <span>{tBand("layerLabel")}</span>
