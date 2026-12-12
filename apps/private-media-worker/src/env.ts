@@ -11,17 +11,32 @@ import { z } from "zod"
  */
 
 const nonEmpty = z.string().trim().min(1)
-const httpsUrl = z
-  .string()
-  .trim()
-  .min(1)
-  .refine((value) => {
-    try {
-      return new URL(value).protocol === "https:"
-    } catch {
-      return false
-    }
-  }, "must be an https URL")
+/**
+ * `https` anywhere, or plain `http` on loopback — the same rule the upload
+ * contract applies to a presigned PUT (`packages/contracts/src/commission.ts`).
+ *
+ * The dev S3 stand-in is `http://127.0.0.1:9100` (`apps/medusa/DEV-STORAGE.md`),
+ * and a worker that cannot read it cannot be exercised locally at all. Loopback
+ * is not a production exemption: `parseWorkerEnv` refuses a non-https endpoint
+ * when `NODE_ENV` is production, so this widens the dev surface only.
+ */
+const httpOnLoopback = (what: string) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .refine((value) => {
+      try {
+        const url = new URL(value)
+        if (url.protocol === "https:") return true
+        return (
+          url.protocol === "http:" &&
+          ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)
+        )
+      } catch {
+        return false
+      }
+    }, `${what} must be https, or http on loopback`)
 const redisUrl = z
   .string()
   .trim()
@@ -32,19 +47,7 @@ const redisUrl = z
  * loopback dev server is not a production exemption, and the Medusa side refuses
  * a non-HTTPS upload URL when `NODE_ENV=production`.
  */
-const resultUrl = z
-  .string()
-  .trim()
-  .min(1)
-  .refine((value) => {
-    try {
-      const url = new URL(value)
-      if (url.protocol === "https:") return true
-      return url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)
-    } catch {
-      return false
-    }
-  }, "must be an https URL, or http on loopback")
+const resultUrl = httpOnLoopback("the result sink")
 const bucketName = z
   .string()
   .trim()
@@ -59,7 +62,7 @@ export const WorkerEnvSchema = z.object({
     .regex(/^[a-z0-9][a-z0-9-]{2,63}$/)
     .default("forma-private-media-quarantine"),
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(8).default(2),
-  R2_PRIVATE_ENDPOINT: httpsUrl,
+  R2_PRIVATE_ENDPOINT: httpOnLoopback("the storage endpoint"),
   R2_PRIVATE_REGION: nonEmpty.default("auto"),
   R2_UPLOAD_QUARANTINE_BUCKET: bucketName,
   R2_WORKER_ACCESS_KEY_ID: nonEmpty,
@@ -201,6 +204,18 @@ export function parseWorkerEnv(source: Record<string, string | undefined>): Work
 
   if (parsed.data.NODE_ENV === "production" && !parsed.data.REDIS_URL.startsWith("rediss://")) {
     throw new WorkerEnvError(["REDIS_URL: production requires rediss:// (the queue carries asset identifiers)"])
+  }
+
+  // Loopback http is for the development gateway only. A production worker that
+  // read private objects over plaintext would leak them one hop before the
+  // scanner had a chance to reject them.
+  if (
+    parsed.data.NODE_ENV === "production" &&
+    !parsed.data.R2_PRIVATE_ENDPOINT.startsWith("https://")
+  ) {
+    throw new WorkerEnvError([
+      "R2_PRIVATE_ENDPOINT: production requires https (loopback http is the development gateway)",
+    ])
   }
 
   // The parse queue carries a quarantined object key (D-52), so a plaintext

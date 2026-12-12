@@ -65,6 +65,44 @@ test("non-https endpoints and malformed buckets are rejected", () => {
   assert.ok(expectIssues({ ...base, R2_UPLOAD_QUARANTINE_BUCKET: "ab" }))
 })
 
+test("a loopback http endpoint is accepted in development", () => {
+  // The dev S3 stand-in is plain http on loopback (apps/medusa/DEV-STORAGE.md).
+  // Without this the worker cannot read it, so no local run can ever reach
+  // `available` — which is exactly how long B-2 stayed open.
+  for (const endpoint of [
+    "http://127.0.0.1:9100",
+    "http://localhost:9100",
+    "http://[::1]:9100",
+  ]) {
+    const env = parseWorkerEnv({ ...base, R2_PRIVATE_ENDPOINT: endpoint })
+    assert.equal(env.R2_PRIVATE_ENDPOINT, endpoint)
+  }
+})
+
+test("the same loopback http endpoint is refused in production", () => {
+  const issues = expectIssues({
+    ...base,
+    NODE_ENV: "production",
+    REDIS_URL: "rediss://127.0.0.1:6379",
+    R2_PRIVATE_ENDPOINT: "http://127.0.0.1:9100",
+  })
+  assert.ok(issues, "production accepted a plaintext storage endpoint")
+  assert.ok(
+    issues.some((issue) => issue.startsWith("R2_PRIVATE_ENDPOINT")),
+    issues.join(" "),
+  )
+})
+
+test("http off loopback is refused in every mode", () => {
+  for (const endpoint of [
+    "http://gateway.lan:9100",
+    "http://10.0.0.5:9100",
+    "http://localhost.evil.test:9100",
+  ]) {
+    assert.ok(expectIssues({ ...base, R2_PRIVATE_ENDPOINT: endpoint }), endpoint)
+  }
+})
+
 test("concurrency and clamav port are bounded", () => {
   assert.ok(expectIssues({ ...base, WORKER_CONCURRENCY: "9" }))
   assert.ok(expectIssues({ ...base, WORKER_CONCURRENCY: "0" }))

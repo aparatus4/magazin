@@ -14,6 +14,14 @@
 # to the host, which is the failure mode the caps exist to prevent. Keep the sum
 # under roughly 60% of RAM and leave the rest to the OS, page cache and builds.
 #
+# **One deliberate exception (2026-12-12):** `clamd` (1.5 GiB) and `media-worker`
+# (0.4 GiB) bring the cap total to 5.66 GiB, 71% of the box. They are here because
+# the hostile-input box does not exist yet and nothing turns an upload into an
+# `available` asset without them; measured steady state stays around 4.4 GiB
+# because clamd's signatures are the only large resident and the worker idles
+# below 100 MiB. Moving both to `docker-compose.sandbox.yml` — their intended
+# home — is the correction once that box is provisioned.
+#
 #   forma up | forma deploy | forma status | forma logs
 #
 # Nothing but Caddy publishes a port.
@@ -192,6 +200,72 @@ services:
     environment:
       QUEUE_REDIS_PASSWORD: ${QUEUE_REDIS_PASSWORD}
     mem_limit: 160m
+    logging: *default-logging
+
+  # ClamAV for the private media worker (§8.7.3 B). It is on this box because it
+  # scans *images* only: the mesh parser, which needs gVisor, is what belongs on
+  # the hostile-input box (`docker-compose.sandbox.yml`). The resident cost is the
+  # signature database (~1.2 GiB), which is why this was first pencilled in there.
+  clamd:
+    image: clamav/clamav:stable
+    restart: *default-restart
+    volumes:
+      - ./clamd/clamd.conf:/etc/clamav/clamd.conf:ro
+      - clamdb:/var/lib/clamav
+    healthcheck:
+      test: ["CMD", "clamdcheck.sh"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      # First boot downloads ~250 MB of signatures through freshclam.
+      start_period: 300s
+    mem_limit: 1500m
+    logging: *default-logging
+
+  # The private media worker (apps/private-media-worker): one quarantined image
+  # → verify → scan → decode → normalise WebP → one signed result back to Medusa.
+  # It holds exactly one credential, read-only quarantine access: never the
+  # database, the upload signer or an Admin token (§8.7.3 A4).
+  media-worker:
+    build:
+      context: ..
+      dockerfile: apps/private-media-worker/Dockerfile
+    image: forma/media-worker:${RELEASE:-local}
+    restart: *default-restart
+    depends_on:
+      clamd:
+        condition: service_healthy
+      valkey-queue:
+        condition: service_started
+      medusa:
+        condition: service_started
+    # The root filesystem is read-only; the decoder gets one scratch tmpfs.
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=768m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      NODE_ENV: production
+      # One image at a time: a decode is CPU-bound and these vCPUs also serve
+      # the shop.
+      WORKER_CONCURRENCY: "1"
+      CLAMAV_HOST: clamd
+      CLAMAV_PORT: "3310"
+      # Must match Medusa's producer default (apps/medusa/src/lib/media/queue.ts).
+      QUEUE_NAME: forma-private-media-quarantine
+      REDIS_URL: redis://:${QUEUE_REDIS_PASSWORD:?set QUEUE_REDIS_PASSWORD in deploy/.env}@valkey-queue:6379
+      MEDUSA_RESULT_URL: http://medusa:9000/internal/custom/media/results
+      MEDIA_RESULT_KEY_ID: ${MEDIA_RESULT_KEY_ID:?set MEDIA_RESULT_KEY_ID in deploy/.env}
+      MEDIA_RESULT_SECRET: ${MEDIA_RESULT_SECRET:?set MEDIA_RESULT_SECRET in deploy/.env}
+      R2_PRIVATE_ENDPOINT: ${R2_PRIVATE_ENDPOINT:-}
+      R2_PRIVATE_REGION: ${R2_PRIVATE_REGION:-auto}
+      R2_UPLOAD_QUARANTINE_BUCKET: ${R2_UPLOAD_QUARANTINE_BUCKET:-}
+      R2_WORKER_ACCESS_KEY_ID: ${R2_WORKER_ACCESS_KEY_ID:-}
+      R2_WORKER_SECRET_ACCESS_KEY: ${R2_WORKER_SECRET_ACCESS_KEY:-}
+    mem_limit: 400m
     logging: *default-logging
 
   meilisearch:
@@ -387,6 +461,7 @@ volumes:
   pgdata:
   valkeydata:
   valkeyqueuedata:
+  clamdb:
   meilidata:
   caddy_data:
   caddy_config:

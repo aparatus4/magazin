@@ -58,8 +58,10 @@ require_docker() {
 
 wait_healthy() {
   local label="$1"; shift
-  info "waiting for $label to become healthy (timeout 240s)"
-  "$@" up -d --wait --wait-timeout 240 || {
+  # 480 s, not 240: a first clamd boot downloads the signature database before
+  # it reports healthy, and that alone can take minutes.
+  info "waiting for $label to become healthy (timeout 480s)"
+  "$@" up -d --wait --wait-timeout 480 || {
     "$@" ps || true
     die "$label did not become healthy — run: forma logs"
   }
@@ -128,6 +130,11 @@ cmd_deploy() {
   "${APP[@]}" up -d --wait --wait-timeout 180 medusa
   info "building the storefront image against it"
   MEDUSA_BUILD_BACKEND_URL="http://127.0.0.1:9000" "${APP[@]}" build storefront
+
+  # The media worker (clamd scans for it) — built here so `up` never builds
+  # implicitly, and so a broken worker image fails the deploy before a restart.
+  info "building the media worker image"
+  "${APP[@]}" build media-worker
 
   info "restarting services"
   wait_healthy "the app box" "${APP[@]}"
@@ -505,10 +512,18 @@ cmd_doctor() {
 
   info "clamav signatures"
   if docker ps --format '{{.Names}}' | grep -q 'clamd'; then
-    local sig_age
-    sig_age="$(docker compose --project-name forma-sandbox --env-file "$ENV_FILE" \
-      -f "$DEPLOY_DIR/docker-compose.sandbox.yml" exec -T clamd sh -c \
-      'newest=$(ls -t /var/lib/clamav/*.c[v]d 2>/dev/null | head -1); [ -n "$newest" ] && echo $(( ( $(date +%s) - $(stat -c %Y "$newest") ) / 3600 ))' 2>/dev/null || true)"
+    local sig_age=""
+    # The scanner lives on the app box since 2026-12-12 (image pipeline only); it
+    # may also be found on the hostile-input box, which is where it started.
+    for compose_file in "$DEPLOY_DIR/docker-compose.yml" "$DEPLOY_DIR/docker-compose.sandbox.yml"; do
+      [[ -n "$sig_age" ]] && break
+      sig_age="$(docker compose --project-name forma-app --env-file "$ENV_FILE" \
+        -f "$DEPLOY_DIR/docker-compose.yml" exec -T clamd sh -c \
+        'newest=$(ls -t /var/lib/clamav/*.c[v]d 2>/dev/null | head -1); [ -n "$newest" ] && echo $(( ( $(date +%s) - $(stat -c %Y "$newest") ) / 3600 ))' 2>/dev/null || true)"
+      [[ -n "$sig_age" ]] || sig_age="$(docker compose --project-name forma-sandbox --env-file "$ENV_FILE" \
+        -f "$compose_file" exec -T clamd sh -c \
+        'newest=$(ls -t /var/lib/clamav/*.c[v]d 2>/dev/null | head -1); [ -n "$newest" ] && echo $(( ( $(date +%s) - $(stat -c %Y "$newest") ) / 3600 ))' 2>/dev/null || true)"
+    done
     if [[ -n "${sig_age:-}" ]] && (( sig_age > 48 )); then warn "signatures are ${sig_age}h old — freshclam is not updating"; failures=$((failures+1)); problems+=("clamav signatures ${sig_age}h");
     elif [[ -n "${sig_age:-}" ]]; then ok "signatures are ${sig_age}h old"; fi
   else
