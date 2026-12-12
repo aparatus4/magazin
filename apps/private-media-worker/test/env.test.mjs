@@ -128,6 +128,27 @@ test("a public plain-http result sink is still refused", () => {
   }
 })
 
+test("production accepts the internal queue over plain redis", () => {
+  // The app box's queue is `redis://:<pw>@valkey-queue:6379` on a compose
+  // network: there is no TLS to terminate, and the instance is not reachable from
+  // outside. Requiring rediss:// here made the worker restart-loop in production.
+  const env = parseWorkerEnv({
+    ...base,
+    NODE_ENV: "production",
+    REDIS_URL: "redis://:queue-password@valkey-queue:6379",
+  })
+  assert.equal(env.REDIS_URL, "redis://:queue-password@valkey-queue:6379")
+})
+
+test("production still refuses plain redis to a public host", () => {
+  const issues = expectIssues({
+    ...base,
+    NODE_ENV: "production",
+    REDIS_URL: "redis://queue.example.com:6379",
+  })
+  assert.ok(issues?.some((issue) => issue.startsWith("REDIS_URL")), String(issues))
+})
+
 test("concurrency and clamav port are bounded", () => {
   assert.ok(expectIssues({ ...base, WORKER_CONCURRENCY: "9" }))
   assert.ok(expectIssues({ ...base, WORKER_CONCURRENCY: "0" }))
@@ -136,10 +157,16 @@ test("concurrency and clamav port are bounded", () => {
   assert.equal(parseWorkerEnv({ ...base, WORKER_CONCURRENCY: "4" }).WORKER_CONCURRENCY, 4)
 })
 
-test("production requires TLS to Redis", () => {
-  const issues = expectIssues({ ...base, NODE_ENV: "production" })
+test("production requires TLS to a public Redis, and accepts an internal one", () => {
+  const issues = expectIssues({ ...base, NODE_ENV: "production", REDIS_URL: "redis://queue.example.com:6379" })
   assert.ok(issues?.some((issue) => issue.startsWith("REDIS_URL")))
-  const ok = parseWorkerEnv({ ...base, NODE_ENV: "production", REDIS_URL: "rediss://default:pw@host:6379" })
+  const internal = parseWorkerEnv({
+    ...base,
+    NODE_ENV: "production",
+    REDIS_URL: "redis://:pw@valkey-queue:6379",
+  })
+  assert.equal(internal.NODE_ENV, "production")
+  const ok = parseWorkerEnv({ ...base, NODE_ENV: "production", REDIS_URL: "rediss://default:secret@host:6379" })
   assert.equal(ok.NODE_ENV, "production")
 })
 
@@ -249,8 +276,20 @@ test("production requires TLS to the parse queue too, because it carries the obj
     NODE_ENV: "production",
     PARSER_SANDBOX_MODE: "runsc",
     REDIS_URL: "rediss://default:secret@host:6379",
+    QUOTE_REDIS_URL: "redis://quote.example.com:6379",
   })
   assert.ok(issues?.some((issue) => issue.startsWith("QUOTE_REDIS_URL")))
+
+  // An internal parse queue is the same allowance as an internal media queue.
+  const internal = parseWorkerEnv({
+    ...base,
+    ...mesh,
+    NODE_ENV: "production",
+    PARSER_SANDBOX_MODE: "runsc",
+    REDIS_URL: "rediss://default:secret@host:6379",
+    QUOTE_REDIS_URL: "redis://:pw@valkey-queue:6379",
+  })
+  assert.equal(internal.QUOTE_REDIS_URL, "redis://:pw@valkey-queue:6379")
 })
 
 test("the parser wall clock is bounded", () => {

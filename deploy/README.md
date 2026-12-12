@@ -6,24 +6,27 @@ the shop alive never depends on remembering a compose invocation.
 
 | Box | Spec | Runs |
 | --- | --- | --- |
-| **app** (CloudV 2, 4 vCPU / 8 GB, €8/mo) | public 80/443 only | Caddy, storefront, Medusa, Postgres, Valkey, Valkey (queue), Meilisearch, Umami, and Payload when Phase 5 lands |
-| **sandbox** (CloudV 1, 2 vCPU / 4 GB, €4/mo) | **no public port** | ClamAV + the media worker, and the mesh parser from Phase 4 |
+| **app** (CloudV 2, 4 vCPU / 8 GB, €8/mo) | public 80/443 only | Caddy, storefront, Medusa, Postgres, Valkey, Valkey (queue), Meilisearch, Umami, **ClamAV and the private media worker** (images), and Payload when Phase 5 lands |
+| **sandbox** (CloudV 1, 2 vCPU / 4 GB, €4/mo) | **no public port** | the mesh parser from Phase 4 (`runsc`), and nothing else yet |
 
-Why two: the sandbox is the only box that touches hostile files. It holds no
-database, no Stripe key and no customer data — a compromise there is a bad day,
-not a breach of the shop. Everything else fits on one 8 GB box with room for the
-CMS (`docs`-free reasoning: measured 3.2 GB steady, ceilings total 4.1 GB).
+Why two: the sandbox is the only box that will run hostile *mesh* files under
+gVisor. Images do not need that boundary — the worker decodes them in a scrubbed
+child with its own limits — so the scanner and the image worker live on the app
+box; without them no upload could ever become an `available` asset, and the
+sandbox box is not provisioned yet. It holds no database, no Stripe key and no
+customer data either way. Moving `clamd` + `media-worker` to the sandbox is the
+correction once that box exists (see the cap-sum note in `docker-compose.yml`).
 
 Both boxes live in the PidginHost panel's **private network**. Firewall rules
 that are not optional:
 
 | Box | Rule |
 | --- | --- |
-| app | allow 80, 443 from anywhere; 22 from your IP only; 6379 and 9000 from the sandbox IP only |
-| sandbox | allow 22 from your IP only; 3310 from the app box IP only; **nothing else inbound** |
+| app | allow 80, 443 from anywhere; 22 from your IP only; 9000 and 3310 stay inside the compose network (never published) |
+| sandbox | allow 22 from your IP only; **nothing else inbound** |
 
-ClamAV's protocol has no authentication, which is why 3310 is never public and
-never leaves the private network.
+ClamAV's protocol has no authentication, which is why 3310 is never published and
+never leaves a container network.
 
 ---
 

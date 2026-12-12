@@ -42,6 +42,31 @@ const redisUrl = z
   .trim()
   .refine((value) => /^rediss?:\/\//.test(value), "must be a redis:// or rediss:// URL")
 /**
+ * Is this a host that cannot leave a private network?
+ *
+ * Loopback, an RFC1918 address, or a single-label name (a compose service such as
+ * `valkey-queue` or `medusa`). A single label has no dot, so a public hostname can
+ * never match it.
+ */
+function isInternalHost(hostname: string): boolean {
+  if (["127.0.0.1", "localhost", "[::1]"].includes(hostname)) return true
+  if (/^10\./.test(hostname)) return true
+  if (/^192\.168\./.test(hostname)) return true
+  if (/^172\.(1[6-9]|2\d|3[01])\./.test(hostname)) return true
+  return /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(hostname)
+}
+
+/** `redis://` or `rediss://`, and the host it points at. */
+function redisParts(value: string): { secure: boolean; internal: boolean } | null {
+  try {
+    const url = new URL(value)
+    if (url.protocol !== "redis:" && url.protocol !== "rediss:") return null
+    return { secure: url.protocol === "rediss:", internal: isInternalHost(url.hostname) }
+  } catch {
+    return null
+  }
+}
+/**
  * `https` anywhere, or plain `http` to an **internal** host: loopback, an RFC1918
  * address, or a single-label name (a compose service such as `medusa`).
  *
@@ -61,13 +86,7 @@ const internalUrl = z
       const url = new URL(value)
       if (url.protocol === "https:") return true
       if (url.protocol !== "http:") return false
-      const host = url.hostname
-      if (["127.0.0.1", "localhost", "[::1]"].includes(host)) return true
-      if (/^10\./.test(host)) return true
-      if (/^192\.168\./.test(host)) return true
-      if (/^172\.(1[6-9]|2\d|3[01])\./.test(host)) return true
-      // A single label has no dot: a compose service name, never a public host.
-      return /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(host)
+      return isInternalHost(url.hostname)
     } catch {
       return false
     }
@@ -227,8 +246,13 @@ export function parseWorkerEnv(source: Record<string, string | undefined>): Work
     throw new WorkerEnvError(issues)
   }
 
-  if (parsed.data.NODE_ENV === "production" && !parsed.data.REDIS_URL.startsWith("rediss://")) {
-    throw new WorkerEnvError(["REDIS_URL: production requires rediss:// (the queue carries asset identifiers)"])
+  if (parsed.data.NODE_ENV === "production") {
+    const redis = redisParts(parsed.data.REDIS_URL)
+    if (!redis?.secure && !redis?.internal) {
+      throw new WorkerEnvError([
+        "REDIS_URL: production requires rediss:// unless the host is internal (loopback, RFC1918 or a compose service)",
+      ])
+    }
   }
 
   // Loopback http is for the development gateway only. A production worker that
@@ -244,15 +268,14 @@ export function parseWorkerEnv(source: Record<string, string | undefined>): Work
   }
 
   // The parse queue carries a quarantined object key (D-52), so a plaintext
-  // Redis there is the same defect in a second place.
-  if (
-    parsed.data.NODE_ENV === "production" &&
-    parsed.data.QUOTE_REDIS_URL &&
-    !parsed.data.QUOTE_REDIS_URL.startsWith("rediss://")
-  ) {
-    throw new WorkerEnvError([
-      "QUOTE_REDIS_URL: production requires rediss:// (the queue carries the quarantine object key)",
-    ])
+  // Redis there is the same defect in a second place — unless it is internal.
+  if (parsed.data.NODE_ENV === "production" && parsed.data.QUOTE_REDIS_URL) {
+    const quoteRedis = redisParts(parsed.data.QUOTE_REDIS_URL)
+    if (!quoteRedis?.secure && !quoteRedis?.internal) {
+      throw new WorkerEnvError([
+        "QUOTE_REDIS_URL: production requires rediss:// unless the host is internal (loopback, RFC1918 or a compose service)",
+      ])
+    }
   }
 
   return Object.freeze(parsed.data)
