@@ -267,6 +267,10 @@ services:
         # Crawl policy. An arg because robots.txt is prerendered by this build;
         # an unset value keeps the site closed (see lib/seo/robots.ts).
         SITE_INDEXABLE: ${SITE_INDEXABLE:-false}
+        # The uploader PUTs customer photographs straight to this origin, so the
+        # CSP built here has to name it; next.config freezes the header rules
+        # into routes-manifest at this moment.
+        R2_PRIVATE_ENDPOINT: ${R2_PRIVATE_ENDPOINT:-}
         # Fails the image build when the Stripe publishable key is empty, so a
         # shop that cannot take money cannot be built by accident. "false" is for
         # an image that deliberately has no payment provider (D-89).

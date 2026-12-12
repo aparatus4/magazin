@@ -61,6 +61,25 @@ test("the asset bucket is allowed for images only", () => {
   assert.doesNotMatch(csp, /script-src[^;]*assets\.example\.test/);
 });
 
+test("the private upload endpoint is reachable, because the browser PUTs the bytes", () => {
+  // The uploader does not proxy through this server: it takes one presigned URL
+  // and PUTs the file itself, so `connect-src` has to name that origin or the
+  // request never leaves the page (E2E journey 2, 2026-12-12).
+  const csp = buildStorefrontCsp({
+    ...PROD,
+    privateStorageUrl: "https://account.r2.cloudflarestorage.com/forma-upload-staging",
+  });
+  assert.match(csp, /connect-src[^;]*https:\/\/account\.r2\.cloudflarestorage\.com/);
+  // The path is not a source expression; only the origin is emitted.
+  assert.doesNotMatch(csp, /forma-upload-staging/);
+});
+
+test("a malformed private endpoint adds nothing rather than a broken source", () => {
+  const withBroken = buildStorefrontCsp({ ...PROD, privateStorageUrl: "javascript:alert(1)" });
+  assert.doesNotMatch(withBroken, /javascript:/);
+  assert.equal(withBroken, buildStorefrontCsp(PROD));
+});
+
 test("production has no eval and no nonce; PPR owns that tradeoff (D-81)", () => {
   const csp = buildStorefrontCsp(PROD);
   assert.doesNotMatch(csp, /unsafe-eval/);

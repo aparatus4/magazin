@@ -23,6 +23,7 @@ const JOURNEYS = [
   ],
   ["discovery", "search, mega menu, mobile dialog, projects"],
   ["quote", "quote file step: draw, count, and refuse bad files"],
+  ["portrait", "portrait brief → photograph through the private gateway → commission page"],
 ];
 
 const withVisual = !process.argv.includes("--no-visual");

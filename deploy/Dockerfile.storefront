@@ -39,6 +39,12 @@ ARG MEDUSA_SALES_CHANNEL_ID
 # halves are decided here — an undeclared arg is silently dropped by Docker and
 # would leave the site permanently `Disallow: /` however deploy/.env is set.
 ARG SITE_INDEXABLE=false
+# The private bucket the browser uploads to. It is not a secret (the signature
+# is minted per request), and it has to be known at build like SITE_INDEXABLE:
+# the CSP `connect-src` names its origin and next.config writes the header rules
+# into routes-manifest during this build. An undeclared arg would ship a CSP that
+# blocks every customer photograph (E2E journey 2, 2026-12-12).
+ARG R2_PRIVATE_ENDPOINT
 ENV NEXT_PUBLIC_MEDUSA_URL=$NEXT_PUBLIC_MEDUSA_URL \
     NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY=$NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY \
     NEXT_PUBLIC_SITE_URL=$NEXT_PUBLIC_SITE_URL \
@@ -49,6 +55,7 @@ ENV NEXT_PUBLIC_MEDUSA_URL=$NEXT_PUBLIC_MEDUSA_URL \
     MEDUSA_PUBLISHABLE_KEY=$MEDUSA_PUBLISHABLE_KEY \
     MEDUSA_SALES_CHANNEL_ID=$MEDUSA_SALES_CHANNEL_ID \
     SITE_INDEXABLE=$SITE_INDEXABLE \
+    R2_PRIVATE_ENDPOINT=$R2_PRIVATE_ENDPOINT \
     NEXT_TELEMETRY_DISABLED=1
 
 # The one public value the shop cannot earn without: no Stripe publishable key

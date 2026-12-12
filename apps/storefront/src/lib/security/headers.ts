@@ -26,6 +26,16 @@ export interface StorefrontHeaderEnv {
   medusaUrl?: string;
   /** Public asset origin (`NEXT_PUBLIC_ASSET_BASE_URL`), e.g. an R2/Supabase bucket. */
   assetBaseUrl?: string;
+  /**
+   * The private object-storage endpoint the browser PUTs to (`R2_PRIVATE_ENDPOINT`).
+   *
+   * The uploader asks the server for one presigned URL and then PUTs the bytes
+   * itself, so the browser's `connect-src` has to name that origin — without it
+   * `fetch` is blocked before a byte leaves the page, which is how E2E journey 2
+   * failed on 2026-12-12. It is an origin, never a credential: the signature
+   * lives in the URL the server just signed.
+   */
+  privateStorageUrl?: string;
 }
 
 const STRIPE_SCRIPT = "https://js.stripe.com";
@@ -51,6 +61,7 @@ const unique = (values: Array<string | null>) =>
 export function buildStorefrontCsp(env: StorefrontHeaderEnv): string {
   const medusa = origin(env.medusaUrl);
   const assets = origin(env.assetBaseUrl);
+  const privateStorage = origin(env.privateStorageUrl);
 
   const scriptSrc = unique([
     "'self'",
@@ -67,7 +78,7 @@ export function buildStorefrontCsp(env: StorefrontHeaderEnv): string {
     "style-src 'self' 'unsafe-inline'",
     `img-src ${unique(["'self'", "data:", "blob:", assets, STRIPE_IMAGES]).join(" ")}`,
     "font-src 'self' data:",
-    `connect-src ${unique(["'self'", medusa, STRIPE_API, TURNSTILE]).join(" ")}`,
+    `connect-src ${unique(["'self'", medusa, privateStorage, STRIPE_API, TURNSTILE]).join(" ")}`,
     "worker-src 'self' blob:",
     `frame-src ${unique([STRIPE_SCRIPT, STRIPE_FRAME, TURNSTILE]).join(" ")}`,
     "media-src 'self' blob:",

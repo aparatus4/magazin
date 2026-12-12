@@ -110,6 +110,9 @@ const nextConfig: NextConfig = {
             siteUrl: process.env.NEXT_PUBLIC_SITE_URL,
             medusaUrl: process.env.NEXT_PUBLIC_MEDUSA_URL,
             assetBaseUrl: process.env.NEXT_PUBLIC_ASSET_BASE_URL,
+            // The uploader PUTs the bytes itself, so the private bucket must be
+            // reachable from the page's own CSP (§8.7.3 L; E2E journey 2).
+            privateStorageUrl: process.env.R2_PRIVATE_ENDPOINT,
           }),
           ...(indexable
             ? []
