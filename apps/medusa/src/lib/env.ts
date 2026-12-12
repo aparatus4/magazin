@@ -152,6 +152,10 @@ export const RuntimeEnvSchema = z
 
     RESEND_API_KEY: optionalString,
     RESEND_FROM: optionalString,
+    // What the shop calls itself in an email's header, footer and subject. Absent
+    // means the brand default in medusa-config.ts; set it only to tell two
+    // deployments apart.
+    STORE_NAME: optionalString,
 
     /**
      * Portrait funnel analytics (§9.6 item 2341, D-42). Optional: with any value

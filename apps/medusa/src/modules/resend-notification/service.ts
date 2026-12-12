@@ -74,7 +74,7 @@ class ResendNotificationProviderService extends AbstractNotificationProviderServ
       notification.template,
       notification.data ?? {},
       {
-        storeName: this.options_.storeName ?? "FORMA",
+        storeName: this.options_.storeName ?? "3D Print Studio",
         storeUrl: this.options_.storeUrl,
       },
     )

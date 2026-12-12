@@ -129,7 +129,7 @@ if (resendApiKey && resendFrom && isEmailTransportConfigured(env)) {
             channels: ["email"],
             apiKey: resendApiKey,
             from: resendFrom,
-            storeName: "FORMA",
+            storeName: env.STORE_NAME?.trim() || "3D Print Studio",
             storeUrl: env.STORE_CORS?.split(",")[0]?.trim(),
           },
         },
