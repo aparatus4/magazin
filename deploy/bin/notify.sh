@@ -24,8 +24,13 @@ ENV_FILE="${FORMA_ENV_FILE:-$DEPLOY_DIR/.env}"
 # shellcheck disable=SC1090
 set -a; . "$ENV_FILE"; set +a
 
-text="${1:-forma: an alert with no message}"
+text="${1:-an alert with no message}"
 host="$(hostname -s 2>/dev/null || printf 'unknown')"
+# What the human sees. `forma` is the project's internal name (the repo, the
+# compose project, this CLI); the shop is 3D Print Studio, and an alert that
+# arrives from an unrecognised product gets filtered as junk. Overridable for a
+# second deployment on the same mail provider.
+alert_name="${ALERT_NAME:-3D Print Studio}"
 
 # JSON string escaping for one line: backslash, quote, control characters.
 escape() {
@@ -43,7 +48,7 @@ if [[ -z "${ALERT_WEBHOOK_URL:-}" && -z "${ALERT_EMAIL:-}" ]]; then
 fi
 
 if [[ -n "${ALERT_WEBHOOK_URL:-}" ]]; then
-  body="$(printf '{"text":"%s","source":"forma","host":"%s"}' "$(escape "$text")" "$(escape "$host")")"
+  body="$(printf '{"text":"%s","source":"%s","host":"%s"}' "$(escape "$text")" "$(escape "$alert_name")" "$(escape "$host")")"
   if ! curl -fsS -m 10 -H 'content-type: application/json' --data "$body" "$ALERT_WEBHOOK_URL" >/dev/null; then
     printf 'notify: webhook did not accept the alert\n' >&2
     exit 1
@@ -52,9 +57,9 @@ if [[ -n "${ALERT_WEBHOOK_URL:-}" ]]; then
 fi
 
 if [[ -n "${ALERT_EMAIL:-}" && -n "${RESEND_API_KEY:-}" && -n "${RESEND_FROM:-}" ]]; then
-  body="$(printf '{"from":"%s","to":["%s"],"subject":"forma %s: %s","text":"%s"}' \
-    "$(escape "$RESEND_FROM")" "$(escape "$ALERT_EMAIL")" "$(escape "$host")" \
-    "$(escape "${text:0:80}")" "$(escape "$text")")"
+  body="$(printf '{"from":"%s","to":["%s"],"subject":"%s %s: %s","text":"%s"}' \
+    "$(escape "$RESEND_FROM")" "$(escape "$ALERT_EMAIL")" "$(escape "$alert_name")" \
+    "$(escape "$host")" "$(escape "${text:0:80}")" "$(escape "$text")")"
   if ! curl -fsS -m 15 \
     -H "authorization: Bearer $RESEND_API_KEY" \
     -H 'content-type: application/json' \
