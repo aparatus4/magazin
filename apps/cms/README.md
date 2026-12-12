@@ -22,13 +22,22 @@ The CMS runs at `http://localhost:3001`; the admin is at `/admin`.
 loads the config, so a build must not be validated as a deployment. A build
 therefore accepts what `CMS_ALLOW_INSECURE_ENV=1` accepts — a placeholder secret
 and a loopback HTTP origin — and prints one warning per relaxed value. A
-production server has no `NEXT_PHASE` and stays strict: it refuses the same
-environment, naming the variables, so a misconfigured deployment fails closed at
-boot rather than at the first publish.
+production server has no `NEXT_PHASE` and stays strict, so a misconfigured
+deployment fails closed on its first Payload request: `/admin` and every
+`/api/*` route answer 500 `CmsEnvValidationError` naming the variables. Note
+that `/` still answers 200 — it is a static shell that never loads the Payload
+config — so a healthcheck pointed at `/` calls a broken CMS healthy.
 
 Structural mistakes still fail a build: a missing value, a malformed URL, and a
 secret shorter than 32 characters. `CMS_ALLOW_INSECURE_ENV=1` remains the
-explicit override for a non-deployment start.
+explicit override for a non-deployment start, and it warns rather than passing a
+value silently.
+
+`pnpm --filter @forma/cms verify:env` is the deployment gate: the same strict
+parse a production server performs, exiting 1 with the offending variables named.
+Run it where the CMS is released, not in CI (a CI build has no deployment
+configuration). It reads `.env` when one is present and the process environment
+otherwise.
 
 ## Commands
 

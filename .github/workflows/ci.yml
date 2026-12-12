@@ -18,12 +18,13 @@ env:
   NEXT_TELEMETRY_DISABLED: "1"
   MEDUSA_TELEMETRY_DISABLED: "1"
   # Dummy build-time values only. Never add real secrets to this workflow.
+  # The CMS build accepts them because a build is not a deployment (D-88); its
+  # deployment gate is `pnpm --filter @forma/cms verify:env`, run where the CMS
+  # would be released.
   DATABASE_URL: postgres://ci:ci@127.0.0.1:5432/forma_ci
   PAYLOAD_SECRET: ci-only-secret-ci-only-secret-000000
   CMS_PUBLIC_URL: http://localhost:3001
   NEXT_PUBLIC_CMS_URL: http://localhost:3001
-  # CI-build only: permits dummy values. Never set this in deployment.
-  CMS_ALLOW_INSECURE_ENV: "1"
 
 jobs:
   verify:
@@ -76,10 +77,11 @@ jobs:
         # so `next build` throws MissingMedusaConfigError without a live, seeded
         # API. It is built where that API exists — `forma deploy` starts Medusa
         # and waits for health first (deploy/bin/forma). Everything else is
-        # hermetic against the dummy env above, the CMS included (which is why
-        # CMS_ALLOW_INSECURE_ENV is set there: the secret gate warns instead of
-        # failing on a build-only value). `pnpm typecheck` below still covers the
-        # storefront's types, so this excludes the build, not the package.
+        # hermetic against the dummy env above, the CMS included: a build is not
+        # a deployment, so it accepts those values on a warning (D-88) and this
+        # step is what proves that derivation still works. `pnpm typecheck`
+        # below still covers the storefront's types, so this excludes the build,
+        # not the package.
         run: |
           pnpm --filter @forma/contracts build
           pnpm --filter @forma/private-media-worker build

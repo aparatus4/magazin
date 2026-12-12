@@ -10,6 +10,7 @@
     "dev": "cross-env NODE_OPTIONS=--no-deprecation next dev -p 3001",
     "start": "cross-env NODE_OPTIONS=--no-deprecation next start -p 3001",
     "test": "node --test test/",
+    "verify:env": "node --env-file-if-exists=.env scripts/verify-env.mjs",
     "generate:importmap": "cross-env NODE_OPTIONS=--no-deprecation payload generate:importmap",
     "generate:types": "cross-env NODE_OPTIONS=--no-deprecation payload generate:types",
     "lint": "cross-env NODE_OPTIONS=--no-deprecation eslint .",

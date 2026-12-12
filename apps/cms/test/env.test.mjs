@@ -31,13 +31,45 @@ const issuesOf = (fn) => {
   assert.fail("expected the parse to fail")
 }
 
+/** Runs a parse while collecting the warnings it prints, so the relaxed values are pinned too. */
+const withWarnings = (fn) => {
+  const messages = []
+  const original = console.warn
+  console.warn = (...args) => messages.push(args.join(" "))
+  try {
+    return { value: fn(), messages }
+  } finally {
+    console.warn = original
+  }
+}
+
 test("a production build accepts the checkout's loopback env, secret included", () => {
-  const env = parseCmsEnv(checkoutEnv({ PAYLOAD_SECRET: "dev-placeholder-secret-not-for-deploy" }), {
-    mode: "build",
-  })
+  const { value: env, messages } = withWarnings(() =>
+    parseCmsEnv(checkoutEnv({ PAYLOAD_SECRET: "dev-placeholder-secret-not-for-deploy" }), {
+      mode: "build",
+    })
+  )
 
   assert.equal(env.CMS_PUBLIC_URL, "http://localhost:3001")
   assert.equal(env.PAYLOAD_SECRET, "dev-placeholder-secret-not-for-deploy")
+  assert.equal(messages.length, 1, "one warning per relaxed value, and nothing else")
+  assert.match(messages[0], /PAYLOAD_SECRET/)
+})
+
+test("a build names every relaxed value in a warning of its own", () => {
+  const { messages } = withWarnings(() =>
+    parseCmsEnv(
+      checkoutEnv({
+        DATABASE_URL: "postgres://replace_user:replace_me@localhost:5432/forma_cms",
+        PAYLOAD_SECRET: "dev-placeholder-secret-not-for-deploy",
+      }),
+      { mode: "build" }
+    )
+  )
+
+  assert.equal(messages.length, 2)
+  assert.match(messages.join("\n"), /DATABASE_URL/)
+  assert.match(messages.join("\n"), /PAYLOAD_SECRET/)
 })
 
 test("a production server refuses the same env, and names both variables", () => {
@@ -93,6 +125,32 @@ test("a build still refuses a malformed database URL", () => {
   )
 })
 
+test("a build still refuses a missing database URL", () => {
+  const env = checkoutEnv()
+  delete env.DATABASE_URL
+
+  const issues = issuesOf(() => parseCmsEnv(env, { mode: "build" }))
+
+  assert.deepEqual(
+    issues.map((issue) => issue.variable),
+    ["DATABASE_URL"]
+  )
+  assert.match(issues[0].reason, /required/)
+})
+
+test("a build still refuses a missing public origin", () => {
+  const env = checkoutEnv()
+  delete env.CMS_PUBLIC_URL
+
+  const issues = issuesOf(() => parseCmsEnv(env, { mode: "build" }))
+
+  assert.deepEqual(
+    issues.map((issue) => issue.variable),
+    ["CMS_PUBLIC_URL"]
+  )
+  assert.match(issues[0].reason, /required/)
+})
+
 test("a build still refuses an http origin that is not loopback", () => {
   const issues = issuesOf(() => parseCmsEnv(checkoutEnv({ CMS_PUBLIC_URL: "http://cms.forma.test" }), { mode: "build" }))
 
@@ -117,10 +175,37 @@ test("a production deployment with a real secret and an https origin parses", ()
   assert.equal(env.REVALIDATE_SECRET, "1f2e3d4c5b6a79880716253443526170")
 })
 
-test("CMS_ALLOW_INSECURE_ENV=1 still permits a non-deployment production start", () => {
-  const env = parseCmsEnv(checkoutEnv({ CMS_ALLOW_INSECURE_ENV: "1" }))
+test("assumeProduction validates a bare shell as a deployment, which NODE_ENV alone would not", () => {
+  const env = checkoutEnv({ PAYLOAD_SECRET: "dev-placeholder-secret-not-for-deploy" })
+  delete env.NODE_ENV
+
+  // A bare `node` process has no NODE_ENV, so without the switch it looks like
+  // development and every placeholder passes — the hole a deployment gate must
+  // not have. This is the case that fails if the gate's switch is dropped.
+  assert.doesNotThrow(() => parseCmsEnv(env))
+
+  const issues = issuesOf(() => parseCmsEnv(env, { mode: "runtime", assumeProduction: true }))
+
+  assert.deepEqual(
+    issues.map((issue) => issue.variable).sort(),
+    ["CMS_PUBLIC_URL", "PAYLOAD_SECRET"]
+  )
+})
+
+test("CMS_ALLOW_INSECURE_ENV=1 still permits a non-deployment production start, and says so", () => {
+  const { value: env, messages } = withWarnings(() =>
+    parseCmsEnv(
+      checkoutEnv({
+        PAYLOAD_SECRET: "dev-placeholder-secret-not-for-deploy",
+        CMS_ALLOW_INSECURE_ENV: "1",
+      })
+    )
+  )
 
   assert.equal(env.CMS_PUBLIC_URL, "http://localhost:3001")
+  assert.equal(messages.length, 1, "an explicit hatch must never accept a value silently")
+  assert.match(messages[0], /PAYLOAD_SECRET/)
+  assert.match(messages[0], /CMS_ALLOW_INSECURE_ENV=1/)
 })
 
 test("cmsEnv derives the mode from NEXT_PHASE, which is what next build sets", () => {
