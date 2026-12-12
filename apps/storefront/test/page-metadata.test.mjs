@@ -20,11 +20,12 @@ import {
 
 const siteUrl = "https://forma.example";
 
-const home = buildPageMetadata({ siteUrl, locale: "ro", path: "/" });
+const home = buildPageMetadata({ siteUrl, locale: "ro", path: "/", card: "own" });
 const product = buildPageMetadata({
   siteUrl,
   locale: "ro",
   path: "/products/halo-lamp",
+  card: "own",
 });
 
 // --- the url itself ---------------------------------------------------------
@@ -85,15 +86,41 @@ test("the shared card fields are declared and nothing else is", () => {
   assert.equal(product.openGraph.locale, "ro_RO");
 
   // D-64: a page-level openGraph replaces the layout's whole, so this block
-  // must not carry a title, description or image — Next derives those from the
-  // page's own metadata and its `opengraph-image` segment. Carrying them here
-  // is how every share card started saying the site's tagline.
+  // must not carry a title or description — Next derives those from the page's
+  // own metadata. A segment that owns a card file also leaves `images` out
+  // (`card: "own"`), because the file convention supplies the hashed URL.
   assert.deepEqual(Object.keys(product.openGraph).sort(), [
     "locale",
     "siteName",
     "type",
     "url",
   ]);
+});
+
+test("a route without a card of its own names the locale's site card", () => {
+  const shop = buildPageMetadata({ siteUrl, locale: "en", path: "/shop" });
+
+  // The 2026-12-12 crawl: leaving `images` out made 40 of 70 sitemap URLs share
+  // no image at all, because an ancestor's `opengraph-image` file does not reach
+  // a descendant that sets its own `openGraph`.
+  assert.deepEqual(shop.openGraph.images, [
+    {
+      url: "https://forma.example/en/opengraph-image",
+      alt: SITE_NAME,
+    },
+  ]);
+  assert.deepEqual(Object.keys(shop.openGraph).sort(), [
+    "images",
+    "locale",
+    "siteName",
+    "type",
+    "url",
+  ]);
+});
+
+test("a segment that owns its card opts out of the site card", () => {
+  assert.equal("images" in product.openGraph, false);
+  assert.equal("images" in home.openGraph, false);
 });
 
 test("og:locale is a territory tag in both locales", () => {
@@ -187,4 +214,46 @@ test("every generateMetadata site derives its urls through the helper", () => {
     .map(({ file }) => file);
 
   assert.deepEqual(missing, []);
+});
+
+// --- the card gate ----------------------------------------------------------
+//
+// `card: "own"` is only honest where a card file actually exists in that
+// segment (or an ancestor below `app/[locale]`); used anywhere else it would
+// switch the share card off, which is the defect the previous test section
+// exists to prevent. And a segment that ships a card file must use it, or the
+// route shares the brand card while paying for a renderer nobody reads.
+
+function filesIn(dir) {
+  return readdirSync(dir);
+}
+
+function cardFileIn(dir) {
+  return filesIn(dir).some((entry) => /^opengraph-image\.(tsx|ts|jsx|js)$/.test(entry));
+}
+
+function cardFileInTree(relativeFile) {
+  // The page's **own** segment, not an ancestor: an `opengraph-image` in a
+  // parent segment is exactly what does not reach a descendant that sets its
+  // own `openGraph` (the 40-page measurement above).
+  return cardFileIn(dirname(join(appDir, relativeFile)));
+}
+
+test("card: own is used only where a card file exists", () => {
+  const offenders = routes
+    .filter(({ source }) => /card:\s*"own"/.test(source))
+    .filter(({ file }) => !cardFileInTree(file))
+    .map(({ file }) => file);
+
+  assert.deepEqual(offenders, [], "these routes would share no image at all");
+});
+
+test("a segment that owns a card file uses it", () => {
+  const offenders = routes
+    .filter(({ file }) => /(^|\/)page\.tsx$/.test(file))
+    .filter(({ file }) => cardFileIn(dirname(join(appDir, file))))
+    .filter(({ source }) => !/card:\s*"own"/.test(source))
+    .map(({ file }) => file);
+
+  assert.deepEqual(offenders, [], "a route with its own card must pass card: \"own\"");
 });

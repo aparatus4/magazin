@@ -10,13 +10,25 @@ import type { Metadata } from "next";
  * hand-written at 27 sites and the second copy of the same path was never
  * added. Adding it by hand a 28th time would have reproduced the defect.
  *
- * What this module deliberately does *not* emit is `openGraph.title`,
- * `openGraph.description` or `openGraph.images`. A page-level `openGraph`
- * object replaces the layout's whole — Next merges metadata **shallowly** — and
- * Next already fills those three from the page's own `title`/`description` and
- * its `opengraph-image` segment. That is the arrangement D-64 settled on after
- * a layout-level title was stamped onto every product link, so the shared block
- * carries only the fields that are genuinely site-wide plus the page's own URL.
+ * What this module deliberately does *not* emit is `openGraph.title` or
+ * `openGraph.description`. A page-level `openGraph` object replaces the
+ * layout's whole — Next merges metadata **shallowly** — and Next already fills
+ * those two from the page's own `title`/`description`. That is the arrangement
+ * D-64 settled on after a layout-level title was stamped onto every product
+ * link.
+ *
+ * Images are the one field Next does **not** fill for a descendant. The
+ * `opengraph-image` file convention attaches the card of the page's *own*
+ * segment; it does not reach down from an ancestor once a page sets its own
+ * `openGraph`. The first version of this helper left `images` out on the
+ * assumption that it did, and the 2026-12-12 crawl measured the result: 40 of
+ * 70 sitemap URLs (every route without a card file — shop, category,
+ * collections, materials, reviews, about, the two index pages) served no
+ * `og:image` at all, where the layout's site-wide card had been inherited
+ * before. So the shared block now names the locale's brand card by default,
+ * and the three segments that own a card of their own (the locale layout,
+ * a product, a case study) pass `card: "own"` to leave the file convention in
+ * charge of the hashed, per-page URL.
  *
  * Pure on purpose, the same shape as `robots.ts`: the site origin is an input,
  * so `node --test` pins the output without a Next server or a parsed
@@ -82,6 +94,14 @@ export interface PageMetadataInput {
    * omits it, which is what a `noindex` route such as `/search` does.
    */
   languages?: Record<string, string> | null;
+  /**
+   * Which card the page advertises. `site` (the default) names the locale's
+   * generated brand card, so a route without a card file still shares a real
+   * image. `own` omits `images` entirely and leaves the page's own
+   * `opengraph-image` segment in charge — which is what product, case-study and
+   * the locale layout do.
+   */
+  card?: "site" | "own";
 }
 
 export interface PageMetadata {
@@ -104,6 +124,11 @@ export function buildPageMetadata(input: PageMetadataInput): PageMetadata {
         }
       : input.languages;
 
+  // The card file in the locale segment (`app/[locale]/opengraph-image.tsx`)
+  // answers on this unhashed path as well as on the hash Next appends, so it is
+  // a stable URL to name rather than a build-specific one.
+  const siteCard = absolutePageUrl(input.siteUrl, input.locale, "/opengraph-image");
+
   return {
     alternates:
       languages === null ? { canonical } : { canonical, languages },
@@ -112,6 +137,15 @@ export function buildPageMetadata(input: PageMetadataInput): PageMetadata {
       siteName: SITE_NAME,
       locale: openGraphLocale(input.locale),
       url: canonical,
+      ...(input.card === "own"
+        ? {}
+        : {
+            // URL and alt only. The card's dimensions travel with the image
+            // response (`OG_IMAGE_SIZE` in `og-text.ts`, which renders it);
+            // this module stays import-free so `node --test` can load it, and
+            // repeating 1200×630 here would be a second copy of one fact.
+            images: [{ url: siteCard, alt: SITE_NAME }],
+          }),
     },
   };
 }

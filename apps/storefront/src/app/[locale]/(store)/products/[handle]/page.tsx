@@ -31,7 +31,7 @@ export async function generateMetadata({
       title: product.meta.seo?.title ?? product.title,
       description:
         product.meta.seo?.description ?? product.subtitle ?? undefined,
-      ...pageMetadata({ locale, path: `/products/${handle}` }),
+      ...pageMetadata({ locale, path: `/products/${handle}`, card: "own" }),
     };
   } catch (error) {
     unstable_rethrow(error);

@@ -44,6 +44,9 @@ export async function generateMetadata({
       locale: safeLocale,
       path: "/",
       languages: { ro: "/ro", en: "/en", "x-default": "/ro" },
+      // This segment owns the card file, so the file supplies the image rather
+      // than the helper naming an unhashed path beside it.
+      card: "own",
     }),
   };
 }

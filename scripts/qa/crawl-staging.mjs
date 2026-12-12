@@ -20,6 +20,8 @@ const args = Object.fromEntries(
 );
 
 const BASE = (args.base ?? process.env.QA_BASE_URL ?? "https://www.3dprintstudio.ro").replace(/\/$/, "");
+/** The origin every canonical in the crawl must name — the base, not a constant. */
+const OUT_ORIGIN = new URL(BASE).origin;
 const OUT = args.out ?? path.join(process.cwd(), "docs/qa/last-crawl.json");
 const LIMIT = Number(args.limit ?? 0);
 
@@ -66,7 +68,34 @@ const robotsText = await robots.headers.get("content-type")?.includes("text")
   ? await (await fetch(`${BASE}/robots.txt`)).text()
   : "";
 if (robots.status !== 200) problems.push(`robots.txt is ${robots.status}`);
-if (robots.status === 200 && !robotsText.includes("Sitemap:")) problems.push("robots.txt has no Sitemap: line");
+
+/**
+ * The deployment's crawl policy, read from the deployment rather than assumed.
+ *
+ * Indexing is an explicit switch (`SITE_INDEXABLE`, §9.9 / `lib/seo/robots.ts`):
+ * an origin that has not been declared launchable answers `Disallow: /` and an
+ * `X-Robots-Tag: noindex` on every response, and both halves flip together at
+ * launch. A sitemap full of `noindex` URLs is therefore a contradiction only
+ * when the site claims to be crawlable — on a closed staging origin it is the
+ * policy working. What must be checked in either state is that the two signals
+ * agree and that no page is left indexable on a site that says it is closed.
+ */
+const hostProbe = await get(`${BASE}/`, true);
+const headerNoindex = (hostProbe.headers.get("x-robots-tag") ?? "")
+  .toLowerCase()
+  .includes("noindex");
+const robotsClosed = /^disallow:\s*\/\s*$/im.test(robotsText);
+const indexable = !robotsClosed && !headerNoindex;
+
+if (robotsClosed !== headerNoindex) {
+  problems.push(
+    `crawl policy disagrees with itself: robots.txt ${robotsClosed ? "closed" : "open"}, ` +
+      `x-robots-tag ${headerNoindex ? "noindex" : "absent"}`,
+  );
+}
+if (indexable && !robotsText.includes("Sitemap:")) {
+  problems.push("robots.txt has no Sitemap: line");
+}
 
 const pushProblem = (url, kind, detail = "") =>
   problems.push(`${kind}: ${url}${detail ? ` — ${detail}` : ""}`);
@@ -108,7 +137,7 @@ for (const url of toCheck) {
     if (!row.title) pushProblem(url, "missing title");
     if (!row.description) pushProblem(url, "missing meta description");
     if (!row.canonical) pushProblem(url, "missing canonical");
-    if (row.canonical && !row.canonical.startsWith("https://www.3dprintstudio.ro")) {
+    if (row.canonical && !row.canonical.startsWith(OUT_ORIGIN)) {
       pushProblem(url, "canonical host", row.canonical);
     }
     if (!hasRo || !hasEn) pushProblem(url, "hreflang pair", JSON.stringify(row.hreflangs));
@@ -119,7 +148,14 @@ for (const url of toCheck) {
     if (/localhost|127\.0\.0\.1|http:\/\/medusa|https:\/\/api\.3dprintstudio\.ro/.test(body)) {
       pushProblem(url, "private/dev host in HTML");
     }
-    if (row.noindex) pushProblem(url, "noindex kept in sitemap");
+    if (indexable) {
+      if (row.noindex) pushProblem(url, "noindex kept in sitemap");
+    } else if (!row.noindex) {
+      // The closed-site half: a page a crawler may index while the deployment
+      // says it is not launchable would leak provisional prices into a result
+      // card, which is the exact thing the switch exists to prevent.
+      pushProblem(url, "indexable page on a closed site");
+    }
 
     results.push(row);
   } catch (error) {
@@ -130,6 +166,7 @@ for (const url of toCheck) {
 const tally = {
   base: BASE,
   at: new Date().toISOString(),
+  crawlPolicy: indexable ? "open" : "closed",
   sitemapLocs: locs.length,
   uniqueLocs: unique.length,
   checked: results.length,
@@ -143,7 +180,10 @@ const tally = {
 fs.mkdirSync(path.dirname(OUT), { recursive: true });
 fs.writeFileSync(OUT, JSON.stringify(tally, null, 2));
 
-console.log(`ok: ${tally.ok}/${tally.checked} — problems: ${problems.length}`);
+console.log(
+  `ok: ${tally.ok}/${tally.checked} — problems: ${problems.length} ` +
+    `(crawl policy: ${tally.crawlPolicy})`,
+);
 for (const problem of problems.slice(0, 40)) console.log(`  ${problem}`);
 console.log(`report: ${OUT}`);
 if (problems.length) process.exitCode = 1;

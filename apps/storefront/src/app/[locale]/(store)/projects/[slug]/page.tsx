@@ -45,7 +45,7 @@ export async function generateMetadata({
     return {
       title: project.seoTitle ?? project.title,
       description: project.seoDescription ?? firstParagraph(project.brief) ?? undefined,
-      ...pageMetadata({ locale, path: `/projects/${slug}` }),
+      ...pageMetadata({ locale, path: `/projects/${slug}`, card: "own" }),
     };
   } catch (error) {
     unstable_rethrow(error);
