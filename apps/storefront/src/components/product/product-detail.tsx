@@ -4,6 +4,7 @@ import { connection } from "next/server";
 import { getTranslations } from "next-intl/server";
 import { AddToCartForm } from "@/components/cart/add-to-cart-form";
 import { RelatedProducts } from "@/components/product/related-products";
+import { FinishViewer } from "@/components/product/finish-viewer";
 import { ExploreLinks } from "@/components/site/explore-links";
 import { reportPageView } from "@/lib/analytics/page-view";
 import { materialAnchor } from "@/lib/catalog/related";
@@ -32,6 +33,7 @@ import {
   getRomaniaRegion,
 } from "@/lib/medusa/queries/catalog";
 import { getRatingSummaryForProduct } from "@/lib/medusa/queries/reviews";
+import { resolveFinishMaterials } from "@/lib/visual/finish-materials";
 
 export async function ProductDetail({
   locale,
@@ -143,6 +145,11 @@ export async function ProductDetail({
   // The funnel's product step (§9.5): the public slug only — no price, no
   // variant id, no URL.
   await reportPageView({ name: "view_item", data: { product_handle: product.handle } });
+
+  // Only finishes the material table actually knows become a study; a product
+  // whose finish names are all unfamiliar renders no viewer rather than a black
+  // vase (§9.10 VF-8).
+  const finishMaterials = resolveFinishMaterials(product.finishes);
 
   return (
     <>
@@ -353,6 +360,19 @@ export async function ProductDetail({
                 </div>
               ) : null}
             </div>
+
+            {finishMaterials.length ? (
+              <FinishViewer
+                finishes={finishMaterials}
+                labels={{
+                  label: t("finishViewerLabel"),
+                  note: t("finishViewerNote"),
+                  loading: t("finishViewerLoading"),
+                  hint: t("finishViewerHint"),
+                  canvas: t("finishViewerCanvas"),
+                }}
+              />
+            ) : null}
 
             {product.description ? (
               <div className="prose-block">

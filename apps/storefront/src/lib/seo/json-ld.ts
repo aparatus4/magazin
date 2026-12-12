@@ -9,9 +9,9 @@
 
 export type JsonLdNode = Record<string, unknown>;
 
-const BRAND_NAME = "FORMA";
+const BRAND_NAME = "3D Print Studio";
 const BRAND_DESCRIPTION =
-  "FORMA is a Brooklyn 3D-printing atelier making personalised objects, printed to order.";
+  "3D Print Studio is a Brooklyn 3D-printing atelier making personalised objects, printed to order.";
 
 /** RON minor units → schema.org price string ("755.00"). */
 export function ronPrice(minor: number): string {
@@ -19,7 +19,7 @@ export function ronPrice(minor: number): string {
 }
 
 /**
- * schema.org availability for a FORMA availability label.
+ * schema.org availability for a 3D Print Studio availability label.
  *
  * Only `ready` is a stock claim we can make: the catalogue marks a product
  * ready when it ships from stock, so `InStock` is honest. Made-to-order and

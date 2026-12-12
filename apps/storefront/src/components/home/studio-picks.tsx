@@ -64,7 +64,7 @@ export async function StudioPicks({ locale }: { locale: string }) {
             <p>{t("error")}</p>
           </div>
         ) : products.length ? (
-          <div className="product-grid">
+          <div className="product-grid product-grid--picks">
             {products.map((product) => (
               <ProductCard key={product.id} product={product} locale={locale} />
             ))}

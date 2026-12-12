@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
-import Image from "next/image";
 import { getTranslations } from "next-intl/server";
+
+import { PortraitPreview } from "@/components/portrait/portrait-preview";
 import { PageHero } from "@/components/ui/page-hero";
 import { Link } from "@/i18n/navigation";
+import { COMMISSION_OPTIONS } from "@/lib/commissions/policy";
 
 const STEPS = ["step1", "step2", "step3", "step4"] as const;
 
@@ -39,14 +41,23 @@ export default async function PortraitStudioPage() {
 
       <section className="section section--tight">
         <div className="container split">
-          <div className="split__media split__media--tall">
-            <Image
-              src="/renders/portrait-bust.jpg"
-              alt={t("imageAlt")}
-              fill
-              sizes="(max-width: 1080px) 100vw, 50vw"
-            />
-          </div>
+          <PortraitPreview
+            sizes={[...COMMISSION_OPTIONS.size]}
+            finishes={[...COMMISSION_OPTIONS.finish]}
+            labels={{
+              label: t("previewLabel"),
+              note: t("previewNote"),
+              size: t("previewSize"),
+              finish: t("previewFinish"),
+              loading: t("previewLoading"),
+              hint: t("previewHint"),
+              canvas: t("previewCanvas"),
+              finishNames: {
+                matte: t("finishMatte"),
+                satin: t("finishSatin"),
+              },
+            }}
+          />
           <div className="split__copy">
             <p className="section-label">{t("sizesLabel")}</p>
             <p className="section-copy">{t("sizes")}</p>

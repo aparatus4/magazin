@@ -104,7 +104,7 @@ export async function ogCard({
               color: INK,
             }}
           >
-            FORMA
+            3D Print Studio
           </div>
           <div
             style={{

@@ -3,7 +3,7 @@ import { getNewsletterConfig } from "@/lib/env";
 import { resendOutcome, type SubscribeOutcome } from "@/lib/newsletter/policy";
 
 /**
- * Adds one address to the Resend audience that backs the FORMA letter.
+ * Adds one address to the Resend audience that backs the 3D Print Studio letter.
  *
  * The storefront never imports the Resend SDK: a single POST keeps the bundle
  * small and the only value that leaves this process is the address itself.

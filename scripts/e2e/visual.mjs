@@ -114,12 +114,31 @@ for (const viewport of VIEWPORTS) {
         (async () => {
           await settle(page, route.path);
 
+          // WebGL is not pixel-deterministic here: the canvas paints when the
+          // portrait geometry resolves, which varies with SwiftShader timing,
+          // and an element capture of a canvas can be blank (PLAN.md §9.10
+          // VF-9). The compared surface is therefore the poster and the viewer
+          // panels: the live canvas is hidden and the poster forced visible.
+          await page.addStyleTag({
+            content: [
+              ".hero-scene, .viewer__canvas { display: none !important; }",
+              ".hero__media .hero__image.is-active { opacity: 1 !important; }",
+              // Reveals are choreography, not layout: a band caught mid-fade is
+              // a capture race, not a regression.
+              ".reveal { opacity: 1 !important; transform: none !important; transition: none !important; }",
+            ].join("\n"),
+          });
+
           // The carousel is the only timer on these pages; pausing the clock
           // freezes it. Playwright's own screenshot would then wait on a
           // requestAnimationFrame that cannot fire (the clock owns it), so the
           // capture goes through CDP directly.
           const frozen = await page.evaluate(() => Date.now());
-          await page.clock.pauseAt(new Date(frozen));
+          // A millisecond can pass between the read above and the call below,
+          // and pausing "in the past" is an error in Playwright's clock. One
+          // second ahead is still a frozen instant (and lets the reveal
+          // fallback fire, so no band is captured mid-transition).
+          await page.clock.pauseAt(new Date(frozen + 1000));
 
           // Top of the page only, capped: a 14,000 px home page is 80 MB of
           // canvas in this browser, and the footer is the least likely thing to

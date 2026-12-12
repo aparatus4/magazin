@@ -19,7 +19,7 @@ import { ogCard, OG_CONTENT_TYPE, OG_IMAGE_SIZE } from "@/lib/seo/og-card";
  * itself is where a 404 belongs.
  */
 
-export const alt = "FORMA";
+export const alt = "3D Print Studio";
 
 export const size = OG_IMAGE_SIZE;
 
@@ -52,7 +52,7 @@ export default async function Image({
   }
 
   return ogCard({
-    eyebrow: product.categoryName ?? "FORMA",
+    eyebrow: product.categoryName ?? "3D Print Studio",
     title: product.title,
     footnote: product.subtitle ?? footer("blurb"),
   });

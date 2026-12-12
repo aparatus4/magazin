@@ -25,7 +25,14 @@ export interface NavCategory {
   name: string;
   /** Live product count for this discipline. */
   count: number;
+  /** Subcategories with their own reachable page. */
   children: NavSubcategory[];
+  /**
+   * Every subcategory Medusa holds, reachable or not. Display-only: the concept
+   * showed the full taxonomy in the mega menu and on the category cards, and a
+   * suppressed leaf is still a real name. Never render these as links.
+   */
+  displayChildren: NavSubcategory[];
 }
 
 export interface NavCategoryNode {
@@ -92,6 +99,13 @@ export function buildNavTree(
           name: displayName(child),
           href: `/shop/${category.handle}/${child.handle}`,
         })),
+      displayChildren: (childrenByParent.get(category.id) ?? [])
+        .sort(byRankThenName)
+        .map((child) => ({
+          handle: child.handle,
+          name: displayName(child),
+          href: `/shop/${category.handle}/${child.handle}`,
+        })),
     }));
 }
 
@@ -108,5 +122,6 @@ export function fallbackNavCategories(
     name: handle,
     count: 0,
     children: [],
+    displayChildren: [],
   }));
 }

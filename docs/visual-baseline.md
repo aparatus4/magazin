@@ -57,3 +57,30 @@ Git. The script uses Chrome or Edge through `scripts/browser-path.mjs`; set
   `$189`). Those are not design requirements and must not be ported as facts.
 - CGI renders are launch placeholders. Real studio, people, and product
   photography is required before public launch.
+
+
+## Since Phase 6B (2026-12-11)
+
+The visual layer is no longer "compare against the concept and hope". These
+surfaces now exist and are part of the comparison:
+
+- **Hero** — three WebGL object studies over their posters, a floating chip, a
+  glass spec card and the aurora. The canvas is decorative; the poster beneath it
+  is the image the visual suite compares.
+- **Ten tinted discipline cards** — icon chip, live count, tagline, pill slots;
+  the two featured cells carry imagery.
+- **Proof bands** — a three-tile materials rail and the review seal.
+- **Mega menu** — the concept's two panes: discipline rail + detail pane.
+- **Portrait and finish studies** — procedural bust (sizes 18/24/32, matte or
+  satin) and the vase finish viewer.
+
+Two capture rules were added to `scripts/e2e/visual.mjs` because of this layer:
+
+1. The live canvas is hidden and the poster forced visible — a WebGL surface
+   paints when its geometry resolves, and an element capture of a canvas can be
+   blank (SwiftShader), so the compared surface is the poster.
+2. `.reveal` wrappers are forced visible — a band caught mid-fade is a capture
+   race, not a regression.
+
+A baseline that fails after an intended change is still re-recorded deliberately
+with `pnpm test:visual -- --update`, and a re-run must read 0.00x %.

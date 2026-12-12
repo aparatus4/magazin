@@ -29,10 +29,10 @@ const COLLECTOR_TIMEOUT_MS = 2_000;
  * The agent presented when the request has no browser agent of its own.
  *
  * Umami answers `200 {"beep":"boop"}` and drops the event when its bot list
- * matches the agent (`isbot` flags "FORMA …"), so this is browser-shaped on
+ * matches the agent (`isbot` flags "3D Print Studio …"), so this is browser-shaped on
  * purpose. The beacon route passes the visitor's real agent instead.
  */
-export const FALLBACK_ANALYTICS_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) FORMA/1.0";
+export const FALLBACK_ANALYTICS_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) 3D Print Studio/1.0";
 
 export type AnalyticsSendResult = "sent" | "disabled" | "refused" | "failed";
 

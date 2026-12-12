@@ -13,7 +13,7 @@ import { ogCard, OG_CONTENT_TYPE, OG_IMAGE_SIZE } from "@/lib/seo/og-card";
  * site.
  */
 
-export const alt = "FORMA";
+export const alt = "3D Print Studio";
 
 export const size = OG_IMAGE_SIZE;
 

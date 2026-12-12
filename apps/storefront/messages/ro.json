@@ -1,6 +1,6 @@
 {
   "Metadata": {
-    "title": "FORMA — obiecte printate în atelier",
+    "title": "3D Print Studio — obiecte printate în atelier",
     "description": "Portrete sculptate din fotografii, obiecte de colecție și printare 3D la comandă. Proiectate, imprimate și finisate manual în atelier."
   },
   "Announcement": {
@@ -27,10 +27,13 @@
     "collections": "Selecții",
     "explore": "Vezi {name}",
     "menu": "Meniu",
-    "moreNavigation": "Alte pagini"
+    "moreNavigation": "Alte pagini",
+    "railLabel": "Tot ce facem",
+    "railNote": "10 discipline · un studio",
+    "featuredLabel": "Recomandat"
   },
   "Header": {
-    "home": "FORMA — acasă",
+    "home": "3D Print Studio — acasă",
     "search": "Caută",
     "account": "Cont",
     "cart": "Coș",
@@ -40,7 +43,7 @@
   },
   "Footer": {
     "blurb": "Atelier de printare 3D. Obiecte proiectate, imprimate și finisate manual.",
-    "home": "FORMA — acasă",
+    "home": "3D Print Studio — acasă",
     "shop": "Magazin",
     "studio": "Atelier",
     "support": "Informații",
@@ -51,7 +54,7 @@
     "materials": "Materiale",
     "reviews": "Recenzii",
     "about": "Despre atelier",
-    "legal": "© FORMA · Toate prețurile includ TVA.",
+    "legal": "© 3D Print Studio · Toate prețurile includ TVA.",
     "market": "România · RON",
     "backToTop": "Înapoi sus",
     "analyticsTitle": "Analiză",
@@ -93,13 +96,13 @@
     "priceOnRequest": "Preț la cerere",
     "provisional": "Date provizorii",
     "view": "Vezi produsul",
-    "imageAlt": "{title} — obiect imprimat 3D de FORMA"
+    "imageAlt": "{title} — obiect imprimat 3D de 3D Print Studio"
   },
   "Home": {
     "Hero": {
       "eyebrow1": "Studioul de portrete",
-      "title1": "Un portret pe care îl poți <em>ține</em> în mână.",
-      "copy1": "Trimite trei până la cinci fotografii. Sculptăm digital, rafinăm împreună și imprimăm în straturi fine, apoi finisăm fiecare suprafață manual.",
+      "title1": "Un portret pe care îl poți <em>ține</em>.",
+      "copy1": "Trimite trei până la cinci fotografii. Sculptăm digital, rafinăm împreună, apoi imprimăm în straturi fine și finisăm fiecare suprafață manual.",
       "cta1": "Începe un portret",
       "eyebrow2": "Colecția",
       "title2": "Obiecte gândite să <em>rămână</em>.",
@@ -118,7 +121,36 @@
       "carouselLabel": "Selecție din atelier",
       "imageAlt1": "Bust de portret imprimat 3D, finisat manual",
       "imageAlt2": "Vază Mobius imprimată 3D, așezată pe o suprafață deschisă",
-      "imageAlt3": "Model arhitectural imprimat 3D"
+      "imageAlt3": "Model arhitectural imprimat 3D",
+      "sceneLoading": "Se modelează…",
+      "meta1": "Sculptat după fotografiile tale",
+      "meta2": "Imprimat în studio",
+      "meta3": "STL · OBJ · 3MF",
+      "chip1": "Fotografie → sculptură",
+      "chip2": "Gata de livrare sau la comandă",
+      "chip3": "Birou de print · deschis",
+      "dragHint": "Trage pentru a explora",
+      "finishesLabel": "Studii de finisaj",
+      "specTag1": "Piesa semnătură",
+      "specTag2": "Colecția studioului",
+      "specTag3": "Birou de print",
+      "specTitle1": "Portretul",
+      "specTitle2": "Obiecte de studio",
+      "specTitle3": "Fișierul tău, finisat",
+      "specDetail1": "18 · 24 · 32 cm",
+      "specDetail2": "Ediții mici",
+      "specDetail3": "FDM · rășină · nylon",
+      "specFoot1": "Mat · satinat",
+      "specFoot2": "Vezi colecția",
+      "specFoot3": "Geometria e verificată întâi",
+      "secondary1": "Vezi cum funcționează",
+      "secondary2": "Explorează toate obiectele",
+      "secondary3": "Încarcă fișierul",
+      "metaNote": "Livrare în toată România · TVA inclus",
+      "sideNote": "Studiu de obiect · 3D Print Studio",
+      "footerBadge": "Proiectat, imprimat și finisat în studio",
+      "footerNote": "Livrare în toată România. Prețurile includ TVA.",
+      "scrollCue": "Derulează"
     },
     "Trust": {
       "madeTitle": "Printat în atelier",
@@ -141,7 +173,20 @@
       "fact3Label": "Ofertă",
       "fact3": "Preț la cerere",
       "cta": "Vezi procesul",
-      "imageAlt": "Bust de portret finisat manual"
+      "imageAlt": "Bust de portret finisat manual",
+      "point1": "O rundă de rafinări inclusă",
+      "point2": "Sculptat de artist după fotografiile tale",
+      "point3": "Imprimat în straturi fine, finisat manual",
+      "ctaProcess": "Cum funcționează",
+      "priceLine": "Dimensiuni 18 · 24 · 32 cm · Livrare în toată România",
+      "chipTop": "Fotografie → lut digital → print",
+      "chipBottom": "Straturi fine · finisat manual",
+      "tagEyebrow": "Portretul",
+      "tagNote": "La comandă",
+      "finishLabel": "Finisaj",
+      "processLabel": "De la fotografie la obiect de familie",
+      "processTitle": "Patru pași liniștiți, <em>făcuți în jurul tău.</em>",
+      "processNote": "Fiecare portret este făcut de un singur artist, un singur printer și o singură pereche de mâini — de la prima fotografie la inspecția finală."
     },
     "Picks": {
       "label": "Selecție de atelier",
@@ -157,7 +202,22 @@
       "copy": "De la obiecte de casă la prototipuri tehnice. Fiecare categorie are propria pagină în magazin.",
       "cta": "Explorează magazinul",
       "empty": "Categoriile nu sunt disponibile momentan.",
-      "error": "Categoriile nu pot fi încărcate acum."
+      "error": "Categoriile nu pot fi încărcate acum.",
+      "count": "{count, plural, =0 {Niciun obiect încă} one {Un obiect} other {# obiecte}}",
+      "taglines": {
+        "personalised": "Portrete, amintiri și cadouri cu suflet.",
+        "home": "Obiecte care își merită locul.",
+        "art": "Ediții mici. Prezență durabilă.",
+        "jewellery": "Purtabile, personale, precise.",
+        "tech": "Echipament mai bun, făcut pentru tine.",
+        "toys": "Joc, făcut cu finețe.",
+        "food": "Ocazii, făcute pipăibile.",
+        "prototypes": "De la schiță la piesă funcțională.",
+        "health": "Modele care lămuresc.",
+        "automotive": "Piesa care nu mai există."
+      },
+      "featured": "Recomandat",
+      "more": "+{count}"
     },
     "Custom": {
       "label": "Printare la comandă",
@@ -167,7 +227,8 @@
       "point2": "Rășină, filament și nylon",
       "point3": "Ofertă după analiza fișierului",
       "cta": "Cere o ofertă",
-      "imageAlt": "Model arhitectural imprimat 3D"
+      "imageAlt": "Model arhitectural imprimat 3D",
+      "servicesTitle": "Un studio întreg, <em>în spatele fiecărui obiect.</em>"
     },
     "Projects": {
       "label": "Proiecte",
@@ -185,10 +246,14 @@
       "reviewsLabel": "Recenzii",
       "reviewsTitle": "Verificate, nu <em>inventate</em>.",
       "reviewsCopy": "Recenziile apar doar după o comandă confirmată. Până atunci, această bandă rămâne goală.",
-      "reviewsCta": "Despre recenzii"
+      "reviewsCta": "Despre recenzii",
+      "railLabel": "Materialele cu care imprimăm",
+      "railCta": "Toate materialele",
+      "reviewsNote": "Un review apare doar după o comandă livrată.",
+      "reviewsSeal": "Comenzi verificate"
     },
     "Newsletter": {
-      "label": "Scrisoarea FORMA",
+      "label": "Scrisoarea 3D Print Studio",
       "title": "Obiecte noi, <em>anunțate discret</em>.",
       "copy": "Note rare din atelier: ediții noi, lucrări în pregătire și ce învățăm pe parcurs. O dată pe lună, niciodată mai des.",
       "emailLabel": "Adresa de email",
@@ -207,13 +272,117 @@
         "unavailable": "Înscrierea nu este disponibilă momentan.",
         "generic": "Nu am putut salva adresa acum. Încearcă din nou."
       }
+    },
+    "Collection": {
+      "label": "Colecția",
+      "title": "Deja făcute. Sau făcute <em>în întregime ale tale.</em>",
+      "copy": "O selecție mică, schimbată lunar, de obiecte din studio — unele gata de livrare azi, altele la comandă. Toate finisate manual.",
+      "note": "Obiecte noi în fiecare lună",
+      "tabsLabel": "Disponibilitate",
+      "tabAll": "Tot",
+      "tabReady": "Gata de livrare",
+      "tabOrder": "La comandă",
+      "tabCustom": "Făcute pentru tine",
+      "sortLabel": "Sortează obiectele",
+      "sortStudio": "Ordinea studioului",
+      "sortAsc": "Preț, crescător",
+      "sortDesc": "Preț, descrescător",
+      "chipsLabel": "Filtrează după categorie",
+      "allObjects": "Toate obiectele",
+      "clear": "Șterge filtrul",
+      "countAll": "din {total} obiecte",
+      "countCategory": "obiecte în {category}",
+      "emptyTitle": "Nimic pe raft — încă.",
+      "emptyCopy": "Această parte a colecției se face la comandă. Spune-ne ce ai în minte și îl facem pentru tine.",
+      "emptyCta": "Începe un proiect",
+      "emptyReset": "Vezi tot",
+      "ctaEyebrow": "Biroul de print",
+      "ctaTitle": "Ideea ta, <em>următoarea.</em>",
+      "ctaCopy": "Un fișier, o schiță sau un gând pe jumătate format. Verificăm geometria și revenim cu un preț.",
+      "ctaLink": "Începe un proiect",
+      "view": "Vezi {title}",
+      "viewAction": "Vezi obiectul",
+      "provisional": "Preț provizoriu",
+      "from": "de la",
+      "onRequest": "Preț la cerere",
+      "error": "Colecția nu a putut fi încărcată acum.",
+      "empty": "Colecția este goală acum."
+    },
+    "CustomBand": {
+      "label": "Birou de print · STL / OBJ / STEP / 3MF",
+      "point1": "Geometria e verificată înainte de print",
+      "point2": "Rășină, filament și nylon",
+      "point3": "Review de inginer la fiecare comandă",
+      "uploadTitle": "Trimite un fișier, începe o ofertă",
+      "uploadNote": "STL, OBJ, STEP, 3MF · până la 20 MB",
+      "cta": "Începe un proiect",
+      "secure": "Fișierele rămân private",
+      "stageLabel": "Studiu de obiect",
+      "stageSpec": "FDM · 0,12 mm",
+      "stageCanvas": "Studiu 3D al unui printer, capul în mișcare",
+      "layerLabel": "Înălțime strat",
+      "materialLabel": "Material",
+      "processLabel": "Proces",
+      "stageNote": "Studiu de obiect · mașina studioului",
+      "engineerNote": "Fiecare fișier este verificat de un inginer înainte să ajungă la mașină.",
+      "servicesLabel": "Mai mult decât un printer",
+      "services": {
+        "design": {
+          "title": "Review de design",
+          "copy": "O a doua pereche de ochi pe geometrie înainte de print."
+        },
+        "batch": {
+          "title": "Serii mici",
+          "copy": "De la un obiect la o serie scurtă, verificată bucată cu bucată."
+        },
+        "finish": {
+          "title": "Finisaj manual",
+          "copy": "Șlefuit, sigilat și inspectat înainte de livrare."
+        }
+      }
+    },
+    "Materials": {
+      "label": "Materiale și finisaje",
+      "title": "Un obiect. <em>Șase feluri de a-l simți.</em>",
+      "copy": "Culoarea e pigment, nu vopsea. Finisajul e muncă manuală, nu un strat. Alege un material și obiectul își schimbă caracterul — de la mineral mat la crom oglindă.",
+      "livePill": "Previzualizare live",
+      "captionEyebrow": "Studiu de finisaj · vaza Möbius",
+      "loading": "Se încarcă finisajul…",
+      "hint": "Trage pentru a roti",
+      "canvas": "Vază rotativă în finisajul ales",
+      "chooseLabel": "Alege un finisaj",
+      "cta": "Vezi materialele",
+      "note": "Studiile de finisaj sunt orientative; obiectul imprimat poate varia ușor.",
+      "specSurface": "Suprafață",
+      "specRoughness": "Rugozitate",
+      "specCharacter": "Caracter",
+      "surfaceReflective": "Reflectant",
+      "surfaceSoft": "Mat la atingere",
+      "characterReflective": "Reflectant",
+      "characterSoft": "Mat la atingere",
+      "notes": {
+        "porcelain": "Alb cald · satinat",
+        "sandstone": "Mineral · mat",
+        "obsidian": "Cărbune închis · luciu redus",
+        "sage": "Verde stins · satinat",
+        "terracotta": "Argilă caldă · mat",
+        "chrome": "Metal polisat · oglindă"
+      },
+      "descriptions": {
+        "porcelain": "Un alb cald, opac, cu o senzație satinată. Cel mai folosit finisaj al studioului.",
+        "sandstone": "Mineral, mat și ușor tactil — ca creta tăiată. Se încălzește la atingere.",
+        "obsidian": "Un cărbune profund, cu luciu redus. Discret și arhitectural.",
+        "sage": "Un verde stins, cu suprafață satinată — calm lângă lemn și in.",
+        "terracotta": "Un ton de argilă caldă, mat. Pământesc fără să fie rustic.",
+        "chrome": "Polisat și lăcuit până aproape de oglindă. Pentru obiecte care prind lumina."
+      }
     }
   },
   "Shop": {
     "label": "Magazin",
     "title": "Toate <em>obiectele</em>.",
     "copy": "Colecția completă, cu disponibilitate și termene reale din atelier.",
-    "metaDescription": "Colecția FORMA: obiecte imprimate 3D, gata de livrare sau făcute la comandă, cu prețuri în RON și TVA inclus.",
+    "metaDescription": "Colecția 3D Print Studio: obiecte imprimate 3D, gata de livrare sau făcute la comandă, cu prețuri în RON și TVA inclus.",
     "searchLabel": "Caută în magazin",
     "searchPlaceholder": "Nume sau cuvânt cheie",
     "searchCta": "Caută",
@@ -246,7 +415,7 @@
     "label": "Căutare",
     "title": "Caută în <em>atelier</em>.",
     "copy": "Un nume, un material, un obiect. Căutarea acoperă tot catalogul, cu disponibilitate și prețuri reale.",
-    "metaDescription": "Caută în catalogul FORMA după nume sau cuvânt cheie: obiecte imprimate 3D, gata de livrare sau făcute la comandă.",
+    "metaDescription": "Caută în catalogul 3D Print Studio după nume sau cuvânt cheie: obiecte imprimate 3D, gata de livrare sau făcute la comandă.",
     "resultsTitle": "Căutare: {query}",
     "searchLabel": "Caută în catalog",
     "searchPlaceholder": "Nume sau cuvânt cheie",
@@ -272,7 +441,7 @@
     "label": "Colecții",
     "title": "Selecții <em>curate</em>.",
     "copy": "Grupări editoriale din catalog, fiecare cu produse reale. Disponibilitatea și termenele vin din stoc, nu din etichete.",
-    "metaDescription": "Colecțiile FORMA: selecții editoriale din catalogul de obiecte imprimate 3D, cu disponibilitate reală și prețuri în RON.",
+    "metaDescription": "Colecțiile 3D Print Studio: selecții editoriale din catalogul de obiecte imprimate 3D, cu disponibilitate reală și prețuri în RON.",
     "empty": "Nicio colecție nu este publicată încă.",
     "emptyProducts": "Această colecție nu are încă produse publicate.",
     "error": "Colecția nu poate fi încărcată acum.",
@@ -307,13 +476,19 @@
     "variantLabel": "Alege varianta",
     "variantUnavailable": "Indisponibil online",
     "reviewsStars": "{rating} din 5 stele",
-    "reviewsLink": "{count, plural, one {O recenzie verificată} few {# recenzii verificate} other {# recenzii verificate}}"
+    "reviewsLink": "{count, plural, one {O recenzie verificată} few {# recenzii verificate} other {# recenzii verificate}}",
+    "finishViewerLabel": "Studiu de finisaj",
+    "finishViewerNote": "Studiu orientativ al finisajului; obiectul imprimat poate diferi ușor.",
+    "finishViewerLoading": "Se încarcă finisajul…",
+    "unavailableFinish": "Fără studiu de finisaj pentru acest obiect",
+    "finishViewerHint": "Trage pentru a roti",
+    "finishViewerCanvas": "Studiu 3D rotativ al obiectului în finisajul ales"
   },
   "PortraitPage": {
     "label": "Studioul de portrete",
     "title": "Un portret care <em>rămâne</em>.",
     "intro": "Cel mai personal obiect pe care îl facem. Transformăm trei până la cinci fotografii într-o sculptură digitală, o rafinăm împreună cu tine și o imprimăm în straturi fine.",
-    "metaDescription": "Portrete sculptate din fotografii, imprimate 3D în rășină și finisate manual în atelierul FORMA.",
+    "metaDescription": "Portrete sculptate din fotografii, imprimate 3D în rășină și finisate manual în atelierul 3D Print Studio.",
     "processLabel": "Procesul",
     "step1Title": "Fotografii",
     "step1Copy": "Primești un ghid simplu pentru unghiuri și lumină.",
@@ -356,7 +531,16 @@
     "galleryCustomerAltAnonymous": "Comandă de portret, arătată anonim",
     "galleryAnonymousName": "O comandă de portret",
     "galleryCustomerNote": "Arătată cu acordul proprietarului",
-    "backToStudio": "Înapoi la studio"
+    "backToStudio": "Înapoi la studio",
+    "previewLabel": "Studiu de finisaj și dimensiune",
+    "previewNote": "Studiu de formă, nu o asemănare: bustul final este sculptat de artist după fotografiile tale.",
+    "previewLoading": "Se încarcă studiul…",
+    "previewSize": "Dimensiune",
+    "previewFinish": "Finisaj",
+    "finishMatte": "Mat",
+    "finishSatin": "Satinat",
+    "previewHint": "Trage pentru a roti",
+    "previewCanvas": "Studiu 3D rotativ al bustului"
   },
   "CustomPage": {
     "label": "Printare la comandă",
@@ -435,7 +619,7 @@
     "label": "Proiecte",
     "title": "Lucrări din <em>atelier</em>.",
     "intro": "Studii de caz și proiecte finalizate, publicate cu acordul clienților.",
-    "metaDescription": "Proiecte și studii de caz FORMA, publicate după finalizare și cu acordul clienților.",
+    "metaDescription": "Proiecte și studii de caz 3D Print Studio, publicate după finalizare și cu acordul clienților.",
     "emptyTitle": "Poveștile sunt în pregătire.",
     "emptyCopy": "Publicăm primele studii de caz după lansare, cu detalii despre proces, materiale și rezultat.",
     "cta": "Vezi colecția"
@@ -467,7 +651,7 @@
     "label": "Materiale",
     "title": "Materialul decide <em>obiectul</em>.",
     "intro": "Alegem materialul în funcție de destinație, nu de modă. Fiecare are limite și avantaje pe care ți le explicăm înainte de comandă.",
-    "metaDescription": "Materialele FORMA: rășină, filament și nylon, alese în funcție de destinația obiectului.",
+    "metaDescription": "Materialele 3D Print Studio: rășină, filament și nylon, alese în funcție de destinația obiectului.",
     "resinTitle": "Rășină",
     "resinCopy": "Detalii fine și suprafețe netede pentru portrete, bijuterii și machete.",
     "filamentTitle": "Filament",
@@ -493,7 +677,7 @@
     "label": "Recenzii",
     "title": "Verificate, nu <em>inventate</em>.",
     "intro": "Recenziile apar doar după o comandă confirmată și sunt legate de produsul cumpărat.",
-    "metaDescription": "Recenzii verificate FORMA, publicate după comenzi confirmate. Fără evaluări inventate.",
+    "metaDescription": "Recenzii verificate 3D Print Studio, publicate după comenzi confirmate. Fără evaluări inventate.",
     "emptyTitle": "Încă nu există recenzii publicate.",
     "emptyCopy": "După primele comenzi, recenziile verificate vor apărea aici. Nu afișăm evaluări sau numărători inventate.",
     "cta": "Vezi obiectele",
@@ -548,8 +732,8 @@
   "AboutPage": {
     "label": "Atelier",
     "title": "Obiecte cu <em>intenție</em>.",
-    "intro": "FORMA este un atelier de printare 3D. Proiectăm, imprimăm și finisăm obiecte în serii mici, cu accent pe geometrie, material și finisaj.",
-    "metaDescription": "FORMA este un atelier de printare 3D: obiecte proiectate, imprimate și finisate manual în serii mici.",
+    "intro": "3D Print Studio este un atelier de printare 3D. Proiectăm, imprimăm și finisăm obiecte în serii mici, cu accent pe geometrie, material și finisaj.",
+    "metaDescription": "3D Print Studio este un atelier de printare 3D: obiecte proiectate, imprimate și finisate manual în serii mici.",
     "valuesLabel": "Cum lucrăm",
     "value1Title": "Un obiect, un motiv",
     "value1Copy": "Nu imprimăm doar pentru că putem. Fiecare piesă are o funcție sau o poveste.",
@@ -647,7 +831,7 @@
     "payNow": "Plătește acum",
     "payingNow": "Se procesează…",
     "loadingPayment": "Se încarcă plata securizată…",
-    "securePayment": "Datele cardului ajung direct la Stripe. FORMA nu le vede.",
+    "securePayment": "Datele cardului ajung direct la Stripe. 3D Print Studio nu le vede.",
     "confirmedLabel": "Comandă confirmată",
     "confirmedTitle": "Mulțumim. Obiectul este <em>al tău</em>.",
     "confirmedCopy": "Am primit comanda și îți trimitem pe email confirmarea cu pașii următori.",
@@ -738,7 +922,7 @@
   },
   "CommissionForm": {
     "label": "Începe un portret",
-    "metaTitle": "Începe un portret · FORMA",
+    "metaTitle": "Începe un portret · 3D Print Studio",
     "metaDescription": "Trimite detaliile și fotografiile pentru un portret sculptat în atelier.",
     "title": "Să începem portretul.",
     "intro": "Câteva alegeri și trei până la cinci fotografii. După confirmare, un sculptor din atelier preia lucrarea.",

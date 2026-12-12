@@ -1,50 +1,65 @@
-import { ArrowUpRight } from "lucide-react";
+import { ArrowRight, ArrowUpRight } from "lucide-react";
+import Image from "next/image";
 import { connection } from "next/server";
 import { getTranslations } from "next-intl/server";
-import { Link } from "@/i18n/navigation";
-import { listTopLevelCategories } from "@/lib/medusa/queries/catalog";
+import type { CSSProperties } from "react";
 
+import { Reveal } from "@/components/motion/reveal";
+import { Link } from "@/i18n/navigation";
+import { getNavCategories } from "@/lib/medusa/queries/nav";
+import { disciplineVisual, isFeaturedDiscipline } from "@/lib/visual/discipline-visuals";
+
+/**
+ * The ten disciplines, ported from `legacy/src/components/CategoryGrid.tsx`:
+ * same mark-up, same `category-card` class names, same stylesheet (the
+ * categories block of `legacy/src/styles/sections.css`, appended verbatim to
+ * `globals.css`).
+ *
+ * The only differences are the data and the link model. The concept's cards
+ * were buttons that opened a client-side collection; these are real routes, so
+ * the card carries a stretched link and the subcategory pills sit above it as
+ * genuine links — but they render as the concept's spans, and the count is the
+ * live catalogue count rather than "24+ pieces".
+ */
 export async function DisciplineIndex() {
   const t = await getTranslations("Home.Disciplines");
   const tCategories = await getTranslations("Categories");
+  const tNav = await getTranslations("Nav");
 
   await connection();
 
-  let categories: Array<{ handle: string; name: string }> = [];
+  let categories: Awaited<ReturnType<typeof getNavCategories>> = [];
   let failed = false;
 
   try {
-    const result = await listTopLevelCategories();
-    categories = result.map((category) => ({
-      handle: category.handle,
-      name: tCategories.has(category.handle)
-        ? tCategories(category.handle)
-        : category.name,
-    }));
+    categories = await getNavCategories();
   } catch (cause) {
-    console.error("[storefront] Failed to load categories.", cause);
+    console.error("[storefront] Failed to load the discipline index.", cause);
     failed = true;
   }
 
+  const label = (handle: string, fallback: string) =>
+    tCategories.has(handle) ? tCategories(handle) : fallback;
+
   return (
-    <section className="section section--tight" aria-labelledby="disciplines-title">
+    <section className="section categories" id="categories" aria-labelledby="disciplines-title">
       <div className="container">
         <div className="section-intro">
-          <div>
+          <Reveal>
             <p className="section-label">{t("label")}</p>
             <h2 className="section-title" id="disciplines-title">
               {t.rich("title", {
                 em: (chunks) => <em className="serif">{chunks}</em>,
               })}
             </h2>
-          </div>
-          <div className="section-intro__aside">
+          </Reveal>
+          <Reveal className="section-intro__aside" delay={100}>
             <p className="section-copy">{t("copy")}</p>
-            <Link className="link-arrow section-intro__link" href="/shop">
+            <Link className="link-arrow categories__all" href="/shop">
               {t("cta")}
-              <ArrowUpRight size={13} strokeWidth={1.7} />
+              <ArrowUpRight size={15} strokeWidth={1.7} aria-hidden="true" />
             </Link>
-          </div>
+          </Reveal>
         </div>
 
         {failed ? (
@@ -52,22 +67,86 @@ export async function DisciplineIndex() {
             <p>{t("error")}</p>
           </div>
         ) : categories.length ? (
-          <div className="discipline-index">
-            {categories.map((category) => (
-              <Link
-                key={category.handle}
-                className="discipline-item"
-                href={`/shop/${category.handle}`}
-              >
-                <span className="discipline-item__name">{category.name}</span>
-                <ArrowUpRight
-                  className="discipline-item__arrow"
-                  size={16}
-                  strokeWidth={1.6}
-                  aria-hidden="true"
-                />
-              </Link>
-            ))}
+          <div className="category-grid">
+            {categories.map((category, index) => {
+              const visual = disciplineVisual(category.handle);
+              const Icon = visual.icon;
+              const featured = isFeaturedDiscipline(category.handle);
+              const name = label(category.handle, category.name);
+              const extra = category.children.length - 3;
+
+              return (
+                <Reveal
+                  key={category.handle}
+                  delay={(index % 4) * 60}
+                  className={`category-cell ${featured ? "category-cell--featured" : ""}`}
+                >
+                  <article
+                    className="category-card"
+                    style={{ "--category-tint": visual.tint } as CSSProperties}
+                  >
+                    <Link className="category-card__target" href={`/shop/${category.handle}`}>
+                      <span className="visually-hidden">{name}</span>
+                    </Link>
+
+                    {featured && visual.featuredImage ? (
+                      <span className="category-card__image" aria-hidden="true">
+                        <Image
+                          src={visual.featuredImage}
+                          alt=""
+                          fill
+                          sizes="(max-width: 760px) 60vw, 30vw"
+                        />
+                      </span>
+                    ) : null}
+
+                    <span className="category-card__top">
+                      <span className="category-card__icon">
+                        <Icon size={featured ? 24 : 19} strokeWidth={1.6} aria-hidden="true" />
+                      </span>
+                      <span className="category-card__count">
+                        {t("count", { count: category.count })}
+                      </span>
+                    </span>
+
+                    <span className="category-card__body">
+                      <span className="category-card__name">{name}</span>
+                      <span className="category-card__tagline">
+                        {t(`taglines.${category.handle}`)}
+                      </span>
+                      {category.children.length ? (
+                        <span className="category-card__subs">
+                          {category.children.slice(0, 3).map((child) => (
+                            <span key={child.handle}>
+                              <Link href={child.href}>{label(child.handle, child.name)}</Link>
+                            </span>
+                          ))}
+                          {extra > 0 ? (
+                            <span className="category-card__more">{t("more", { count: extra })}</span>
+                          ) : null}
+                        </span>
+                      ) : category.displayChildren.length ? (
+                        <span className="category-card__subs">
+                          {category.displayChildren.slice(0, 3).map((child) => (
+                            <span key={child.handle}>{label(child.handle, child.name)}</span>
+                          ))}
+                        </span>
+                      ) : null}
+                    </span>
+
+                    <span className="category-card__foot">
+                      <span className="category-card__cta">
+                        {tNav("explore", { name })}
+                        <ArrowRight size={13} strokeWidth={1.7} aria-hidden="true" />
+                      </span>
+                      <span className="category-card__arrow">
+                        <ArrowUpRight size={16} strokeWidth={1.6} aria-hidden="true" />
+                      </span>
+                    </span>
+                  </article>
+                </Reveal>
+              );
+            })}
           </div>
         ) : (
           <div className="empty-band">

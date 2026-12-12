@@ -13,7 +13,7 @@ import { ogCard, OG_CONTENT_TYPE, OG_IMAGE_SIZE } from "@/lib/seo/og-card";
  * way to say either.
  */
 
-export const alt = "FORMA case study";
+export const alt = "3D Print Studio case study";
 
 export const size = OG_IMAGE_SIZE;
 

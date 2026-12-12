@@ -3,7 +3,7 @@ import { getTranslations } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 import { CATEGORY_HANDLES } from "@/lib/catalog/categories";
 import { AnalyticsConsentToggle } from "../analytics/consent-toggle";
-import { BrandMark } from "./brand-mark";
+import { Wordmark } from "./wordmark";
 
 const FOOTER_CATEGORIES = CATEGORY_HANDLES.slice(0, 5);
 
@@ -17,8 +17,7 @@ export async function SiteFooter() {
         <div className="footer__top">
           <div className="footer__brand">
             <Link className="footer__logo" href="/" aria-label={t("home")}>
-              <BrandMark />
-              <span className="brand__word">forma</span>
+              <Wordmark className="wordmark wordmark--footer" />
             </Link>
             <p className="footer__blurb">{t("blurb")}</p>
             <span className="footer__market">
@@ -54,7 +53,7 @@ export async function SiteFooter() {
         </div>
 
         <div className="footer__wordmark" aria-hidden="true">
-          forma
+          <Wordmark className="wordmark wordmark--mega" />
         </div>
 
         <div className="footer__bottom">

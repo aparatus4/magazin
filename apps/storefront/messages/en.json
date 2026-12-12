@@ -1,6 +1,6 @@
 {
   "Metadata": {
-    "title": "FORMA — objects printed in the studio",
+    "title": "3D Print Studio — objects printed in the studio",
     "description": "Portraits sculpted from photographs, small-edition objects, and custom 3D printing. Designed, printed, and hand-finished in the studio."
   },
   "Announcement": {
@@ -27,10 +27,13 @@
     "collections": "Edits",
     "explore": "Explore {name}",
     "menu": "Menu",
-    "moreNavigation": "More pages"
+    "moreNavigation": "More pages",
+    "railLabel": "Everything we make",
+    "railNote": "10 disciplines · one studio",
+    "featuredLabel": "Featured"
   },
   "Header": {
-    "home": "FORMA — home",
+    "home": "3D Print Studio — home",
     "search": "Search",
     "account": "Account",
     "cart": "Bag",
@@ -40,7 +43,7 @@
   },
   "Footer": {
     "blurb": "A 3D printing studio. Objects designed, printed, and hand-finished.",
-    "home": "FORMA — home",
+    "home": "3D Print Studio — home",
     "shop": "Shop",
     "studio": "Studio",
     "support": "Information",
@@ -51,7 +54,7 @@
     "materials": "Materials",
     "reviews": "Reviews",
     "about": "About the studio",
-    "legal": "© FORMA · All prices include VAT.",
+    "legal": "© 3D Print Studio · All prices include VAT.",
     "market": "Romania · RON",
     "backToTop": "Back to top",
     "analyticsTitle": "Analytics",
@@ -93,7 +96,7 @@
     "priceOnRequest": "Price on request",
     "provisional": "Provisional data",
     "view": "View product",
-    "imageAlt": "{title} — a 3D-printed object by FORMA"
+    "imageAlt": "{title} — a 3D-printed object by 3D Print Studio"
   },
   "Home": {
     "Hero": {
@@ -118,7 +121,36 @@
       "carouselLabel": "Studio selection",
       "imageAlt1": "A hand-finished 3D-printed portrait bust",
       "imageAlt2": "A 3D-printed Mobius vase on an open surface",
-      "imageAlt3": "A 3D-printed architectural model"
+      "imageAlt3": "A 3D-printed architectural model",
+      "sceneLoading": "Sculpting the model…",
+      "meta1": "Sculpted from your photographs",
+      "meta2": "Printed in the studio",
+      "meta3": "STL · OBJ · 3MF",
+      "chip1": "Photo → sculpture",
+      "chip2": "Ready to ship or made to order",
+      "chip3": "Print bureau · open",
+      "dragHint": "Drag to explore",
+      "finishesLabel": "Finish studies",
+      "specTag1": "Signature piece",
+      "specTag2": "Studio collection",
+      "specTag3": "Print bureau",
+      "specTitle1": "The Portrait",
+      "specTitle2": "Studio objects",
+      "specTitle3": "Your file, finished",
+      "specDetail1": "18 · 24 · 32 cm",
+      "specDetail2": "Made in small editions",
+      "specDetail3": "FDM · resin · nylon",
+      "specFoot1": "Matte · satin",
+      "specFoot2": "See the collection",
+      "specFoot3": "Geometry checked first",
+      "secondary1": "See how it works",
+      "secondary2": "Explore all objects",
+      "secondary3": "Upload your file",
+      "metaNote": "Delivery across Romania · VAT included",
+      "sideNote": "Object study · 3D Print Studio",
+      "footerBadge": "Designed, printed and finished in the studio",
+      "footerNote": "Delivery across Romania. Prices include VAT.",
+      "scrollCue": "Scroll"
     },
     "Trust": {
       "madeTitle": "Printed in the studio",
@@ -141,7 +173,20 @@
       "fact3Label": "Quote",
       "fact3": "Price on request",
       "cta": "See the process",
-      "imageAlt": "A hand-finished portrait bust"
+      "imageAlt": "A hand-finished portrait bust",
+      "point1": "One round of refinements included",
+      "point2": "Artist-sculpted from your photographs",
+      "point3": "Printed in fine layers, hand-finished",
+      "ctaProcess": "How it works",
+      "priceLine": "Sizes 18 · 24 · 32 cm · Delivery across Romania",
+      "chipTop": "Photo → digital clay → print",
+      "chipBottom": "Fine layers · hand-finished",
+      "tagEyebrow": "The Portrait",
+      "tagNote": "Made to order",
+      "finishLabel": "Finish",
+      "processLabel": "From photograph to heirloom",
+      "processTitle": "Four quiet steps, <em>made around you.</em>",
+      "processNote": "Every portrait is made by one artist, one printer, and one pair of hands — from the first photograph to the final inspection."
     },
     "Picks": {
       "label": "Studio selection",
@@ -157,7 +202,22 @@
       "copy": "From objects for the home to technical prototypes. Every category has its own page in the shop.",
       "cta": "Explore the shop",
       "empty": "Categories are not available right now.",
-      "error": "Categories could not be loaded right now."
+      "error": "Categories could not be loaded right now.",
+      "count": "{count, plural, =0 {No objects yet} one {One object} other {# objects}}",
+      "taglines": {
+        "personalised": "Likenesses, keepsakes, and gifts with a heartbeat.",
+        "home": "Objects that earn their place.",
+        "art": "Small editions. Lasting presence.",
+        "jewellery": "Wearable, personal, precise.",
+        "tech": "Better gear, made for you.",
+        "toys": "Play, finely made.",
+        "food": "Occasions, made tangible.",
+        "prototypes": "From sketch to working part.",
+        "health": "Models that clarify.",
+        "automotive": "The part that no longer exists."
+      },
+      "featured": "Featured",
+      "more": "+{count} more"
     },
     "Custom": {
       "label": "Custom Printing",
@@ -167,7 +227,8 @@
       "point2": "Resin, filament, and nylon",
       "point3": "Quote after the file review",
       "cta": "Request a quote",
-      "imageAlt": "A 3D-printed architectural model"
+      "imageAlt": "A 3D-printed architectural model",
+      "servicesTitle": "A full studio, <em>behind every object.</em>"
     },
     "Projects": {
       "label": "Projects",
@@ -185,10 +246,14 @@
       "reviewsLabel": "Reviews",
       "reviewsTitle": "Verified, not <em>invented</em>.",
       "reviewsCopy": "Reviews appear only after a confirmed order. Until then, this band stays empty.",
-      "reviewsCta": "About reviews"
+      "reviewsCta": "About reviews",
+      "railLabel": "Materials we print",
+      "railCta": "All materials",
+      "reviewsNote": "A review is published only after a delivered order.",
+      "reviewsSeal": "Verified orders"
     },
     "Newsletter": {
-      "label": "The FORMA letter",
+      "label": "The 3D Print Studio letter",
       "title": "New objects, <em>quietly announced</em>.",
       "copy": "Occasional notes from the studio: new editions, works in progress, and what we are learning along the way. Once a month, never more.",
       "emailLabel": "Email address",
@@ -207,13 +272,117 @@
         "unavailable": "Signup is not available right now.",
         "generic": "We could not save the address just now. Try again."
       }
+    },
+    "Collection": {
+      "label": "The Collection",
+      "title": "Already made. Or made <em>entirely yours.</em>",
+      "copy": "A small, rotating edit of objects from our studio — some ready to leave the shelf today, some printed to order. Every one is finished by hand.",
+      "note": "New objects added every month",
+      "tabsLabel": "Product availability",
+      "tabAll": "Everything",
+      "tabReady": "Ready to ship",
+      "tabOrder": "Made to order",
+      "tabCustom": "Made for you",
+      "sortLabel": "Sort objects",
+      "sortStudio": "Studio order",
+      "sortAsc": "Price, low to high",
+      "sortDesc": "Price, high to low",
+      "chipsLabel": "Filter by category",
+      "allObjects": "All objects",
+      "clear": "Clear filter",
+      "countAll": "of {total} objects",
+      "countCategory": "objects in {category}",
+      "emptyTitle": "Nothing on the shelf — yet.",
+      "emptyCopy": "This corner of the collection is made to order. Tell us what you have in mind and we will make it just for you.",
+      "emptyCta": "Start a custom project",
+      "emptyReset": "See everything",
+      "ctaEyebrow": "The custom bureau",
+      "ctaTitle": "Your idea, <em>next.</em>",
+      "ctaCopy": "A file, a sketch, or a half-formed thought. We check the geometry and come back with a price.",
+      "ctaLink": "Start a project",
+      "view": "View {title}",
+      "viewAction": "View object",
+      "provisional": "Provisional price",
+      "from": "from",
+      "onRequest": "Price on request",
+      "error": "The collection could not be loaded right now.",
+      "empty": "The collection is empty right now."
+    },
+    "CustomBand": {
+      "label": "Custom print bureau · STL / OBJ / STEP / 3MF",
+      "point1": "Geometry checked before anything is printed",
+      "point2": "Resin, filament and nylon",
+      "point3": "An engineer's review on every order",
+      "uploadTitle": "Send a file, start a quote",
+      "uploadNote": "STL, OBJ, STEP, 3MF · up to 20 MB",
+      "cta": "Start a custom project",
+      "secure": "Files stay private",
+      "stageLabel": "Object study",
+      "stageSpec": "FDM · 0.12 mm",
+      "stageCanvas": "A 3D printer study, the head moving across the bed",
+      "layerLabel": "Layer height",
+      "materialLabel": "Material",
+      "processLabel": "Process",
+      "stageNote": "Object study · the studio's machine",
+      "engineerNote": "Every file is inspected by an engineer before it reaches a machine.",
+      "servicesLabel": "More than a printer",
+      "services": {
+        "design": {
+          "title": "Design review",
+          "copy": "A second set of eyes on the geometry before it is printed."
+        },
+        "batch": {
+          "title": "Small-batch runs",
+          "copy": "From one object to a short run, jigged and checked."
+        },
+        "finish": {
+          "title": "Hand finishing",
+          "copy": "Sanded, sealed and inspected before it ships."
+        }
+      }
+    },
+    "Materials": {
+      "label": "Materials & finishes",
+      "title": "One object. <em>Six ways to feel it.</em>",
+      "copy": "Colour is pigment, not paint. Finish is hand-work, not a coat. Choose a material and the object changes character — from chalk-soft mineral to mirror-polished chrome.",
+      "livePill": "Live finish preview",
+      "captionEyebrow": "Finish study · Möbius vase",
+      "loading": "Loading the finish…",
+      "hint": "Drag to turn",
+      "canvas": "A rotating vase in the selected finish",
+      "chooseLabel": "Choose a finish",
+      "cta": "See materials",
+      "note": "Finish studies are indicative; the printed object may vary slightly.",
+      "specSurface": "Surface",
+      "specRoughness": "Roughness",
+      "specCharacter": "Character",
+      "surfaceReflective": "Reflective",
+      "surfaceSoft": "Soft-touch",
+      "characterReflective": "Reflective",
+      "characterSoft": "Soft-touch",
+      "notes": {
+        "porcelain": "Warm white · satin",
+        "sandstone": "Mineral · matte",
+        "obsidian": "Deep charcoal · low sheen",
+        "sage": "Soft green · satin",
+        "terracotta": "Warm clay · matte",
+        "chrome": "Polished metal · mirror"
+      },
+      "descriptions": {
+        "porcelain": "An opaque, warm white with a soft satin hand-feel. The studio's most-used finish.",
+        "sandstone": "Mineral, matte and slightly tactile — like cut chalk. It warms with touch.",
+        "obsidian": "A deep charcoal with a low sheen. Quiet and architectural.",
+        "sage": "A muted green with a soft satin surface — calm next to wood and linen.",
+        "terracotta": "A warm clay tone with a chalk-matte surface. Earthy without being rustic.",
+        "chrome": "Polished and lacquered to a near-mirror finish. For objects meant to catch the light."
+      }
     }
   },
   "Shop": {
     "label": "Shop",
     "title": "All <em>objects</em>.",
     "copy": "The full collection, with real availability and lead times from the studio.",
-    "metaDescription": "The FORMA collection: 3D-printed objects, ready to ship or made to order, priced in RON with VAT included.",
+    "metaDescription": "The 3D Print Studio collection: 3D-printed objects, ready to ship or made to order, priced in RON with VAT included.",
     "searchLabel": "Search the shop",
     "searchPlaceholder": "Name or keyword",
     "searchCta": "Search",
@@ -246,7 +415,7 @@
     "label": "Search",
     "title": "Search the <em>studio</em>.",
     "copy": "A name, a material, an object. Search covers the whole catalogue, with real availability and prices.",
-    "metaDescription": "Search the FORMA catalogue by name or keyword: 3D-printed objects, ready to ship or made to order, priced in RON.",
+    "metaDescription": "Search the 3D Print Studio catalogue by name or keyword: 3D-printed objects, ready to ship or made to order, priced in RON.",
     "resultsTitle": "Search: {query}",
     "searchLabel": "Search the catalogue",
     "searchPlaceholder": "Name or keyword",
@@ -272,7 +441,7 @@
     "label": "Collections",
     "title": "Curated <em>selections</em>.",
     "copy": "Editorial groupings from the catalogue, each with real products. Availability and lead times come from stock, not badges.",
-    "metaDescription": "FORMA collections: editorial selections from the 3D-printed catalogue, with real availability and prices in RON.",
+    "metaDescription": "3D Print Studio collections: editorial selections from the 3D-printed catalogue, with real availability and prices in RON.",
     "empty": "No collection is published yet.",
     "emptyProducts": "This collection has no published products yet.",
     "error": "The collection could not be loaded right now.",
@@ -307,13 +476,19 @@
     "variantLabel": "Choose a variant",
     "variantUnavailable": "Not available online",
     "reviewsStars": "{rating} out of 5",
-    "reviewsLink": "{count, plural, one {One verified review} other {# verified reviews}}"
+    "reviewsLink": "{count, plural, one {One verified review} other {# verified reviews}}",
+    "finishViewerLabel": "Finish study",
+    "finishViewerNote": "Indicative study of the finish; the printed object may differ slightly.",
+    "finishViewerLoading": "Loading the finish…",
+    "unavailableFinish": "No finish study for this object",
+    "finishViewerHint": "Drag to turn",
+    "finishViewerCanvas": "A rotating 3D study of the object in the selected finish"
   },
   "PortraitPage": {
     "label": "The Portrait Studio",
     "title": "A portrait that <em>stays</em>.",
     "intro": "The most personal object we make. We turn three to five photographs into a digital sculpture, refine it with you, and print it in fine layers.",
-    "metaDescription": "Portraits sculpted from photographs, 3D-printed in resin and hand-finished in the FORMA studio.",
+    "metaDescription": "Portraits sculpted from photographs, 3D-printed in resin and hand-finished in the 3D Print Studio studio.",
     "processLabel": "The process",
     "step1Title": "Photographs",
     "step1Copy": "You receive a simple guide for angles and light.",
@@ -356,7 +531,16 @@
     "galleryCustomerAltAnonymous": "Portrait commission, shown anonymously",
     "galleryAnonymousName": "A portrait commission",
     "galleryCustomerNote": "Shown with the owner's permission",
-    "backToStudio": "Back to the studio"
+    "backToStudio": "Back to the studio",
+    "previewLabel": "Finish and size study",
+    "previewNote": "A form study, not a likeness: the final bust is artist-sculpted from your photographs.",
+    "previewLoading": "Loading the study…",
+    "previewSize": "Size",
+    "previewFinish": "Finish",
+    "finishMatte": "Matte",
+    "finishSatin": "Satin",
+    "previewHint": "Drag to turn",
+    "previewCanvas": "A rotating 3D study of the portrait bust"
   },
   "CustomPage": {
     "label": "Custom Printing",
@@ -435,7 +619,7 @@
     "label": "Projects",
     "title": "Work from the <em>studio</em>.",
     "intro": "Case studies and finished projects, published with our clients' permission.",
-    "metaDescription": "FORMA projects and case studies, published after completion and with client permission.",
+    "metaDescription": "3D Print Studio projects and case studies, published after completion and with client permission.",
     "emptyTitle": "The stories are being prepared.",
     "emptyCopy": "We will publish the first case studies after launch, with details on process, materials, and result.",
     "cta": "View the collection"
@@ -467,7 +651,7 @@
     "label": "Materials",
     "title": "The material decides the <em>object</em>.",
     "intro": "We choose the material for the job, not for fashion. Each has limits and advantages we explain before you order.",
-    "metaDescription": "FORMA materials: resin, filament, and nylon, chosen for the job the object has to do.",
+    "metaDescription": "3D Print Studio materials: resin, filament, and nylon, chosen for the job the object has to do.",
     "resinTitle": "Resin",
     "resinCopy": "Fine detail and smooth surfaces for portraits, jewellery, and models.",
     "filamentTitle": "Filament",
@@ -493,7 +677,7 @@
     "label": "Reviews",
     "title": "Verified, not <em>invented</em>.",
     "intro": "Reviews appear only after a confirmed order and are linked to the product purchased.",
-    "metaDescription": "Verified FORMA reviews, published after confirmed orders. No invented ratings.",
+    "metaDescription": "Verified 3D Print Studio reviews, published after confirmed orders. No invented ratings.",
     "emptyTitle": "No reviews are published yet.",
     "emptyCopy": "After the first orders, verified reviews will appear here. We do not show invented ratings or counts.",
     "cta": "View the objects",
@@ -521,7 +705,7 @@
     "formPhotosHint": "JPG, PNG or WebP, up to 5 MB each. They are resized, stripped of metadata and published with the review.",
     "formPhotoAdd": "Choose photos",
     "formPhotoRemove": "Remove",
-    "formPhotoRights": "I took these photos and allow FORMA to publish them with my review.",
+    "formPhotoRights": "I took these photos and allow 3D Print Studio to publish them with my review.",
     "formPhotoRightsRequired": "Tick the consent to attach your photos.",
     "formPhotoUploading": "Uploading photos… ({done}/{total})",
     "formPhotoPartial": "The review was sent. {count, plural, one {# photo} other {# photos}} could not be uploaded.",
@@ -548,8 +732,8 @@
   "AboutPage": {
     "label": "Studio",
     "title": "Objects with <em>intent</em>.",
-    "intro": "FORMA is a 3D printing studio. We design, print, and finish objects in small runs, with an emphasis on geometry, material, and finish.",
-    "metaDescription": "FORMA is a 3D printing studio: objects designed, printed, and hand-finished in small runs.",
+    "intro": "3D Print Studio is a 3D printing studio. We design, print, and finish objects in small runs, with an emphasis on geometry, material, and finish.",
+    "metaDescription": "3D Print Studio is a 3D printing studio: objects designed, printed, and hand-finished in small runs.",
     "valuesLabel": "How we work",
     "value1Title": "An object, a reason",
     "value1Copy": "We do not print just because we can. Every piece has a job or a story.",
@@ -647,7 +831,7 @@
     "payNow": "Pay now",
     "payingNow": "Processing…",
     "loadingPayment": "Loading secure payment…",
-    "securePayment": "Card details go directly to Stripe. FORMA never sees them.",
+    "securePayment": "Card details go directly to Stripe. 3D Print Studio never sees them.",
     "confirmedLabel": "Order confirmed",
     "confirmedTitle": "Thank you. It's <em>yours</em>.",
     "confirmedCopy": "We've received your order and will email the confirmation with the next steps.",
@@ -738,7 +922,7 @@
   },
   "CommissionForm": {
     "label": "Start a portrait",
-    "metaTitle": "Start a portrait · FORMA",
+    "metaTitle": "Start a portrait · 3D Print Studio",
     "metaDescription": "Send the details and photographs for a portrait sculpted in the atelier.",
     "title": "Let's begin your portrait.",
     "intro": "A few choices and three to five photographs. After we confirm, a sculptor in the atelier takes over.",

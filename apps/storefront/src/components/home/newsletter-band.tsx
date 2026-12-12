@@ -11,7 +11,7 @@ import {
 import { NEWSLETTER_EMAIL_MAX_LENGTH } from "@/lib/newsletter/policy";
 
 /**
- * The FORMA letter band (PLAN.md §4.4 row 9).
+ * The 3D Print Studio letter band (PLAN.md §4.4 row 9).
  *
  * `enabled` comes from the server: without a Resend audience the band renders
  * its copy-only state and no input, so an address is never collected into

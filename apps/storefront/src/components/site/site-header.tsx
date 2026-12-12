@@ -5,7 +5,7 @@ import { Menu, Search, ShoppingBag, User, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { Link } from "@/i18n/navigation";
 import type { NavCategory } from "@/lib/catalog/nav";
-import { BrandMark } from "./brand-mark";
+import { Wordmark } from "./wordmark";
 import { LocaleSwitcher, LocaleSwitcherFallback } from "./locale-switcher";
 import { MegaMenu } from "./mega-menu";
 import { MobileMenu } from "./mobile-menu";
@@ -96,8 +96,7 @@ export function SiteHeader({ categories }: { categories: NavCategory[] }) {
     <header ref={headerRef} id="top" className={`site-header ${scrolled ? "is-scrolled" : ""}`}>
       <div className="header__inner container--wide">
         <Link className="brand" href="/" aria-label={tHeader("home")}>
-          <BrandMark />
-          <span className="brand__word">forma</span>
+          <Wordmark />
         </Link>
 
         <DesktopNav

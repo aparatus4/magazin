@@ -28,7 +28,7 @@ export default function GlobalError({
   return (
     <html lang="ro" data-scroll-behavior="smooth">
       <body>
-        <title>Ceva nu a funcționat — FORMA</title>
+        <title>Ceva nu a funcționat — 3D Print Studio</title>
         <main className="section">
           <div className="container page-hero__inner">
             <p className="section-label">500</p>

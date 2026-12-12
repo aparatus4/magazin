@@ -28,7 +28,7 @@ export async function generateMetadata({
     metadataBase: new URL(getSiteUrl()),
     title: {
       default: t("title"),
-      template: "%s — FORMA",
+      template: "%s — 3D Print Studio",
     },
     description: t("description"),
     alternates: {
@@ -45,7 +45,7 @@ export async function generateMetadata({
     // Declaring them here made every share say the site's tagline.
     openGraph: {
       type: "website",
-      siteName: "FORMA",
+      siteName: "3D Print Studio",
       locale: safeLocale === "ro" ? "ro_RO" : "en_GB",
     },
   };

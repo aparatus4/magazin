@@ -4,7 +4,7 @@ import "../styles/tokens.css";
 import "../styles/globals.css";
 
 export const metadata: Metadata = {
-  title: "Pagina nu există — FORMA",
+  title: "Pagina nu există — 3D Print Studio",
   description: "Pagina căutată nu există.",
 };
 
