@@ -53,3 +53,4 @@ Thumbs.db
 # deployment state: secrets, dumps, cron log
 deploy/.env
 deploy/backups/
+deploy/.alert-state/

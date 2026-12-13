@@ -47,12 +47,43 @@ if [[ -z "${ALERT_WEBHOOK_URL:-}" && -z "${ALERT_EMAIL:-}" ]]; then
   exit 0
 fi
 
+# One fault, one mail. On 2026-12-13 two identical `disk 87%` mails arrived 9.9 s
+# apart, two identical `storefront health` mails 75 s apart, and fifty identical
+# calls became fifty deliveries in 1.39 s (alert-drill flood): the doctor runs
+# from cron *and* from a human's shell, so the same fault repeats. The key is the
+# message with the digits stripped — `disk 87%` and `disk 91%` are one fault, not
+# two — and the last successful send is remembered for ALERT_COOLDOWN_SECONDS
+# (default 6 h). The first send always goes; a suppressed one says so on stderr
+# and exits 0, so the caller's own exit code is never changed (the doctor still
+# exits 2, and a human running it still sees the problem). Nothing is recorded
+# when delivery fails, so an outage retries instead of silencing the next six
+# hours.
+STATE_DIR="${FORMA_ALERT_STATE_DIR:-$DEPLOY_DIR/.alert-state}"
+cooldown="${ALERT_COOLDOWN_SECONDS:-21600}"
+key="$(printf '%s' "$text" | tr -d '0-9' | tr -cs '[:alnum:]' '_' | cut -c1-120)"
+stamp="$STATE_DIR/${key:-alert}"
+now="$(date +%s)"
+if [[ -f "$stamp" ]]; then
+  last="$(cat "$stamp" 2>/dev/null || printf '0')"
+  if [[ "$last" =~ ^[0-9]+$ ]] && (( now - last < cooldown )); then
+    printf 'notify: suppressed (this fault was sent %ss ago, cooldown %ss): %s\n' \
+      "$(( now - last ))" "$cooldown" "$text" >&2
+    exit 0
+  fi
+fi
+# Only after the provider accepted it: a failed send must not burn the window.
+sent() {
+  mkdir -p "$STATE_DIR" 2>/dev/null || return 0
+  printf '%s\n' "$now" >"$stamp" 2>/dev/null || true
+}
+
 if [[ -n "${ALERT_WEBHOOK_URL:-}" ]]; then
   body="$(printf '{"text":"%s","source":"%s","host":"%s"}' "$(escape "$text")" "$(escape "$alert_name")" "$(escape "$host")")"
   if ! curl -fsS -m 10 -H 'content-type: application/json' --data "$body" "$ALERT_WEBHOOK_URL" >/dev/null; then
     printf 'notify: webhook did not accept the alert\n' >&2
     exit 1
   fi
+  sent
   exit 0
 fi
 
@@ -67,6 +98,7 @@ if [[ -n "${ALERT_EMAIL:-}" && -n "${RESEND_API_KEY:-}" && -n "${RESEND_FROM:-}"
     printf 'notify: the mail provider did not accept the alert\n' >&2
     exit 1
   fi
+  sent
   exit 0
 fi
 

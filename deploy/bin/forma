@@ -59,6 +59,24 @@ require_docker() {
   docker info >/dev/null 2>&1 || die "cannot talk to the Docker daemon (is the user in the docker group?)"
 }
 
+# The exact container a check must talk to. `docker compose exec` answers from
+# *any* running container carrying the service's compose labels, including a
+# stale one-off: on 2026-12-13 a stopped storefront was "verified" inside
+# forma-probe-0b8267d, twenty hours old and still running `pnpm start`, so the
+# env gate and the catalogue count came from a container that was not the
+# service. Name the canonical container and prove it is running before asking it
+# anything; a stopped service must be a named failure, not another container's
+# answer.
+container_running() {
+  [[ "$(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" == "true" ]]
+}
+
+service_container() {
+  local cname="forma-app-$1-1"
+  container_running "$cname" || return 1
+  printf '%s' "$cname"
+}
+
 wait_healthy() {
   local label="$1"; shift
   # 480 s, not 240: a first clamd boot downloads the signature database before
@@ -77,9 +95,16 @@ wait_healthy() {
 # and the only thing that noticed was a visitor. The count comes from the served
 # HTML, so it measures the same page a customer gets.
 shop_product_links() {
-  "${APP[@]}" exec -T storefront sh -c \
-    "wget -qO- http://127.0.0.1:3000/ro/shop" 2>/dev/null \
-    | grep -o 'href="/ro/products/[^"]*"' | sort -u | wc -l | tr -d ' '
+  local url="${FORMA_SHOP_URL:-http://127.0.0.1:3000/ro/shop}" cname
+  # A page with no product links makes `grep` exit 1; under `pipefail` that used
+  # to fail the whole substitution and, under `set -e`, kill the doctor mid-check
+  # (2026-12-13, medusa down: rc 1 after `▸ shop catalogue`, no `✗ doctor found`
+  # line, no mail). Count what grep found and let the count be 0 — the caller
+  # decides whether 0 is a fault. `FORMA_SHOP_URL` exists so the drill can point
+  # the same pipeline at a page with no links it controls; nothing else sets it.
+  cname="$(service_container storefront)" || { printf '0'; return 0; }
+  docker exec "$cname" sh -c "wget -qO- '$url'" 2>/dev/null \
+    | { grep -o 'href="/ro/products/[^"]*"' || true; } | sort -u | wc -l | tr -d ' '
 }
 
 # A deploy that ships an empty catalogue is not a deploy. `$1` is the minimum the
@@ -87,7 +112,7 @@ shop_product_links() {
 # legitimately waiting on its first product).
 require_catalogue() {
   local minimum="${1:-1}" links
-  links="$(shop_product_links)"
+  links="$(shop_product_links || true)"
   [[ "$links" =~ ^[0-9]+$ ]] || links=0
   if (( links < minimum )); then
     "${APP[@]}" logs --tail=40 storefront >&2 || true
@@ -338,6 +363,16 @@ SQL
   ok "admin ready: $user_id — sign in at https://${API_HOST:-the api host}/app (active roles: $roles)"
 }
 
+# One failed check: count it, and describe it with the command that fixes it, so
+# the mail names a move and not only a metric (2026-12-13: the owner received
+# `doctor: 1 problem(s) on forma-app: disk 87%` — no free space, no threshold, no
+# action). `failures` and `problems` are cmd_doctor's locals; bash resolves them
+# in the caller's scope.
+fail() {
+  failures=$((failures + 1))
+  problems+=("$1")
+}
+
 cmd_doctor() {
   need_env
   local failures=0
@@ -347,24 +382,65 @@ cmd_doctor() {
   local disk_pct disk_free
   disk_pct="$(df -P / | awk 'NR==2 {gsub("%","",$5); print $5}')"
   disk_free="$(df -Ph / | awk 'NR==2 {print $4}')"
-  if (( disk_pct > 85 )); then warn "root filesystem ${disk_pct}% used (${disk_free} free)"; failures=$((failures+1)); problems+=("disk ${disk_pct}%"); else ok "root ${disk_pct}% used, ${disk_free} free"; fi
+  if (( disk_pct > 85 )); then
+    warn "root filesystem ${disk_pct}% used (${disk_free} free)"
+    fail "disk ${disk_pct}% used (${disk_free} free, threshold 85%) — run: forma prune"
+  else
+    ok "root ${disk_pct}% used, ${disk_free} free"
+  fi
 
   info "memory"
   local avail
   avail="$(awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo)"
-  if (( avail < 600 )); then warn "only ${avail} MB available"; failures=$((failures+1)); problems+=("memory ${avail}MB"); else ok "${avail} MB available"; fi
+  if (( avail < 600 )); then
+    warn "only ${avail} MB available"
+    fail "only ${avail}MB memory available — run: forma status to see which container holds it"
+  else
+    ok "${avail} MB available"
+  fi
 
   info "containers"
-  local bad
-  bad="$(docker ps --filter "name=forma-" --format '{{.Names}} {{.Status}}' | grep -Ei 'unhealthy|restarting|exited' || true)"
-  if [[ -n "$bad" ]]; then warn "unhealthy:"; printf '%s\n' "$bad" | sed 's/^/    /'; failures=$((failures+1)); problems+=("containers unhealthy"); else ok "all forma containers running"; fi
+  # `docker ps` without -a cannot see a stopped container: on 2026-12-13 a
+  # storefront that had exited (143) left this line saying "all forma containers
+  # running". Read every container, skip one-offs (a probe carrying the service's
+  # labels is not the service), and name what is not up so the alert says which.
+  local bad="" names="" cname state status
+  if ! docker info >/dev/null 2>&1; then
+    warn "cannot talk to the Docker daemon"
+    fail "the Docker daemon is unreachable — run: systemctl status docker"
+  else
+    while IFS=$'\t' read -r cname state status; do
+      [[ -n "$cname" ]] || continue
+      if [[ "$state" == "running" && "$status" != *unhealthy* ]]; then continue; fi
+      bad+="    $cname $status"$'\n'
+      names+="${names:+, }$cname"
+    done < <(docker ps -a \
+               --filter "name=forma-" \
+               --filter "label=com.docker.compose.oneoff=False" \
+               --format $'{{.Names}}\t{{.State}}\t{{.Status}}' 2>/dev/null || true)
+    if [[ -n "$bad" ]]; then
+      warn "not running or unhealthy:"
+      printf '%s' "$bad"
+      fail "containers not running: ${names:-unknown} — run: forma up (then forma logs <name>)"
+    else
+      ok "all forma containers running"
+    fi
+  fi
 
   info "backups"
   local newest age_h
   newest="$(find "$BACKUP_DIR" -name 'forma-*.dump' -printf '%T@ %p\n' 2>/dev/null | sort -nr | head -1 | cut -d' ' -f2- || true)"
-  if [[ -z "$newest" ]]; then warn "no local dump found in $BACKUP_DIR"; failures=$((failures+1)); problems+=("no backup"); else
+  if [[ -z "$newest" ]]; then
+    warn "no local dump found in $BACKUP_DIR"
+    fail "no local backup dump — run: forma backup"
+  else
     age_h=$(( ( $(date +%s) - $(stat -c %Y "$newest") ) / 3600 ))
-    if (( age_h > 36 )); then warn "newest dump is ${age_h}h old (${newest##*/})"; failures=$((failures+1)); problems+=("backup ${age_h}h old"); else ok "newest dump is ${age_h}h old"; fi
+    if (( age_h > 36 )); then
+      warn "newest dump is ${age_h}h old (${newest##*/})"
+      fail "backup ${age_h}h old (${newest##*/}, threshold 36h) — run: forma backup"
+    else
+      ok "newest dump is ${age_h}h old"
+    fi
   fi
 
   info "off-box backups"
@@ -392,7 +468,7 @@ cmd_doctor() {
       s3 ls "s3://$BACKUP_R2_BUCKET/${BACKUP_R2_PREFIX:-postgres}/" 2>/dev/null | tail -1 || true)"
     if [[ -z "$remote" ]]; then
       warn "no dump found in s3://$BACKUP_R2_BUCKET/${BACKUP_R2_PREFIX:-postgres}/ (empty bucket, wrong prefix, or a credential the provider rejects)"
-      failures=$((failures+1)); problems+=("off-box backup unreadable")
+      fail "off-box backup unreadable — run: forma backup (it prints the upload error)"
     else
       newest_remote="$(printf '%s' "$remote" | awk '{print $1" "$2}')"
       # A timestamp this box cannot parse must be a failure, not "0h old": the
@@ -400,12 +476,12 @@ cmd_doctor() {
       # check, which is the silent-pass this whole line exists to prevent.
       if ! remote_epoch="$(date -d "$newest_remote UTC" +%s 2>/dev/null)"; then
         warn "could not read the off-box dump timestamp ('$newest_remote') — check the listing format"
-        failures=$((failures+1)); problems+=("off-box backup unreadable")
+        fail "off-box backup unreadable — the listing timestamp '$newest_remote' does not parse"
       else
         age_remote=$(( ( $(date +%s) - remote_epoch ) / 3600 ))
         if (( age_remote > 36 )); then
           warn "newest off-box dump is ${age_remote}h old ($(printf '%s' "$remote" | awk '{print $4}'))"
-          failures=$((failures+1)); problems+=("off-box backup ${age_remote}h old")
+          fail "off-box backup ${age_remote}h old — run: forma backup"
         else
           ok "newest off-box dump is ${age_remote}h old"
         fi
@@ -413,14 +489,17 @@ cmd_doctor() {
     fi
   else
     warn "no backup bucket configured — every dump lives on this box only"
-    failures=$((failures+1)); problems+=("no off-box backup")
+    fail "no off-box backup configured — set BACKUP_R2_ENDPOINT and BACKUP_R2_BUCKET in deploy/.env"
   fi
 
   info "database"
-  local dbsize
-  dbsize="$("${APP[@]}" exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc \
-    "select pg_size_pretty(pg_database_size(current_database()))" 2>/dev/null | tr -d '[:space:]' || true)"
-  [[ -n "$dbsize" ]] && ok "shop database is $dbsize" || warn "could not read database size"
+  local dbsize pgc
+  dbsize=""
+  if pgc="$(service_container postgres)"; then
+    dbsize="$(docker exec "$pgc" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc \
+      "select pg_size_pretty(pg_database_size(current_database()))" 2>/dev/null | tr -d '[:space:]' || true)"
+  fi
+  if [[ -n "$dbsize" ]]; then ok "shop database is $dbsize"; else warn "could not read database size (is postgres running? named under containers)"; fi
 
   info "tls"
   if command -v openssl >/dev/null && [[ -n "${SITE_HOST:-}" ]]; then
@@ -429,7 +508,12 @@ cmd_doctor() {
       | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2 || true)"
     if [[ -n "$end_date" ]]; then
       days=$(( ( $(date -d "$end_date" +%s) - $(date +%s) ) / 86400 ))
-      if (( days < 14 )); then warn "certificate for $SITE_HOST expires in ${days}d"; failures=$((failures+1)); problems+=("certificate ${days}d"); else ok "certificate valid for ${days}d"; fi
+      if (( days < 14 )); then
+        warn "certificate for $SITE_HOST expires in ${days}d"
+        fail "certificate for $SITE_HOST expires in ${days}d (threshold 14) — run: forma logs caddy"
+      else
+        ok "certificate valid for ${days}d"
+      fi
     else warn "could not read the certificate for $SITE_HOST"; fi
   fi
 
@@ -446,7 +530,7 @@ cmd_doctor() {
     ok "alerts go by email to $ALERT_EMAIL"
   else
     warn "no alert transport — set ALERT_WEBHOOK_URL (a JSON text webhook) or ALERT_EMAIL, so a failure reaches a human"
-    failures=$((failures+1)); problems+=("no alert transport")
+    fail "no alert transport — set ALERT_EMAIL (+ RESEND_API_KEY, RESEND_FROM) or ALERT_WEBHOOK_URL in deploy/.env, or every failure below reaches only cron.log"
   fi
 
   info "health endpoints"
@@ -458,14 +542,14 @@ cmd_doctor() {
         ok "https://$SITE_HOST/api/health answers"
       else
         warn "https://$SITE_HOST/api/health did not answer 200"
-        failures=$((failures+1)); problems+=("storefront health")
+        fail "storefront health — run: forma logs storefront"
       fi
     fi
     if curl -fsS -m 5 http://127.0.0.1:9000/health >/dev/null 2>&1; then
       ok "medusa /health answers"
     else
       warn "medusa /health did not answer on 127.0.0.1:9000"
-      failures=$((failures+1)); problems+=("medusa health")
+      fail "medusa health — run: forma logs medusa"
     fi
   else
     warn "curl is not installed; health endpoints were not probed"
@@ -484,7 +568,7 @@ cmd_doctor() {
   if [[ -z "$sandbox_json" ]]; then
     if [[ "${PARSER_SANDBOX_MODE:-}" == "runsc" ]]; then
       warn "no answer from $sandbox_url/v1/health — mesh parsing is switched on, so every quote parse will fail"
-      failures=$((failures+1)); problems+=("sandbox runner down")
+      fail "sandbox runner down — run: forma sandbox doctor (on the sandbox box: systemctl status forma-parser-runner)"
     else
       warn "no answer from $sandbox_url/v1/health (mesh parsing is off — PARSER_SANDBOX_MODE is empty — so nothing waits on it yet)"
     fi
@@ -501,7 +585,7 @@ cmd_doctor() {
       ok "runner answers: parser ${s_parser:-?}, ${s_runsc:-?}, bundle ${s_digest:0:12}, probe ${s_probe:-?} ms"
     else
       warn "the runner answers but its gVisor boot probe failed — parses are failing there"
-      failures=$((failures+1)); problems+=("sandbox probe failed")
+      fail "sandbox probe failed — run: forma sandbox doctor"
     fi
     # The disk report is additive: a runner installed before this check omits it,
     # and asking the box over SSH would need a key it does not have. Say so
@@ -510,7 +594,7 @@ cmd_doctor() {
       local s_pct=$(( (s_total - s_free) * 100 / s_total ))
       if (( s_pct > 85 )); then
         warn "the sandbox root is ${s_pct}% used ($(( s_free / 1048576 )) MB free) — parses will start failing; run ~/bin/forma-prune.sh on the sandbox box now"
-        failures=$((failures+1)); problems+=("sandbox disk ${s_pct}%")
+        fail "sandbox disk ${s_pct}% used ($(( s_free / 1048576 ))MB free, threshold 85%) — run: ~/bin/forma-prune.sh on the sandbox box"
       else
         ok "sandbox root ${s_pct}% used, $(( s_free / 1048576 )) MB free"
       fi
@@ -528,7 +612,7 @@ cmd_doctor() {
     ok "the Caddyfile requires Cloudflare's client certificate"
   else
     warn "origin pulls are not configured — anyone who finds the IP gets a handshake"
-    failures=$((failures+1)); problems+=("origin pulls")
+    fail "origin pulls not configured — run: forma deploy (deploy/caddy/aop/rootca.crt + the Caddyfile import)"
   fi
   if command -v curl >/dev/null && [[ -n "${SITE_HOST:-}" ]]; then
     local egress direct
@@ -540,7 +624,7 @@ cmd_doctor() {
       case "$direct" in
         ""|000) ok "a direct TLS connection from $egress did not complete a handshake" ;;
         *)      warn "the origin answered $direct to a direct request from $egress — origin pulls are not enforced"
-                failures=$((failures+1)); problems+=("origin open to direct traffic") ;;
+                fail "origin answers $direct to a direct request — check Cloudflare Authenticated Origin Pulls for $SITE_HOST" ;;
       esac
     fi
   fi
@@ -549,53 +633,70 @@ cmd_doctor() {
   # The storefront fails *closed*: a bad production env renders pages with empty
   # catalogue sections and a 200, so a healthy container proves nothing. Its own
   # gate (`verify:env`) is the only thing that answers "is this deploy actually
-  # configured", and it is cheap enough to run every morning.
-  local envgate
-  if envgate="$("${APP[@]}" exec -T storefront pnpm --filter @forma/storefront verify:env 2>&1)"; then
+  # configured", and it is cheap enough to run every morning. It runs inside the
+  # service's own container, never through `compose exec`, which can land in a
+  # stale one-off (see service_container).
+  local envgate="" sf
+  if ! sf="$(service_container storefront)"; then
+    warn "skipped: the storefront container is not running (named under containers)"
+  elif envgate="$(docker exec "$sf" pnpm --filter @forma/storefront verify:env 2>&1)"; then
     ok "storefront env gate passes"
   else
     warn "storefront env gate fails — pages render, but empty:"
     printf '%s\n' "$envgate" | grep -E "^\s+-|problem" | sed 's/^/    /' | head -8
-    failures=$((failures+1)); problems+=("storefront env")
+    fail "storefront env gate fails — run: forma deploy (the env is baked at build)"
   fi
 
   info "shop catalogue"
   # The morning check asked "is the env valid" and never "does the shop have
   # anything to sell". Both answers are needed: the 2026-12-12 incident was a
-  # green env gate over an empty catalogue.
+  # green env gate over an empty catalogue. A page with no product links must
+  # count 0 here and never abort the doctor (see shop_product_links); a stopped
+  # storefront is already named by the containers line, so the check is skipped
+  # rather than blamed for an empty shop it cannot see.
   local links
-  links="$(shop_product_links)"
-  [[ "$links" =~ ^[0-9]+$ ]] || links=0
-  if (( links > 0 )); then
-    ok "the shop page serves $links product links"
+  if [[ -n "$sf" ]]; then
+    links="$(shop_product_links || true)"
+    [[ "$links" =~ ^[0-9]+$ ]] || links=0
+    if (( links > 0 )); then
+      ok "the shop page serves $links product links"
+    else
+      warn "the shop page serves no product links — the catalogue is empty (see the storefront log)"
+      fail "empty catalogue — run: forma logs storefront (the shop page serves 0 product links)"
+    fi
   else
-    warn "the shop page serves no product links — the catalogue is empty (see the storefront log)"
-    failures=$((failures+1)); problems+=("empty catalogue")
+    warn "skipped: the storefront container is not running (named under containers)"
   fi
 
   info "clamav signatures"
-  if docker ps --format '{{.Names}}' | grep -q 'clamd'; then
-    local sig_age=""
-    # The scanner lives on the app box since 2026-12-12 (image pipeline only); it
-    # may also be found on the hostile-input box, which is where it started.
-    for compose_file in "$DEPLOY_DIR/docker-compose.yml" "$DEPLOY_DIR/docker-compose.sandbox.yml"; do
-      [[ -n "$sig_age" ]] && break
-      sig_age="$(docker compose --project-name forma-app --env-file "$ENV_FILE" \
-        -f "$DEPLOY_DIR/docker-compose.yml" exec -T clamd sh -c \
-        'newest=$(ls -t /var/lib/clamav/*.c[lv]d 2>/dev/null | head -1); [ -n "$newest" ] && echo $(( ( $(date +%s) - $(stat -c %Y "$newest") ) / 3600 ))' 2>/dev/null || true)"
-      [[ -n "$sig_age" ]] || sig_age="$(docker compose --project-name forma-sandbox --env-file "$ENV_FILE" \
-        -f "$compose_file" exec -T clamd sh -c \
-        'newest=$(ls -t /var/lib/clamav/*.c[lv]d 2>/dev/null | head -1); [ -n "$newest" ] && echo $(( ( $(date +%s) - $(stat -c %Y "$newest") ) / 3600 ))' 2>/dev/null || true)"
-    done
-    if [[ -n "${sig_age:-}" ]] && (( sig_age > 48 )); then warn "signatures are ${sig_age}h old — freshclam is not updating"; failures=$((failures+1)); problems+=("clamav signatures ${sig_age}h");
-    elif [[ -n "${sig_age:-}" ]]; then ok "signatures are ${sig_age}h old"; fi
+  # A scanner that is not running is not a warning. On 2026-12-13 a stopped clamd
+  # printed `! clamd is not running`, then `✓ all checks passed`, rc 0 and no
+  # mail — while stale signatures do alert, which makes the asymmetry worse:
+  # uploads are stored unscanned and nothing says so later. The scanner may live
+  # in either compose project (it started on the sandbox box).
+  local clamd_c="" cand sig_age=""
+  for cand in forma-app-clamd-1 forma-sandbox-clamd-1; do
+    if container_running "$cand"; then clamd_c="$cand"; break; fi
+  done
+  if [[ -n "$clamd_c" ]]; then
+    sig_age="$(docker exec "$clamd_c" sh -c \
+      'newest=$(ls -t /var/lib/clamav/*.c[lv]d 2>/dev/null | head -1); [ -n "$newest" ] && echo $(( ( $(date +%s) - $(stat -c %Y "$newest") ) / 3600 ))' 2>/dev/null || true)"
+    if [[ -n "${sig_age:-}" ]] && (( sig_age > 48 )); then
+      warn "signatures are ${sig_age}h old — freshclam is not updating"
+      fail "clamav signatures ${sig_age}h old — run: forma up (restarts clamd, which runs freshclam)"
+    elif [[ -n "${sig_age:-}" ]]; then
+      ok "signatures are ${sig_age}h old"
+    fi
   else
-    warn "clamd is not running (the sandbox box may be on another host)"
+    warn "clamd is not running — uploads are stored unscanned"
+    fail "clamd down — run: forma up"
   fi
 
   echo
   if (( failures > 0 )); then
-    notify "doctor: $failures problem(s) on $(hostname -s 2>/dev/null || printf 'unknown'): ${problems[*]}"
+    local joined
+    joined="$(printf '%s; ' "${problems[@]}")"
+    notify "doctor: ${failures} problem(s) on $(hostname -s 2>/dev/null || printf 'unknown'): ${joined%; }"
     printf '\033[1;31m✗\033[0m %s\n' "doctor found $failures problem(s)" >&2
     exit 2
   fi
