@@ -5,7 +5,7 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { test } from "node:test"
 
-import { MESH_REJECTION_REASONS, MESH_VALID_RESULTS } from "../src/mesh-result.ts"
+import { MESH_REJECTION_REASONS, MESH_REVIEW_REASONS, MESH_VALID_RESULTS } from "../src/mesh-result.ts"
 
 /**
  * The corpus's own gate.
@@ -52,12 +52,21 @@ test("the manifest is well-formed and every name is unique", async () => {
 test("every expectation belongs to the contract's own vocabulary", async () => {
   const manifest = await load()
   for (const entry of manifest.fixtures) {
-    assert.ok(["mesh", "generated", "timeout", "allocator"].includes(entry.kind), `${label(entry)}: kind`)
+    assert.ok(["mesh", "generated", "timeout", "allocator", "boundary"].includes(entry.kind), `${label(entry)}: kind`)
     assert.equal(typeof entry.attacks, "string")
     assert.ok(entry.attacks.length >= 20, `${label(entry)}: attacks must say what it attacks`)
 
     const expect = entry.expect
     assert.equal(typeof expect, "object", `${label(entry)}: expect`)
+    if (entry.kind === "boundary") {
+      // A boundary case is neither a mesh verdict nor a supervisor failure: it
+      // asserts that the sandbox refused an escape, which the verifier proves
+      // against the probe's own report.
+      assert.equal(expect.boundary, "denied", `${label(entry)}: boundary`)
+      assert.equal(expect.result, undefined, `${label(entry)}: a boundary case has no mesh result`)
+      assert.equal(expect.supervisor, undefined, `${label(entry)}: a boundary case is not a supervisor failure`)
+      continue
+    }
     if ("supervisor" in expect) {
       assert.ok(FAILURE_CODES.includes(expect.supervisor), `${label(entry)}: ${expect.supervisor}`)
       assert.equal(expect.result, undefined, `${label(entry)}: a case is a mesh verdict or a supervisor failure, not both`)
@@ -67,6 +76,9 @@ test("every expectation belongs to the contract's own vocabulary", async () => {
         assert.ok(MESH_REJECTION_REASONS.includes(expect.reason), `${label(entry)}: ${expect.reason}`)
       } else {
         assert.equal(expect.reason, undefined)
+      }
+      for (const reason of expect.reasons ?? []) {
+        assert.ok(MESH_REVIEW_REASONS.includes(reason), `${label(entry)}: ${reason}`)
       }
     }
   }
@@ -150,4 +162,36 @@ test("the resource allocator is inert on the host and needs no network", async (
   // It is run with the parser's argv replaced, so it is not a mesh and cannot
   // be sent to the runner's /v1/parse endpoint.
   assert.equal(allocator.extension, null)
+})
+
+test("the corpus covers both volume-ratio review reasons the parser can emit", async () => {
+  const manifest = await load()
+  const review = manifest.fixtures.filter((entry) => entry.expect.result === "review_required")
+  const reasons = new Set(review.flatMap((entry) => entry.expect.reasons ?? []))
+  for (const reason of ["volume_ratio_low", "volume_ratio_high", "multi_shell", "unknown_unit"]) {
+    assert.ok(reasons.has(reason), `no fixture expects ${reason}`)
+  }
+  // The two ratio codes cannot both hold on one mesh, so the pair is two cases.
+  for (const reason of ["volume_ratio_low", "volume_ratio_high"]) {
+    const entry = review.find((item) => (item.expect.reasons ?? []).includes(reason))
+    assert.ok(entry, `no fixture expects ${reason}`)
+    assert.deepEqual(entry.expect.reasons, ["multi_shell", reason], `${label(entry)}: the contract's canonical order, deduplicated`)
+  }
+})
+
+test("the boundary probe tries to leave the sandbox and prints no secret", async () => {
+  const manifest = await load()
+  const boundary = manifest.fixtures.find((entry) => entry.kind === "boundary")
+  assert.ok(boundary, "the corpus must carry the boundary assertion, not just the comment")
+  const source = await readFile(join(FIXTURES, boundary.file), "utf8")
+  for (const attempt of ["socket.create_connection", "getaddrinfo", "/proc/self/environ", "/proc/mounts", "os.listdir(\"/input\")"]) {
+    assert.ok(source.includes(attempt), `the probe no longer attempts ${attempt}`)
+  }
+  // One JSON line, and the canary is reported as a presence, never as a value.
+  assert.match(source, /print\(json\.dumps\(report, sort_keys=True\)\)/)
+  assert.match(source, /"canary_in_environ": CANARY in os\.environ/)
+  assert.ok(!source.includes("os.environ.items()"), "the probe must not serialise the environment")
+  assert.ok(!source.includes("os.environ.values()"), "the probe must not serialise the environment")
+  // Like the allocator, it is not a mesh and cannot reach /v1/parse.
+  assert.equal(boundary.extension, null)
 })

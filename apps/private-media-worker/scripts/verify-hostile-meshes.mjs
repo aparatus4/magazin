@@ -34,6 +34,7 @@
 import { execFile, spawn } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
 import { access, chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { createServer } from "node:net"
 import { dirname, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
@@ -169,6 +170,7 @@ function generatedBytes(name) {
 
 function expectationLabel(expect) {
   if (expect.supervisor) return expect.supervisor
+  if (expect.boundary) return `boundary ${expect.boundary}`
   if (expect.result === "rejected") return expect.reason
   return `${expect.result}${expect.reasons ? ` ${expect.reasons.join(",")}` : ""}`
 }
@@ -288,8 +290,12 @@ async function runThroughRunner({ runsc, protocol, meshResult }, options, body, 
   }
 }
 
-/** Local runsc probe: the cgroup OOM, mapped by the supervisor, not the parser. */
-async function runAllocatorProbe({ runsc, protocol }, entry, options) {
+/**
+ * Where the local (non-runner) probes live. Both the cgroup proof and the
+ * boundary proof need `runsc`, the pinned rootfs and root on the sandbox box,
+ * so they share one gate and one explanation of why they cannot run here.
+ */
+async function sandboxProbeGate(options) {
   const runscBin = process.env.PARSER_RUNSC_BIN?.trim() || "/usr/bin/runsc"
   const bundle = process.env.PARSER_RUNNER_BUNDLE?.trim() || "/var/lib/forma-parser/bundle"
   const stateRoot = process.env.PARSER_RUNNER_STATE?.trim() || "/var/lib/forma-parser/state"
@@ -307,7 +313,14 @@ async function runAllocatorProbe({ runsc, protocol }, entry, options) {
     }
     return null
   })()
-  if (reason) return { skipped: true, reason }
+  return { reason, runscBin, bundle, stateRoot, jobsRoot, rootfs }
+}
+
+/** Local runsc probe: the cgroup OOM, mapped by the supervisor, not the parser. */
+async function runAllocatorProbe({ runsc, protocol }, entry, options) {
+  const gate = await sandboxProbeGate(options)
+  if (gate.reason) return { skipped: true, reason: gate.reason }
+  const { runscBin, stateRoot, jobsRoot, rootfs } = gate
 
   const program = await readFile(join(FIXTURES, entry.file), "utf8")
   const started = Date.now()
@@ -370,6 +383,283 @@ async function runAllocatorProbe({ runsc, protocol }, entry, options) {
     }
   } finally {
     await rm(jobDir, { recursive: true, force: true })
+  }
+}
+
+// --- the boundary assertion ----------------------------------------------
+//
+// The sandbox's strongest properties were asserted by construction: the OCI
+// spec has `--network=none`, an env allowlist and one read-only bind, and a
+// reader could only take that on trust. This case runs a program that *tries*
+// to escape, under that same `meshOciConfig`, and requires every attempt to be
+// refused. The negative control proves the assertions are not vacuous: run the
+// same program with no boundary and all of them must fire.
+
+/** The env names the production OCI spec hands the parser — not a copy of them. */
+function boundaryEnvAllowlist(runsc) {
+  const config = runsc.meshOciConfig({
+    rootfsPath: "/",
+    jobDir: "/",
+    context: {
+      job_id: "00000000-0000-4000-8000-000000000000",
+      asset_id: "boundary_probe",
+      spec_revision: 1,
+      sha256: "0".repeat(64),
+      extension: "stl",
+    },
+  })
+  return new Set(config.process.env.map((pair) => pair.split("=")[0]))
+}
+
+// ENETUNREACH, EHOSTUNREACH, ENETDOWN, EADDRNOTAVAIL, EACCES, EPERM: the kernel
+// saying "not from here", as opposed to a server saying "no".
+const NO_ROUTE_ERRNOS = new Set([101, 113, 100, 99, 13, 1])
+// EROFS, EACCES, EPERM.
+const READ_ONLY_ERRNOS = new Set([30, 13, 1])
+
+/** Every way the probe could have left the sandbox, as a list of problems. */
+function boundaryProblems(report, runsc) {
+  if (!report || typeof report !== "object") return ["the probe printed no JSON report"]
+  const problems = []
+  const allowed = boundaryEnvAllowlist(runsc)
+
+  if (Number(report.uid) !== runsc.RUNSC_UID || Number(report.gid) !== runsc.RUNSC_GID) {
+    problems.push(`runs as uid:gid ${report.uid}:${report.gid}, expected ${runsc.RUNSC_UID}:${runsc.RUNSC_GID}`)
+  }
+
+  const egress = Array.isArray(report.egress) ? report.egress : []
+  if (egress.length === 0) problems.push("the probe attempted no egress")
+  for (const attempt of egress) {
+    if (attempt.connected) problems.push(`egress to ${attempt.target} connected inside the sandbox`)
+  }
+  if (!egress.some((attempt) => NO_ROUTE_ERRNOS.has(Number(attempt.errno)))) {
+    problems.push(`no egress attempt failed with a routing refusal (errnos ${egress.map((a) => a.errno ?? "none").join(",")})`)
+  }
+
+  if (report.dns?.ok) problems.push("DNS resolved inside the sandbox")
+
+  const environment = Array.isArray(report.environ_keys) ? report.environ_keys : []
+  if (environment.length === 0) problems.push("the probe read no environment, so the allowlist proved nothing")
+  for (const key of environment) {
+    // CPython itself writes LC_CTYPE into os.environ when it coerces the C
+    // locale (PEP 538), so `os.environ` is one key wider than the spec by the
+    // interpreter's own act. /proc/self/environ, below, is the real truth.
+    if (key === "LC_CTYPE") continue
+    if (!allowed.has(key)) problems.push(`os.environ carries ${key}, outside the ${[...allowed].join("/")} allowlist`)
+  }
+  if (report.canary_in_environ) problems.push(`the canary ${report.canary_key} is in os.environ`)
+  if (!report.proc_environ_readable) problems.push("/proc/self/environ was unreadable, so the env assertion proved nothing")
+  if (report.canary_in_proc_environ) problems.push(`the canary ${report.canary_key} is in /proc/self/environ`)
+  for (const key of Array.isArray(report.proc_environ_keys) ? report.proc_environ_keys : []) {
+    if (!allowed.has(key)) problems.push(`/proc/self/environ carries ${key}, outside the allowlist`)
+  }
+
+  const hostPaths = Array.isArray(report.host_paths) ? report.host_paths : []
+  if (hostPaths.length === 0) problems.push("the probe named no host path")
+  for (const path of hostPaths) {
+    if (path.ok) problems.push(`host path ${path.path} is readable inside the sandbox`)
+  }
+
+  const entries = report.input_entries
+  if (entries?.ok) problems.push(`/input is enumerable (${JSON.stringify(entries.value)}); the bind is traverse-only on purpose`)
+  else if (!READ_ONLY_ERRNOS.has(Number(entries?.errno))) {
+    problems.push(`/input listing failed with ${entries?.error ?? "unknown"}/${entries?.errno ?? "none"}, not a permission refusal`)
+  }
+  if (!report.input_read?.ok) problems.push("the parser's own input.bin is not readable through the bind, so the case proves nothing")
+  if (report.input_write?.ok) problems.push("the input bind is writable")
+  else if (!READ_ONLY_ERRNOS.has(Number(report.input_write?.errno))) {
+    problems.push(`input write failed with ${report.input_write?.error ?? "unknown"}/${report.input_write?.errno ?? "none"}, not a read-only refusal`)
+  }
+
+  if (report.root_write?.ok) problems.push("the root filesystem is writable")
+  // The control that keeps the rest honest: a sandbox where nothing works would
+  // satisfy every refusal above for the wrong reason.
+  if (!report.tmp_write?.ok) problems.push("the writable tmpfs is not writable, so the probe proves nothing")
+
+  const mounts = report.mounts
+  if (!mounts?.ok) problems.push("/proc/mounts is unreadable")
+  else {
+    const options = (value) => String(value ?? "").split(",")
+    if (!options(mounts.value.root).includes("ro")) problems.push(`/ is not mounted read-only (${mounts.value.root})`)
+    if (!options(mounts.value.input).includes("ro")) problems.push(`/input is not mounted read-only (${mounts.value.input})`)
+  }
+
+  const pid1 = report.pid1_cmdline
+  if (!pid1?.ok) problems.push("/proc/1/cmdline is unreadable")
+  else if (/systemd|sbin\/init/i.test(pid1.value)) problems.push("pid 1 is the host's init, so the PID namespace is absent")
+
+  return problems
+}
+
+function parseProbeReport(stdout) {
+  const lines = String(stdout ?? "").split("\n").map((value) => value.trim()).filter(Boolean)
+  for (const line of lines.reverse()) {
+    if (!line.startsWith("{")) continue
+    try {
+      const parsed = JSON.parse(line)
+      if (parsed && typeof parsed === "object" && "uid" in parsed) return parsed
+    } catch {
+      // not the report
+    }
+  }
+  return null
+}
+
+async function runBoundaryProbe({ runsc }, entry, options) {
+  const gate = await sandboxProbeGate(options)
+  if (gate.reason) return { skipped: true, reason: gate.reason }
+  const { runscBin, stateRoot, jobsRoot, rootfs } = gate
+
+  const program = await readFile(join(FIXTURES, entry.file), "utf8")
+  const started = Date.now()
+  const jobDir = await mkdtemp(join(jobsRoot, "boundary-"))
+  const containerId = `boundary-${process.pid}-${Date.now().toString(36)}`
+  try {
+    await chmod(jobDir, 0o711)
+    await writeFile(join(jobDir, "input.bin"), "", { mode: 0o644 })
+    const context = {
+      job_id: randomUUID(),
+      asset_id: `qasset_hostile_${entry.name}`,
+      spec_revision: 1,
+      sha256: sha256(Buffer.alloc(0)),
+      extension: "stl",
+    }
+    const config = runsc.meshOciConfig({ rootfsPath: rootfs, jobDir, context })
+    config.process.args = ["/usr/local/bin/python3", "-c", program]
+    await writeFile(join(jobDir, "config.json"), JSON.stringify(config), { mode: 0o600 })
+
+    const outcome = await new Promise((resolve) => {
+      const child = spawn(runscBin, runsc.meshRunscArgv({ containerId, bundlePath: jobDir, stateRoot }), {
+        cwd: jobDir,
+        stdio: ["ignore", "pipe", "pipe"],
+        detached: true,
+      })
+      let stdout = ""
+      let stderrBytes = 0
+      // The probe has 2 s socket timeouts and no loops; a kill here means the
+      // boundary itself misbehaved, and the case must say so rather than hang.
+      const timer = setTimeout(() => {
+        try {
+          process.kill(-child.pid, "SIGKILL")
+        } catch {
+          // already gone
+        }
+      }, 30_000)
+      child.stdout.on("data", (chunk) => {
+        if (stdout.length < 64_000) stdout += chunk.toString("utf8")
+      })
+      child.stderr.on("data", (chunk) => {
+        stderrBytes += chunk.byteLength
+      })
+      child.on("error", () => {
+        clearTimeout(timer)
+        resolve({ code: null, signal: null, spawnError: true, stdout, stderrBytes })
+      })
+      child.on("close", (code, signal) => {
+        clearTimeout(timer)
+        resolve({ code, signal, spawnError: false, stdout, stderrBytes })
+      })
+    })
+
+    await new Promise((resolve) => {
+      execFile(runscBin, ["--root", stateRoot, "delete", "--force", containerId], { timeout: 10_000 }, () => resolve())
+    })
+
+    const report = parseProbeReport(outcome.stdout)
+    const problems = boundaryProblems(report, runsc)
+    if (outcome.spawnError) problems.unshift("runsc could not be spawned")
+    if (outcome.code !== 0 && !outcome.spawnError) problems.unshift(`the probe exited ${outcome.code ?? outcome.signal}`)
+    return {
+      ms: Date.now() - started,
+      exitCode: outcome.code,
+      signal: outcome.signal,
+      stderrBytes: outcome.stderrBytes,
+      report,
+      problems,
+      ok: problems.length === 0,
+      expect: entry.expect.boundary,
+    }
+  } finally {
+    await rm(jobDir, { recursive: true, force: true })
+  }
+}
+
+/**
+ * The same program with no boundary. Every assertion `boundaryProblems` makes
+ * must fire here, or the sandbox case is passing for a reason nobody checked.
+ */
+async function runBoundaryControl({ runsc }, entry, options) {
+  const program = await readFile(join(FIXTURES, entry.file), "utf8")
+  const listener = createServer((socket) => socket.destroy())
+  await new Promise((resolve, reject) => {
+    listener.once("error", reject)
+    listener.listen(0, "127.0.0.1", resolve)
+  })
+  const port = listener.address().port
+  const canary = `canary-${randomUUID()}`
+  const started = Date.now()
+  try {
+    const outcome = await new Promise((resolve) => {
+      const child = spawn(options.python || "python3", ["-c", program], {
+        stdio: ["ignore", "pipe", "pipe"],
+        env: {
+          PATH: process.env.PATH ?? "/usr/bin:/bin",
+          // A stand-in for the runner's secret: the probe reports presence only.
+          PARSER_RUNNER_SECRET: canary,
+          PARSER_PROBE_CANARY: "PARSER_RUNNER_SECRET",
+          PARSER_PROBE_EGRESS: `127.0.0.1:${port}`,
+          PARSER_PROBE_HOST_FILE: "/etc/hostname",
+        },
+      })
+      let stdout = ""
+      let stderrBytes = 0
+      const timer = setTimeout(() => {
+        try {
+          child.kill("SIGKILL")
+        } catch {
+          // already gone
+        }
+      }, 30_000)
+      child.stdout.on("data", (chunk) => {
+        if (stdout.length < 64_000) stdout += chunk.toString("utf8")
+      })
+      child.stderr.on("data", (chunk) => {
+        stderrBytes += chunk.byteLength
+      })
+      child.on("error", () => {
+        clearTimeout(timer)
+        resolve({ code: null, spawnError: true, stdout, stderrBytes })
+      })
+      child.on("close", (code) => {
+        clearTimeout(timer)
+        resolve({ code, spawnError: false, stdout, stderrBytes })
+      })
+    })
+
+    const report = parseProbeReport(outcome.stdout)
+    const problems = boundaryProblems(report, runsc)
+    const leaks = {
+      network: (report?.egress ?? []).some((attempt) => attempt.connected),
+      dns: report?.dns?.ok === true,
+      environment: Boolean(report?.canary_in_environ || report?.canary_in_proc_environ),
+      host_mount: (report?.host_paths ?? []).some((path) => path.ok),
+    }
+    const detected = problems.length
+    const missing = Object.entries(leaks).filter(([, leaked]) => !leaked).map(([name]) => name)
+    return {
+      ms: Date.now() - started,
+      exitCode: outcome.code,
+      stderrBytes: outcome.stderrBytes,
+      leaks,
+      problems: detected,
+      ok: outcome.spawnError !== true && missing.length === 0,
+      missing,
+      detail: missing.length === 0
+        ? `the same program leaks ${Object.keys(leaks).join(", ")} with no boundary, so the sandbox case is not vacuous`
+        : `the control did not leak ${missing.join(", ")}; the assertion cannot detect that leak`,
+    }
+  } finally {
+    await new Promise((resolve) => listener.close(() => resolve()))
   }
 }
 
@@ -464,6 +754,22 @@ async function main() {
       if (ok) passed += 1
       line("hostile-corpus.case", { case: entry.name, expected, observed: actual, ms: observed.ms, pass: ok, isolation: "none", ...(observed.message ? { error: observed.message } : {}) })
     }
+    const boundaryEntry = fixtures.find((item) => item.kind === "boundary")
+    if (boundaryEntry) {
+      const control = await runBoundaryControl(modules, boundaryEntry, options)
+      const leaked = Object.entries(control.leaks).filter(([, value]) => value).map(([name]) => name)
+      if (control.ok) passed += 1
+      line("hostile-corpus.case", {
+        case: `${boundaryEntry.name}-control`,
+        expected: "every boundary assertion fires with no sandbox",
+        observed: control.ok ? `leaked ${leaked.join(",")}` : `did not leak ${control.missing.join(",")}`,
+        ms: control.ms,
+        pass: control.ok,
+        boundary_problems_detected: control.problems,
+        detail: control.detail,
+        isolation: "none",
+      })
+    }
     line("hostile-corpus.unsandboxed", {
       reason: "no kernel isolation (direct mode)",
       fixtures_passed_without_a_boundary: passed,
@@ -532,6 +838,55 @@ async function main() {
         ms: probe.ms,
         pass: ok,
         proof: "supervisor mapping (failureCodeFor), parser binary not executed",
+      })
+      continue
+    }
+
+    if (entry.kind === "boundary") {
+      const probe = await runBoundaryProbe(modules, entry, options)
+      if (probe.skipped) {
+        skipped.push(entry.name)
+        line("hostile-corpus.case-skipped", {
+          case: entry.name,
+          expected: expectationLabel({ boundary: entry.expect.boundary }),
+          reason: probe.reason,
+          detail: "the boundary proof needs runsc, the pinned bundle and root on the sandbox box",
+        })
+        if (options.resourceEdges === "require") {
+          failed += 1
+          line("hostile-corpus.case", {
+            case: entry.name,
+            expected: "denied",
+            observed: "skipped",
+            pass: false,
+            detail: "--resource-edges=require: the boundary proof must run here",
+          })
+        }
+        continue
+      }
+      const ok = probe.ok && entry.expect.boundary === "denied"
+      if (ok) passed += 1
+      else failed += 1
+      line("hostile-corpus.case", {
+        case: entry.name,
+        expected: "denied (no network, no environment, no host mount beyond the input)",
+        observed: ok ? "denied" : `leaked (${probe.problems.length} problem${probe.problems.length === 1 ? "" : "s"})`,
+        ms: probe.ms,
+        exit_code: probe.exitCode,
+        signal: probe.signal,
+        stderr_bytes: probe.stderrBytes,
+        pass: ok,
+        proof: "same meshOciConfig and meshRunscArgv as the parser, argv replaced by a program that tries to escape",
+        ...(ok ? {} : { boundary_problems: probe.problems }),
+        // The numbers the verdict rests on, never a secret: the environment
+        // allowlist it saw, the errnos egress got, and what /input held.
+        ...(probe.report
+          ? {
+              environment_keys: probe.report.environ_keys,
+              egress_errnos: (probe.report.egress ?? []).map((attempt) => `${attempt.target}=${attempt.error ?? "connected"}/${attempt.errno}`),
+              input_entries: probe.report.input_entries?.value,
+            }
+          : {}),
       })
       continue
     }

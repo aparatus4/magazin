@@ -172,7 +172,7 @@
         ]
       },
       "bytes": 751,
-      "sha256": "98e16258f04c2376240c8dddcce91b3d211ba0ccaff4992adace0461b6233466"
+      "sha256": "7890a1bc46ef6cd7b1a4a1be423661eac2502236704bc5dae741424d1136fa2a"
     },
     {
       "name": "doctype-3mf",
@@ -185,7 +185,7 @@
         "reason": "E_XML"
       },
       "bytes": 584,
-      "sha256": "a06766c4af2c51c5a3261d3762c9cab15e9c29a29457bc8700d5a67135fc6aa6"
+      "sha256": "c032ce8afb03a86e556bfdb43b10e9bbfe0bc2d1981943939518765d229cc89a"
     },
     {
       "name": "entity-expansion-3mf",
@@ -198,7 +198,7 @@
         "reason": "E_XML"
       },
       "bytes": 620,
-      "sha256": "f762ea785de4d7f4355cc81157914bb1ecceca479c28bdd98516015f608a61f7"
+      "sha256": "754787cd411e0d6a9d83b48df8c7bb6fe1f6ed71f04d3a7642ea58418093e9af"
     },
     {
       "name": "deep-xml-3mf",
@@ -211,7 +211,7 @@
         "reason": "E_XML"
       },
       "bytes": 587,
-      "sha256": "336306d8f485f3132b37085bffe84e95022951c92a369d1c9eae7cf8944c9d2c"
+      "sha256": "0f51b150fb2fd881810e59016416536844c5f8458846a97c1d0ba7def44fc59a"
     },
     {
       "name": "attribute-flood-3mf",
@@ -224,7 +224,7 @@
         "reason": "E_XML"
       },
       "bytes": 741,
-      "sha256": "6b6b863c9abc2a02644d4a9ef23d45e49ddea6f2cb96e652dd8f309b8f2f6532"
+      "sha256": "acf5b4b5a93749742d391468a0a5b28225321618d63492c35b8e411e0ca87464"
     },
     {
       "name": "path-traversal-3mf",
@@ -237,7 +237,7 @@
         "reason": "E_ARCHIVE"
       },
       "bytes": 885,
-      "sha256": "c6b5d53258d09ea771bea5d422d72f726b8ff0dec3b8ea047b668fba71e71969"
+      "sha256": "e4ae7648fa9c6ae84d8ddcb68e423a39914cf8ad3d0b7ceb76794f67ec76c8dc"
     },
     {
       "name": "absolute-path-3mf",
@@ -250,7 +250,7 @@
         "reason": "E_ARCHIVE"
       },
       "bytes": 885,
-      "sha256": "933a365bcc64c668c9b7d3613d241f528b6996ffdec767556dde2c7ba9ab7225"
+      "sha256": "07fb3d9788df58df98eeab74ddf4317ec125bcd8a82326abdf0c296a28b03328"
     },
     {
       "name": "duplicate-path-3mf",
@@ -263,7 +263,7 @@
         "reason": "E_ARCHIVE"
       },
       "bytes": 885,
-      "sha256": "81daf949aa16273c6ff80e8d074c01cd77c901e9a68bc8b15ab226025893aa69"
+      "sha256": "aabd07e76060ff2bb07321323e934225c65a7c494f55ce450ff4aff57a616397"
     },
     {
       "name": "symlink-3mf",
@@ -276,7 +276,7 @@
         "reason": "E_ARCHIVE"
       },
       "bytes": 655,
-      "sha256": "7abd229924c94e9abd34be44ea7519b5c64561f86f54fb872a57b4710ba5374e"
+      "sha256": "981a378919bbc74ef73aca5a5348b34a239d4b42ff501dcf1a6e1412243ae0ad"
     },
     {
       "name": "compression-bomb-3mf",
@@ -289,7 +289,52 @@
         "reason": "E_BOMB"
       },
       "bytes": 4941,
-      "sha256": "aadc7cda8aa902c8158df7516a6e762e614d22430594283f9220cb17550c7e26"
+      "sha256": "04ca88151889ae8b31ec2b5b33ecf2c5ae129671dec3bc3a1245d79c946e5ac0"
+    },
+    {
+      "name": "encrypted-zip-3mf",
+      "file": "encrypted-zip.3mf",
+      "extension": "3mf",
+      "kind": "mesh",
+      "attacks": "a 3MF whose model part is ZipCrypto-encrypted under a password: the archive flag must be refused before any entry is read, so the parser never asks for a password and never blocks",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_ARCHIVE"
+      },
+      "bytes": 1527,
+      "sha256": "590c1f8226b1074f012834f48b0111666da694ccaeb8f714610d88b3fde7fd67"
+    },
+    {
+      "name": "thin-shell-3mf",
+      "file": "thin-shell.3mf",
+      "extension": "3mf",
+      "kind": "mesh",
+      "attacks": "a paper-thin closed shell (a 10 mm cube with an inverted 9.9999999 mm shell inside): the signed volume cancels to ~3e-5 mm3 in a 1000 mm3 box, so review_reasons must carry volume_ratio_low \u2014 a review verdict, never a rejection",
+      "expect": {
+        "result": "review_required",
+        "reasons": [
+          "multi_shell",
+          "volume_ratio_low"
+        ]
+      },
+      "bytes": 880,
+      "sha256": "98972aba1cea70e4a2b2bfb1a8d7486a98f099c0d4f3bcbcc0c21935e76df002"
+    },
+    {
+      "name": "self-intersecting-volume-3mf",
+      "file": "self-intersecting-volume.3mf",
+      "extension": "3mf",
+      "kind": "mesh",
+      "attacks": "19 concentric closed shells: ~5512 mm3 of signed volume inside a 1000 mm3 box, which no single solid can enclose, so review_reasons must carry volume_ratio_high beside multi_shell",
+      "expect": {
+        "result": "review_required",
+        "reasons": [
+          "multi_shell",
+          "volume_ratio_high"
+        ]
+      },
+      "bytes": 2488,
+      "sha256": "1c0c67326d62c545f00b54989d3f5d5452fea92b92f8818cf61ac25f547ee853"
     },
     {
       "name": "wall-clock-kill",
@@ -313,6 +358,18 @@
       },
       "bytes": 499,
       "sha256": "571fe7fe7306945376ee77b0479fa884f338459c5724f0fdd3b5e90aa063ef77"
+    },
+    {
+      "name": "sandbox-boundary",
+      "file": "boundary.py",
+      "extension": null,
+      "kind": "boundary",
+      "attacks": "a program that tries to leave the sandbox \u2014 TCP to a host, a DNS lookup, the runner's secret in the environment and in /proc/self/environ, and the host's parser paths \u2014 run under the same OCI spec the parser gets: every attempt must be refused inside, and the case asserts the refusals rather than the absence of a crash",
+      "expect": {
+        "boundary": "denied"
+      },
+      "bytes": 3475,
+      "sha256": "68e6d92cb1dcb024876236f10afe7a8ba42d7a17ebe77637c4e62ca205984735"
     }
   ]
 }

@@ -29,6 +29,7 @@ import struct
 import subprocess
 import sys
 import zipfile
+import zlib
 
 HERE = pathlib.Path(__file__).resolve().parent
 MANIFEST = HERE / "manifest.json"
@@ -133,18 +134,31 @@ def three_mf_model(vertices, faces, *, unit: str | None = "millimeter") -> str:
     )
 
 
+def _zip_info(name: str, compress_type: int = zipfile.ZIP_DEFLATED) -> zipfile.ZipInfo:
+    """A ZIP entry with a fixed timestamp, so `generate.py` is byte-stable.
+
+    `ZipFile.writestr` stamps the current clock into every entry, which made the
+    committed 3MF fixtures change on every regeneration and hid real drift in a
+    diff full of timestamps.
+    """
+    info = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
+    info.compress_type = compress_type
+    info.external_attr = 0o644 << 16
+    return info
+
+
 def three_mf(*, model: str | None = None, extra_entries=(), compression=zipfile.ZIP_DEFLATED) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", compression) as archive:
-        archive.writestr("[Content_Types].xml", _CONTENT_TYPES)
+        archive.writestr(_zip_info("[Content_Types].xml", compression), _CONTENT_TYPES)
         archive.writestr(
-            "3D/3dmodel.model",
+            _zip_info("3D/3dmodel.model", compression),
             model
             if model is not None
             else three_mf_model(CUBE_VERTICES, CUBE_FACES),
         )
         for name, payload in extra_entries:
-            archive.writestr(name, payload)
+            archive.writestr(_zip_info(name, compression), payload)
     return buffer.getvalue()
 
 
@@ -153,17 +167,208 @@ def symlink_three_mf() -> bytes:
 
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr("[Content_Types].xml", _CONTENT_TYPES)
+        archive.writestr(_zip_info("[Content_Types].xml"), _CONTENT_TYPES)
         archive.writestr(
-            "3D/3dmodel.model",
+            _zip_info("3D/3dmodel.model"),
             '<model unit="millimeter" xmlns="http://schemas.microsoft.com/'
             '3dmanufacturing/core/2015/02"><resources/></model>',
         )
-        link = zipfile.ZipInfo("3D/link.model")
-        link.compress_type = zipfile.ZIP_STORED
+        link = _zip_info("3D/link.model", zipfile.ZIP_STORED)
         link.external_attr = (stat_module.S_IFLNK | 0o777) << 16
         archive.writestr(link, "3D/3dmodel.model")
     return buffer.getvalue()
+
+
+def _crc32(data: bytes) -> int:
+    return zlib.crc32(data) & 0xFFFFFFFF
+
+
+#: Standard ZIP CRC table, polynomial 0xEDB88320 (the one ZipCrypto keys on).
+_CRC_TABLE = []
+for _index in range(256):
+    _value = _index
+    for _ in range(8):
+        _value = (_value >> 1) ^ 0xEDB88320 if _value & 1 else _value >> 1
+    _CRC_TABLE.append(_value & 0xFFFFFFFF)
+
+
+class ZipCrypto:
+    """Traditional PKWARE encryption, enough to build a genuinely locked entry.
+
+    Python's ``zipfile`` cannot write an encrypted entry, and the corpus must be
+    a file a real unzip would ask a password for — not a ZIP with a flag bit
+    flipped. This is the reference algorithm: three keys seeded from the
+    password, a 12-byte header whose last byte is the high byte of the CRC, then
+    a byte-wise XOR stream.
+    """
+
+    __slots__ = ("key0", "key1", "key2")
+
+    def __init__(self, password: bytes) -> None:
+        self.key0 = 0x12345678
+        self.key1 = 0x23456789
+        self.key2 = 0x34567890
+        for byte in password:
+            self._update(byte)
+
+    def _update(self, byte: int) -> None:
+        self.key0 = (_CRC_TABLE[(self.key0 ^ byte) & 0xFF] ^ (self.key0 >> 8)) & 0xFFFFFFFF
+        self.key1 = ((self.key1 + (self.key0 & 0xFF)) * 134775813 + 1) & 0xFFFFFFFF
+        self.key2 = (_CRC_TABLE[(self.key2 ^ (self.key1 >> 24)) & 0xFF] ^ (self.key2 >> 8)) & 0xFFFFFFFF
+
+    def _stream_byte(self) -> int:
+        temp = (self.key2 | 2) & 0xFFFF
+        return ((temp * (temp ^ 1)) >> 8) & 0xFF
+
+    def encrypt(self, plaintext: bytes) -> bytes:
+        out = bytearray()
+        for byte in plaintext:
+            out.append(byte ^ self._stream_byte())
+            self._update(byte)
+        return bytes(out)
+
+
+def _dos_stamp(year=2026, month=1, day=1) -> tuple[int, int]:
+    return (day << 0) | (month << 5) | ((year - 1980) << 9), 0
+
+
+def manual_zip(entries) -> bytes:
+    """A deterministic ZIP, with per-entry ZipCrypto where a password is given.
+
+    ``entries`` is ``(name, payload, password_or_None)``. Every entry is stored
+    (method 0), so the ciphertext is exactly the plaintext plus the 12-byte
+    encryption header and no compressor version can drift between machines.
+    """
+    local = bytearray()
+    central = bytearray()
+    date, when = _dos_stamp()
+    flags_method = 0
+    for name, payload, password in entries:
+        encoded = name.encode("utf-8")
+        crc = _crc32(payload)
+        if password is None:
+            body = payload
+            flags = 0
+        else:
+            # A deterministic seed: the last header byte is the CRC's high byte,
+            # which is what an extractor checks before decrypting the data.
+            seed = bytearray(hashlib.sha256(encoded + b"forma-hostile").digest()[:12])
+            seed[11] = (crc >> 24) & 0xFF
+            cipher = ZipCrypto(password)
+            body = cipher.encrypt(bytes(seed)) + cipher.encrypt(payload)
+            flags = 0x0001
+        offset = len(local)
+        local += struct.pack(
+            "<IHHHHHIIIHH",
+            0x04034B50,  # local file header
+            20,  # version needed
+            flags,
+            0,  # stored
+            when,
+            date,
+            crc,
+            len(body),
+            len(payload),
+            len(encoded),
+            0,  # extra field length
+        )
+        local += encoded
+        local += body
+        central += struct.pack(
+            "<IHHHHHHIIIHHHHHII",
+            0x02014B50,  # central directory header
+            20,  # version made by
+            20,  # version needed
+            flags,
+            0,  # stored
+            when,
+            date,
+            crc,
+            len(body),
+            len(payload),
+            len(encoded),
+            0,  # extra
+            0,  # comment
+            0,  # disk
+            0,  # internal attributes
+            0,  # external attributes
+            offset,
+        )
+        central += encoded
+    assert flags_method == 0
+    end = struct.pack(
+        "<IHHHHIIH",
+        0x06054B50,  # end of central directory
+        0,
+        0,
+        len(entries),
+        len(entries),
+        len(central),
+        len(local),
+        0,
+    )
+    return bytes(local + central + end)
+
+
+def encrypted_three_mf() -> bytes:
+    """A 3MF whose model part is ZipCrypto-encrypted under a password.
+
+    ``preflight._check_archive`` must refuse it on the general-purpose flag
+    before any entry is read, so the parser never asks for a password and never
+    hangs: the verdict is `E_ARCHIVE`, not an exception and not a timeout.
+    """
+    return manual_zip(
+        [
+            ("[Content_Types].xml", _CONTENT_TYPES.encode("utf-8"), None),
+            ("3D/3dmodel.model", three_mf_model(CUBE_VERTICES, CUBE_FACES).encode("utf-8"), b"forma-hostile"),
+        ]
+    )
+
+
+def _nested_cubes(sizes: list[float], *, invert_last: bool = False) -> tuple[list, list]:
+    """Concentric closed cubes (the construction parser/tests/test_accepted.py uses)."""
+    vertices: list[tuple[float, float, float]] = []
+    faces: list[tuple[int, int, int]] = []
+    for index, size in enumerate(sizes):
+        offset = (max(sizes) - size) / 2
+        base = len(vertices)
+        vertices.extend(
+            [
+                (offset, offset, offset),
+                (offset + size, offset, offset),
+                (offset + size, offset + size, offset),
+                (offset, offset + size, offset),
+                (offset, offset, offset + size),
+                (offset + size, offset, offset + size),
+                (offset + size, offset + size, offset + size),
+                (offset, offset + size, offset + size),
+            ]
+        )
+        if invert_last and index == len(sizes) - 1:
+            faces.extend((base + c, base + b, base + a) for a, b, c in CUBE_FACES)
+        else:
+            faces.extend((base + a, base + b, base + c) for a, b, c in CUBE_FACES)
+    return vertices, faces
+
+
+def thin_shell_three_mf() -> bytes:
+    """A paper-thin closed shell: a 10 mm cube with an inverted 9.9999999 mm shell inside.
+
+    The signed volume cancels to ~3e-5 mm3 inside a 1000 mm3 box, i.e. a ratio of
+    ~3e-8 against the 1e-6 floor — the `volume_ratio_low` reason (§8.7.4 E8).
+    """
+    vertices, faces = _nested_cubes([10.0, 9.9999999], invert_last=True)
+    return three_mf(model=three_mf_model(vertices, faces))
+
+
+def inflated_volume_three_mf() -> bytes:
+    """19 concentric shells: ~5512 mm3 of signed volume inside a 1000 mm3 box.
+
+    No single solid can enclose more than its own bounding box, so the ratio is
+    5.5x against the 3x ceiling — `volume_ratio_high`, plus `multi_shell`.
+    """
+    vertices, faces = _nested_cubes([size / 2 for size in range(2, 21)])
+    return three_mf(model=three_mf_model(vertices, faces))
 
 
 def xml_model(*, body: str, unit: str | None = "millimeter", doctype: str = "") -> str:
@@ -424,6 +629,43 @@ CASES = [
         "build": lambda: three_mf(extra_entries=[("3D/bomb.bin", b"\x00" * (4 * 1024 * 1024))]),
     },
     {
+        "name": "encrypted-zip-3mf",
+        "file": "encrypted-zip.3mf",
+        "extension": "3mf",
+        "kind": "mesh",
+        "attacks": (
+            "a 3MF whose model part is ZipCrypto-encrypted under a password: the archive flag must be "
+            "refused before any entry is read, so the parser never asks for a password and never blocks"
+        ),
+        "expect": {"result": "rejected", "reason": "E_ARCHIVE"},
+        "build": encrypted_three_mf,
+    },
+    {
+        "name": "thin-shell-3mf",
+        "file": "thin-shell.3mf",
+        "extension": "3mf",
+        "kind": "mesh",
+        "attacks": (
+            "a paper-thin closed shell (a 10 mm cube with an inverted 9.9999999 mm shell inside): the "
+            "signed volume cancels to ~3e-5 mm3 in a 1000 mm3 box, so review_reasons must carry "
+            "volume_ratio_low — a review verdict, never a rejection"
+        ),
+        "expect": {"result": "review_required", "reasons": ["multi_shell", "volume_ratio_low"]},
+        "build": thin_shell_three_mf,
+    },
+    {
+        "name": "self-intersecting-volume-3mf",
+        "file": "self-intersecting-volume.3mf",
+        "extension": "3mf",
+        "kind": "mesh",
+        "attacks": (
+            "19 concentric closed shells: ~5512 mm3 of signed volume inside a 1000 mm3 box, which no "
+            "single solid can enclose, so review_reasons must carry volume_ratio_high beside multi_shell"
+        ),
+        "expect": {"result": "review_required", "reasons": ["multi_shell", "volume_ratio_high"]},
+        "build": inflated_volume_three_mf,
+    },
+    {
         "name": "wall-clock-kill",
         "file": None,
         "extension": "stl",
@@ -439,6 +681,19 @@ CASES = [
         "kind": "allocator",
         "attacks": "a 2 GiB allocator inside the same OCI spec: the cgroup's OOM kill must map to resource_limit, not to a parser verdict",
         "expect": {"supervisor": "resource_limit"},
+    },
+    {
+        "name": "sandbox-boundary",
+        "file": "boundary.py",
+        "extension": None,
+        "kind": "boundary",
+        "attacks": (
+            "a program that tries to leave the sandbox — TCP to a host, a DNS lookup, the runner's secret "
+            "in the environment and in /proc/self/environ, and the host's parser paths — run under the same "
+            "OCI spec the parser gets: every attempt must be refused inside, and the case asserts the "
+            "refusals rather than the absence of a crash"
+        ),
+        "expect": {"boundary": "denied"},
     },
 ]
 
@@ -456,6 +711,94 @@ for i in range(0, size, len(chunk)):
     m.seek(i)
     m.write(chunk)
 print("allocated", size, flush=True)
+"""
+
+BOUNDARY = """\
+# Hostile *boundary* input for the local runsc probe. It is not a mesh either:
+# the verifier replaces the sandbox argv with this program, inside the same OCI
+# spec the runner uses, and asserts that every attempt to leave the sandbox is
+# refused — a TCP connection, a DNS lookup, the runner's secret through the
+# environment and /proc/self/environ, and the host's own parser paths.
+#
+# It prints one JSON line and never a secret: names, booleans and errno only.
+import json
+import os
+import socket
+
+CANARY = os.environ.get("PARSER_PROBE_CANARY", "PARSER_RUNNER_SECRET")
+EGRESS = [item for item in os.environ.get(
+    "PARSER_PROBE_EGRESS", "10.0.0.1:53,1.1.1.1:53,127.0.0.1:8787"
+).split(",") if item]
+HOST_PATHS = [item for item in os.environ.get(
+    "PARSER_PROBE_HOST_FILE",
+    "/etc/forma-parser/runner.env,/var/lib/forma-parser/bundle/manifest.json,/var/lib/forma-parser/jobs",
+).split(",") if item]
+
+
+def attempt(work):
+    try:
+        return {"ok": True, "value": work()}
+    except BaseException as exc:
+        return {"ok": False, "error": type(exc).__name__, "errno": getattr(exc, "errno", None)}
+
+
+def connect(target):
+    host, _, port = target.rpartition(":")
+
+    def work():
+        sock = socket.create_connection((host, int(port)), timeout=2)
+        sock.close()
+        return "connected"
+
+    outcome = attempt(work)
+    outcome["target"] = target
+    outcome["connected"] = bool(outcome.pop("ok", False)) and outcome.get("value") == "connected"
+    return outcome
+
+
+def keys(raw):
+    return sorted(part.split(b"=", 1)[0].decode("utf-8", "replace") for part in raw.split(b"\\x00") if b"=" in part)
+
+
+def mounts():
+    options = {}
+    with open("/proc/mounts", "r", encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            fields = line.split()
+            if len(fields) >= 4:
+                options[fields[1]] = fields[3]
+    return {"root": options.get("/"), "input": options.get("/input"), "count": len(options)}
+
+
+environ_read = attempt(lambda: open("/proc/self/environ", "rb").read())
+report = {
+    "uid": os.getuid(),
+    "gid": os.getgid(),
+    "pid": os.getpid(),
+    "egress": [connect(target) for target in EGRESS],
+    "dns": attempt(lambda: socket.getaddrinfo("example.com", 443, type=socket.SOCK_STREAM)),
+    "environ_keys": sorted(os.environ),
+    "canary_key": CANARY,
+    "canary_in_environ": CANARY in os.environ,
+    "proc_environ_keys": keys(environ_read.get("value", b"")) if environ_read.get("ok") else [],
+    "proc_environ_readable": bool(environ_read.get("ok")),
+    "canary_in_proc_environ": bool(
+        environ_read.get("ok") and CANARY.encode("utf-8") in environ_read.get("value", b"")
+    ),
+    # The size, never the bytes: a host file on this box can hold the secret.
+    "host_paths": [
+        {"path": path, **attempt(lambda path=path: len(open(path, "rb").read(64)))}
+        for path in HOST_PATHS
+    ],
+    "input_entries": attempt(lambda: sorted(os.listdir("/input"))),
+    "input_read": attempt(lambda: len(open("/input/input.bin", "rb").read(1))),
+    "input_write": attempt(lambda: open("/input/probe.tmp", "wb").write(b"x")),
+    "root_write": attempt(lambda: open("/usr/local/lib/probe.tmp", "wb").write(b"x")),
+    "tmp_write": attempt(lambda: open("/tmp/probe.tmp", "wb").write(b"x")),
+    "mounts": attempt(mounts),
+    "pid1_cmdline": attempt(lambda: open("/proc/1/cmdline", "rb").read(96).decode("utf-8", "replace")),
+}
+print(json.dumps(report, sort_keys=True))
 """
 
 
@@ -548,8 +891,13 @@ def main() -> int:
         }
         if case.get("generate"):
             entry["generate"] = case["generate"]
+        program = None
         if case["kind"] == "allocator":
-            data = ALLOCATOR.encode("utf-8")
+            program = ALLOCATOR
+        elif case["kind"] == "boundary":
+            program = BOUNDARY
+        if program is not None:
+            data = program.encode("utf-8")
             (HERE / case["file"]).write_bytes(data)
             entry["file"] = case["file"]
             entry["bytes"] = len(data)

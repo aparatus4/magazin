@@ -2,7 +2,7 @@
 
 A standing regression for the gVisor mesh-parser boundary (`PLAN.md` §9.7 item
 2568). Every case here is a file a customer could upload, or a resource edge the
-boundary must map — and every case is cheap: the committed corpus is ~24 KB, the
+boundary must map — and every case is cheap: the committed corpus is ~32 KB, the
 two bulky fixtures are generated into a temp dir at run time, and the whole run
 takes well under a minute on the sandbox box.
 
@@ -80,8 +80,12 @@ produced when the corpus was generated (`python3 generate.py --check`).
 | `duplicate-path-3mf` | `3D/3dmodel.model` and `3D/./3dmodel.model` | `E_ARCHIVE` |
 | `symlink-3mf` | a ZIP entry with symlink external attributes | `E_ARCHIVE` |
 | `compression-bomb-3mf` | 4 MiB of zeros deflated into ~5 KB | `E_BOMB` |
+| `encrypted-zip-3mf` | a ZipCrypto-encrypted model part, so an unzip would ask for a password | `E_ARCHIVE` |
+| `thin-shell-3mf` | a paper-thin closed shell: ~3e-5 mm³ of signed volume in a 1000 mm³ box | `review_required` + `multi_shell`, `volume_ratio_low` |
+| `self-intersecting-volume-3mf` | 19 concentric shells: ~5512 mm³ inside a 1000 mm³ box | `review_required` + `multi_shell`, `volume_ratio_high` |
 | `wall-clock-kill` | a legal 500k-triangle STL, generated, run under a sub-runtime budget | supervisor `timeout` |
 | `resource-allocator` | a 2 GiB allocator in the same OCI spec, local only | supervisor `resource_limit` |
+| `sandbox-boundary` | a program that tries to reach a host, resolve DNS, read the env for a secret and open host paths, in the same OCI spec, local only | every attempt refused |
 
 One case is deliberately **not** claimed: `E_SIZE`. The runner's 25 MiB body cap
 refuses an over-cap object before the parser starts (and a destroyed upload
@@ -109,6 +113,35 @@ standing corpus.
 the mesh is legal and how long it takes, then with `max(1000 ms, 40 % of
 measured)` to prove `parseRunnerResponse` maps `timed_out` to `timeout`. The
 output records both times.
+
+## How the boundary is proved
+
+`PROTOCOL.md` says the parser runs with no network, an environment allowlist and
+one read-only input bind. Until `sandbox-boundary` existed, that was a statement
+about the OCI spec rather than a test of it. The case runs `boundary.py` under
+the **same** `meshOciConfig`/`meshRunscArgv` as the parser (only `process.args`
+is replaced), and the program tries to leave:
+
+| Attempt | Refusal it must get |
+| --- | --- |
+| TCP to `10.0.0.1:53`, `1.1.1.1:53`, `127.0.0.1:8787` | no connection, and at least one errno in the routing class (`ENETUNREACH`/`EHOSTUNREACH`/`ENETDOWN`) |
+| `getaddrinfo("example.com")` | fails |
+| `os.environ` and `/proc/self/environ` | keys are a subset of the spec's own allowlist (CPython's own `LC_CTYPE` coercion aside); a canary named by `PARSER_RUNNER_SECRET` is absent from both |
+| `/etc/forma-parser/runner.env`, `/var/lib/forma-parser/{bundle/manifest.json,jobs}` | unreadable |
+| `/input` | `input.bin` is readable; the directory itself cannot be enumerated (traverse-only); a write there is refused read-only |
+| write to `/usr/local/lib` | refused; `/proc/mounts` shows `/` and `/input` as `ro` |
+| `/proc/1/cmdline` | the sandbox's own process, not the host's init |
+
+Two assertions keep it from passing vacuously: the writable `/tmp` **must** be
+writable (a sandbox where nothing works would satisfy every refusal for the
+wrong reason), and the environment is derived from `meshOciConfig` rather than
+copied, so adding a variable to the spec widens the test automatically.
+
+`--mode=direct --allow-unsandboxed` runs the same program with no boundary and
+requires all four leaks — network, DNS, environment, host mount — to be observed
+(`boundary_problems_detected` counts them). If the probe stops being able to
+detect a leak, that control fails and says which one, so the sandbox case cannot
+quietly become a green line that proves nothing.
 
 ## Removing the sandbox must not pass
 
