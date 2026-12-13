@@ -10,9 +10,10 @@
  * blocks its dev resources on the IP literal, the page never hydrates, and every
  * client-side check then fails for the wrong reason (PLAN.md §1.5).
  */
-import { chromium, firefox } from "playwright-core";
+import { chromium, firefox, webkit } from "playwright-core";
 
 import { resolveChromePath } from "../../browser-path.mjs";
+import { webkitLaunchEnv } from "./webkit-deps.mjs";
 
 export const BASE = (
   process.env.E2E_BASE_URL ??
@@ -22,17 +23,21 @@ export const BASE = (
 
 /**
  * Engine selection for cross-browser runs. Chromium uses the system Chrome
- * (the checkout journey's Stripe Element is proven there); `firefox` uses the
- * Playwright-bundled build. WebKit is deliberately absent: Playwright ships an
- * Ubuntu fallback build whose sonames (libicu74, libxml2.so.2, libjxl.so.0.8)
- * do not exist on this Arch box, so it cannot launch without replacing system
- * libraries — recorded in docs/qa/2026-12-11-qa-run.md, not silently skipped.
+ * (the checkout journey's Stripe Element is proven there); `firefox` and
+ * `webkit` use the Playwright-bundled builds.
+ *
+ * WebKit needs one host shim on this Arch workstation: Playwright's build is an
+ * Ubuntu one, and four soname families it links are absent here (ICU 74,
+ * `libxml2.so.2`, flite). `scripts/e2e/lib/webkit-deps.mjs` resolves exactly
+ * the sonames the real binary reports missing and preloads them from a
+ * user-owned directory — no root, no `apt`, no system change. Run
+ * `bash scripts/e2e/install-webkit-deps.sh` once to populate it.
  */
 export const ENGINE = (process.env.E2E_BROWSER ?? "chromium").toLowerCase();
 
-if (!["chromium", "firefox"].includes(ENGINE)) {
+if (!["chromium", "firefox", "webkit"].includes(ENGINE)) {
   throw new Error(
-    `E2E_BROWSER=${ENGINE} is not runnable here (supported: chromium, firefox)`,
+    `E2E_BROWSER=${ENGINE} is not runnable here (supported: chromium, firefox, webkit)`,
   );
 }
 
@@ -71,11 +76,13 @@ export async function createSuite(name, { viewport, clockTime } = {}) {
   const browser =
     ENGINE === "firefox"
       ? await firefox.launch({ headless: true })
-      : await chromium.launch({
-          executablePath: resolveChromePath(),
-          headless: true,
-          args: ["--disable-dev-shm-usage"],
-        });
+      : ENGINE === "webkit"
+        ? await webkit.launch({ headless: true, env: webkitLaunchEnv() })
+        : await chromium.launch({
+            executablePath: resolveChromePath(),
+            headless: true,
+            args: ["--disable-dev-shm-usage"],
+          });
 
   const context = await browser.newContext({
     viewport: viewport ?? { width: 1440, height: 1000 },

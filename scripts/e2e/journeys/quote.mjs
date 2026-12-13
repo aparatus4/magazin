@@ -1,9 +1,9 @@
 /**
- * Journey 3 (PLAN.md §8.5), two halves:
+ * Journey 3 (PLAN.md §8.5), three parts:
  *
  * 1. **Signed out** — `/ro/custom-printing/quote` says a quote belongs to an
  *    account instead of rendering a file step, and its sign-in control reaches
- *    a real login page. Before 2026-12-11 this journey assumed an anonymous file
+ *    a real login form. Before 2026-12-11 this journey assumed an anonymous file
  *    input that the quote-start flow (4d4e540) had replaced, and the control it
  *    did not click pointed at `/account/sign-in` — a route that does not exist.
  *
@@ -13,9 +13,25 @@
  *    register form once, then reused by signing in (the register budget is five
  *    attempts an hour, so a repeat run must not create another account).
  *
- * The upload PUT and the server-side analysis are not on this page yet (they
- * need the private buckets), so this journey proves the client-side intake
- * contract and the account gate, nothing more.
+ * 3. **Upload** (2026-12-13) — the submit the page actually renders is sent: a
+ *    quote is created, an upload intent is signed, the bytes are PUT to the
+ *    private gateway and finalize measures them. The journey lands on
+ *    `/account/quotes/<id>`, where the page has to state what happened and must
+ *    not invent a price. It then finds that quote in the owner's list.
+ *
+ * What this deliberately does **not** prove, and prints at the end: an
+ * **estimate**. The engine prices only from a published book, and
+ * `QUOTE_PRICING_RULES_JSON` is empty in this checkout (the owner's FDM book is
+ * a decision, not a number this suite may invent), so a finalised quote stops at
+ * its in-flight state. The check asserts the *honesty* of that state and the
+ * absence of a price, which stays true once the book is published: a priced
+ * quote must then show a price, and this check accepts either.
+ *
+ * Requires the local S3 gateway at :9100 for part 3
+ * (`~/.local/share/forma-dev-storage/start.sh`, `apps/medusa/DEV-STORAGE.md`).
+ * One quote is created per run and left behind, like the purchase journeys'
+ * orders. `quote:create` is 5/hour per customer, so repeated runs are bounded by
+ * the product's own budget.
  *
  * Run: `node scripts/e2e/journeys/quote.mjs`.
  */
@@ -124,7 +140,7 @@ await check("a session can be established for the file step", async () => {
 });
 
 await check(
-  "signed in, the quote page offers the file step and no fake submit",
+  "signed in, the quote page offers the menu, the file step and a real submit",
   async () => {
     await settle(page, "/ro/custom-printing/quote");
     await waitFor(page, ".quote-start");
@@ -132,11 +148,30 @@ await check(
     if (!(await page.locator(INPUT).count()))
       throw new Error("no file input on the signed-in quote page");
 
-    const submit = await page
-      .locator(".quote-start form button[type=submit]")
-      .count();
-    if (submit > 0)
-      throw new Error("the page renders a submit that would imply an upload");
+    // The menu is the studio's own capabilities document, not a hardcoded list —
+    // a page that renders three empty selects would still look like a form.
+    const selects = page.locator(".quote-start__options select");
+    if ((await selects.count()) !== 3)
+      throw new Error(`expected process/material/finish selects, saw ${await selects.count()}`);
+    for (let index = 0; index < 3; index += 1) {
+      const options = await selects.nth(index).locator("option").count();
+      if (options < 1) throw new Error(`select ${index} has no options`);
+    }
+
+    /**
+     * The 2026-12-04 shape of this check looked for
+     * `.quote-start form button[type=submit]` and called any hit a defect. That
+     * markup never existed — the component is a div with a `type="button"`
+     * control — so the check passed by selector, not by behaviour, for as long
+     * as the real upload path went unexercised. A submit is now the correct
+     * thing to find; what must be true is that it is disabled until a valid
+     * model is chosen.
+     */
+    const submit = page.locator(".quote-start__submit button");
+    if ((await submit.count()) !== 1)
+      throw new Error(`expected one submit control, saw ${await submit.count()}`);
+    if (!(await submit.isDisabled()))
+      throw new Error("the submit is enabled before a model is chosen");
   },
 );
 
@@ -196,6 +231,126 @@ await check("removing the file returns to the empty step", async () => {
 
   const file = await page.locator(".quote-start__file").count();
   if (file > 0) throw new Error("the file row stayed after remove");
+});
+
+/**
+ * Part 3 — the upload half (2026-12-13).
+ *
+ * The page makes three server calls in order (create → upload intent →
+ * finalize) and the browser's only job is PUTting the bytes to the signed URL,
+ * so the checks prove the chain landed rather than any single response: the
+ * redirect to the quote's own page, the honest status the page reports there,
+ * no invented price, and the row in the owner's list.
+ *
+ * The estimate is deliberately **not** asserted: `QUOTE_PRICING_RULES_JSON` is
+ * empty in this checkout, so the pipeline stops at its in-flight state. The
+ * check accepts a priced quote if a book is published — the rule it enforces is
+ * that the price block agrees with the status.
+ */
+const gatewayUp = await fetch("http://127.0.0.1:9100/", {
+  signal: AbortSignal.timeout(3_000),
+})
+  .then(() => true)
+  .catch(() => false);
+
+const IN_FLIGHT = [
+  "Încărcare în curs",
+  "În verificare",
+  "Se citește modelul",
+  "Verificare manuală",
+];
+const PRICED = ["Prețuit", "Așteaptă răspunsul tău"];
+
+let quotePath = null;
+
+await check(
+  "a real model is uploaded through create → intent → PUT → finalize",
+  async () => {
+    if (!gatewayUp) {
+      throw new Error(
+        "the local storage gateway is not reachable at http://127.0.0.1:9100 — " +
+          "start it with ~/.local/share/forma-dev-storage/start.sh",
+      );
+    }
+
+    await settle(page, "/ro/custom-printing/quote");
+    await waitFor(page, ".quote-start");
+    await choose(binaryStlCube());
+    await page
+      .locator('.model-preview[data-preview-phase="ready"]')
+      .waitFor({ timeout: 45_000 });
+
+    const submit = page.locator(".quote-start__submit button");
+    if (await submit.isDisabled())
+      throw new Error("the submit stayed disabled with a valid model chosen");
+
+    await submit.click();
+    await waitForPath(page, /\/ro\/account\/quotes\/[^/?#]+$/, 90_000);
+    quotePath = new URL(page.url()).pathname;
+  },
+  120_000,
+);
+
+await check(
+  "the quote page states what happened to the file and invents no price",
+  async () => {
+    if (!quotePath) throw new Error("no quote was created, so nothing to read");
+
+    await waitFor(page, ".quote-detail");
+
+    const errorNotice = await page.locator(".cart-notice--error").count();
+    if (errorNotice) {
+      throw new Error(
+        `the quote page rendered an error notice: ${(
+          await page.locator(".cart-notice--error").first().innerText()
+        ).trim()}`,
+      );
+    }
+
+    const status = (
+      await page.locator(".quote-detail .status-pill").first().innerText()
+    ).trim();
+    if (![...IN_FLIGHT, ...PRICED].includes(status))
+      throw new Error(`unexpected quote status "${status}"`);
+
+    const priceCount = await page.locator(".quote-detail__price").count();
+    const priceText = priceCount
+      ? (await page.locator(".quote-detail__price").first().innerText()).trim()
+      : "";
+    const pendingCopy = await page
+      .getByText("Atelierul stabilește prețul", { exact: false })
+      .count();
+
+    if (IN_FLIGHT.includes(status)) {
+      if (priceCount)
+        throw new Error(`"${status}" quote shows a price of "${priceText}"`);
+      if (!pendingCopy)
+        throw new Error(`"${status}" quote does not say the price is pending`);
+      console.log(
+        `      quote ${status.toLowerCase()} — unpriced, as this checkout has no published price book`,
+      );
+    } else {
+      if (!/RON/.test(priceText))
+        throw new Error(`"${status}" quote shows no RON price ("${priceText}")`);
+      console.log(`      quote ${status.toLowerCase()} — priced ${priceText}`);
+    }
+  },
+);
+
+await check("the new quote is listed for its owner", async () => {
+  if (!quotePath) throw new Error("no quote was created, so nothing to find");
+  const id = quotePath.split("/").pop();
+
+  await settle(page, "/ro/account/quotes");
+  await waitFor(page, ".commission-list");
+
+  const row = page.locator(`a.commission-row[href*="${id}"]`);
+  if (!(await row.count()))
+    throw new Error(`the list has no row linking to /account/quotes/${id}`);
+
+  const pill = (await row.first().locator(".status-pill").innerText()).trim();
+  if (![...IN_FLIGHT, ...PRICED].includes(pill))
+    throw new Error(`the list row reports an unexpected status "${pill}"`);
 });
 
 await suite.checkNoConsoleErrors();
