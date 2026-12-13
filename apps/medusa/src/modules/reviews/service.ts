@@ -310,9 +310,16 @@ class ReviewsModuleService extends MedusaService({
   }
 
   /**
-   * The site-wide summary for `/reviews`: every published rating, no product
-   * filter. Same rule as the per-product read — computed, never cached — so a
-   * rejected review disappears from the header the moment it is hidden.
+   * The site-wide summary for `/reviews`: published ratings across every
+   * product, no product filter. Same rule as the per-product read — computed,
+   * never cached — so a rejected review disappears from the header the moment it
+   * is hidden.
+   *
+   * Bounded at `MAX_SUMMARY_ROWS`, like the per-product read. Below that bound
+   * (this catalogue: zero published rows, and a studio will not reach 5,000
+   * reviews quickly) the average is exact; past it the number would describe the
+   * rows the read returned rather than all of them, which is the point where this
+   * belongs in a SQL aggregate instead of a row list.
    */
   @InjectManager()
   async ratingSummaryOverall(

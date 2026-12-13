@@ -26,8 +26,16 @@ export async function requirePendingOwnedReview(
   let review: ReviewRow
   try {
     review = await resolveReviews(container).retrieveReviewOrThrow(reviewId)
-  } catch {
-    // A missing row and a foreign row are indistinguishable to the caller.
+  } catch (error) {
+    // A missing row and a foreign row are indistinguishable to the caller. A
+    // third kind of failure is not: a dropped connection or a bad query is a
+    // backend fault, and dressing it as "this review does not exist" reports an
+    // outage as a normal refusal (the same distinction `order-eligibility.ts`
+    // keeps for the commission lookup).
+    const candidate = error as { type?: unknown; code?: unknown }
+    const missing =
+      candidate?.type === MedusaError.Types.NOT_FOUND || candidate?.code === "REVIEW_NOT_FOUND"
+    if (!missing) throw error
     throw new MedusaError(MedusaError.Types.NOT_FOUND, "REVIEW_NOT_FOUND")
   }
 
