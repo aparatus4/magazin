@@ -83,6 +83,57 @@ systemctl daemon-reload
 systemctl enable forma-parser-runner.service >/dev/null
 systemctl restart forma-parser-runner.service
 
+# ── Disk hygiene ─────────────────────────────────────────────────────────────
+# This box builds a 236 MiB rootfs per release, keeps one rollback copy, and
+# leaves a staging copy in /tmp; nothing here is a container the app box could
+# notice, so it must bound itself. It runs the *same* script the app box runs
+# after a deploy (deploy/bin/prune.sh) — copied, because this box has no repo
+# checkout and no `forma`. A new prune.sh needs the same install, not a hand
+# edit of /usr/local/sbin/forma-prune.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -f "$SCRIPT_DIR/../bin/prune.sh" ]]; then
+  install -m 0755 "$SCRIPT_DIR/../bin/prune.sh" /usr/local/sbin/forma-prune
+
+  cat > /etc/systemd/system/forma-prune.service <<'UNIT'
+[Unit]
+Description=FORMA disk hygiene (images, build cache, stale test containers)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/forma-prune --keep-images 3
+Nice=10
+IOSchedulingClass=idle
+UNIT
+
+  cat > /etc/systemd/system/forma-prune.timer <<'UNIT'
+[Unit]
+Description=Nightly FORMA disk hygiene on the sandbox box
+
+[Timer]
+OnCalendar=*-*-* 04:17:00
+RandomizedDelaySec=10m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+
+  systemctl daemon-reload
+  systemctl enable --now forma-prune.timer >/dev/null
+
+  # Before this timer existed the box carried a user crontab line doing the same
+  # job. Retire it here so the two can never run a prune at the same time.
+  if crontab -u phuser -l 2>/dev/null | grep -q 'forma-prune'; then
+    crontab -u phuser -l 2>/dev/null | grep -v 'forma-prune' | crontab -u phuser -
+    echo "▸ retired the bootstrap phuser cron line"
+  fi
+
+  echo "▸ pruning (same policy as the app box; the cache is dropped above 70 % use)"
+  /usr/local/sbin/forma-prune --keep-images 3 --tmp-hours 1 || true
+else
+  echo "! deploy/bin/prune.sh is not next to install.sh; skipped the disk-hygiene timer" >&2
+fi
+
 echo "▸ waiting for the runner's boot probe"
 for _ in $(seq 1 30); do
   if curl -fsS "http://127.0.0.1:${PORT}/v1/health" >/tmp/forma-runner-health.json 2>/dev/null; then

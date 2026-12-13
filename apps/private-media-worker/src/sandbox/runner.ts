@@ -15,7 +15,7 @@
 import { execFile, spawn } from "node:child_process"
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import { createHash, randomBytes } from "node:crypto"
-import { mkdir, access, chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, access, chmod, mkdtemp, readFile, rm, statfs, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 
@@ -317,10 +317,36 @@ function json(res: ServerResponse, status: number, payload: unknown): void {
   res.end(body)
 }
 
+/**
+ * Free and total bytes of the filesystem the bundle lives on. This is the one
+ * number the app box cannot learn any other way: the sandbox runs no container
+ * that could go unhealthy, so a root filesystem with nothing left breaks every
+ * parse while every check on the other box stays green. Best-effort by design —
+ * an engine without `statfs` reports nothing rather than failing a health probe.
+ */
+export async function diskSummary(path: string): Promise<{ total_bytes: number; free_bytes: number } | null> {
+  try {
+    const stats = await statfs(path)
+    // `bavail`, not `bfree`: the bytes a process that is not root can actually
+    // use, which is what the parser and a bundle install need.
+    const total_bytes = stats.blocks * stats.bsize
+    const free_bytes = stats.bavail * stats.bsize
+    if (!Number.isFinite(total_bytes) || !Number.isFinite(free_bytes) || total_bytes <= 0) return null
+    return { total_bytes, free_bytes }
+  } catch {
+    return null
+  }
+}
+
 async function handle(state: RunnerState, req: IncomingMessage, res: ServerResponse): Promise<void> {
   const path = new URL(req.url ?? "/", "http://runner").pathname
 
   if (path === RUNNER_HEALTH_PATH) {
+    // The disk is measured per request, not at boot: the app box's doctor asks
+    // once a morning, and a box that filled up overnight must answer with the
+    // filesystem it has now. Nothing else on this host is a container, so a
+    // full sandbox goes unhealthy nowhere except here.
+    const disk = await diskSummary(state.env.bundle)
     json(res, 200, {
       ok: state.probeOk,
       version: RUNNER_PROTOCOL_VERSION,
@@ -331,6 +357,7 @@ async function handle(state: RunnerState, req: IncomingMessage, res: ServerRespo
       probe_error: state.probeError,
       active_jobs: state.active,
       wall_time_ms: state.env.wallTimeMs,
+      ...(disk ? { disk_total_bytes: disk.total_bytes, disk_free_bytes: disk.free_bytes } : {}),
     })
     return
   }

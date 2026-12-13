@@ -78,6 +78,43 @@ docker run --rm --runtime=runsc hello-world
 # this probe from the same rootfs must time out / refuse.
 ```
 
+## Disk (the box bounds itself)
+
+Nothing on this box is a container the app box could notice: a full root
+filesystem makes no service unhealthy, it makes every parse fail. So the size of
+the disk is a checkable number, not an assumption:
+
+- the health payload above now carries `disk_total_bytes` and `disk_free_bytes`
+  (measured per request with `statfs` on the bundle's filesystem), and the app
+  box's `forma doctor` polls it over the private network once a morning — the
+  only unattended monitor that will see a sandbox about to fill;
+- `deploy/bin/prune.sh` is the one pruning policy, run by `forma deploy` on the
+  app box and by a timer here. It removes dangling images, keeps the newest
+  three releases of each `forma/*` repository, removes containers stopped for a
+  week, clears `/tmp` staging older than a day, and drops the build cache
+  entirely while the root filesystem is above 70 % (this engine's
+  `--max-used-space` / `--reserved-space` caps are no-ops: they answer
+  `Total: 0B` over a 16.52 GB cache, measured 2026-12-13). It never touches
+  volumes, and Docker refuses to remove an image a running container uses.
+
+`install.sh` installs it as `/usr/local/sbin/forma-prune` plus
+`forma-prune.timer` (04:17 nightly, `Persistent=true` — a box that was off still
+prunes once it is back) and runs one prune immediately. It also retires the
+bootstrap `phuser` crontab line if one exists, so the two can never overlap.
+
+| What | Size | Kept |
+| --- | --- | --- |
+| `/var/lib/forma-parser/bundle` + `bundle.prev` | 236 MiB each | exactly one rollback copy, by `install.sh` |
+| `/tmp/forma-release` (install staging) | 236 MiB per install | removed after 24 h |
+| `forma/mesh-parser-bundle` image + build cache | grows per bundle rebuild | newest 3 releases, 2 GB cache |
+| stopped test containers (`docker run …`) | — | removed after 7 days |
+
+```bash
+systemctl list-timers forma-prune.timer     # when it last ran, when it runs next
+sudo /usr/local/sbin/forma-prune            # run it now
+docker system df && df -h /                 # what it is holding
+```
+
 ## Limits
 
 | Limit | Value | Where |

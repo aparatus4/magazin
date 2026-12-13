@@ -9,6 +9,7 @@
 #   forma deploy        pull, build, migrate, restart — the one deploy command
 #   forma status        what is running, how much memory, is anything unhealthy
 #   forma doctor        disk, memory, containers, health endpoints, backups, TLS, ClamAV
+#   forma prune         free disk: dangling images, old releases, cache, stale test containers
 #   forma logs [svc]    follow logs
 #   forma psql          open a psql shell on the shop database
 #   forma shell <svc>   open a shell inside a container
@@ -151,22 +152,15 @@ cmd_deploy() {
   # works. This asks the served page for product links, so a deploy that ships
   # an empty shop fails here instead of being announced as `✓ deployed`.
   require_catalogue 1
-  info "pruning old images"
-  # `prune -f` alone only removes dangling layers. A tagged `forma/medusa:<sha>` is
-  # not dangling, so releases accumulated: on 2026-12-12 the box held 28 medusa and
-  # 24 storefront images (38 GB) plus 31 GB of build cache, and the root filesystem
-  # reached 87 % — 11 GB free on a 77 GB disk. Docker refuses to remove an image a
-  # running container uses, so keeping the newest three of each is safe; the rest
-  # are releases from earlier today that nothing references.
-  docker image prune -f --filter "label!=keep" >/dev/null || true
-  for repo in forma/medusa forma/storefront forma/media-worker; do
-    docker images "$repo" --format '{{.ID}}' | tail -n +4 | while read -r id; do
-      docker rmi -f "$id" >/dev/null 2>&1 || true
-    done
-  done
-  # `--keep-storage` is deprecated on newer engines; try the current name first.
-  docker builder prune -f --reserved-space 8GB >/dev/null 2>&1 \
-    || docker builder prune -f --keep-storage 8GB >/dev/null 2>&1 || true
+  info "pruning old images and cache"
+  # One policy for both boxes lives in bin/prune.sh: it keeps the newest three
+  # releases of each image, so a tagged forma/medusa:<sha> from earlier today is
+  # removed while the one a container runs is not (Docker refuses those), and it
+  # bounds the build cache by disk pressure. It ran inline here until the sandbox
+  # needed the same thing, and a box without the repo cannot call a command that
+  # lives in it.
+  "$DEPLOY_DIR/bin/prune.sh" --keep-images 3 \
+    || warn "prune step failed; the deploy itself is complete"
   ok "deployed $release"
 }
 
@@ -477,6 +471,54 @@ cmd_doctor() {
     warn "curl is not installed; health endpoints were not probed"
   fi
 
+  info "sandbox box (mesh parser runner)"
+  # The app box's doctor is the only monitor that runs unattended, and hostile
+  # meshes are parsed on the *other* box. A full disk there makes every parse
+  # fail while nothing here goes unhealthy and the shop keeps serving, so probe
+  # the runner over the private network — the same channel the worker uses —
+  # and judge the filesystem it reports about itself.
+  local sandbox_url="${PARSER_RUNNER_URL:-http://10.0.0.3:8787}"
+  sandbox_url="${sandbox_url%/}"
+  local sandbox_json=""
+  sandbox_json="$(curl -fsS -m 5 "$sandbox_url/v1/health" 2>/dev/null || true)"
+  if [[ -z "$sandbox_json" ]]; then
+    if [[ "${PARSER_SANDBOX_MODE:-}" == "runsc" ]]; then
+      warn "no answer from $sandbox_url/v1/health — mesh parsing is switched on, so every quote parse will fail"
+      failures=$((failures+1)); problems+=("sandbox runner down")
+    else
+      warn "no answer from $sandbox_url/v1/health (mesh parsing is off — PARSER_SANDBOX_MODE is empty — so nothing waits on it yet)"
+    fi
+  else
+    local s_ok s_parser s_runsc s_digest s_probe s_free s_total
+    s_ok="$(printf '%s' "$sandbox_json" | sed -n 's/.*"ok":\([a-z]*\).*/\1/p')"
+    s_parser="$(printf '%s' "$sandbox_json" | sed -n 's/.*"parser_version":"\([^"]*\)".*/\1/p')"
+    s_runsc="$(printf '%s' "$sandbox_json" | sed -n 's/.*"runsc_version":"\([^"]*\)".*/\1/p')"
+    s_digest="$(printf '%s' "$sandbox_json" | sed -n 's/.*"bundle_digest":"\([^"]*\)".*/\1/p')"
+    s_probe="$(printf '%s' "$sandbox_json" | sed -n 's/.*"probe_ms":\([0-9]*\).*/\1/p')"
+    s_free="$(printf '%s' "$sandbox_json" | sed -n 's/.*"disk_free_bytes":\([0-9]*\).*/\1/p')"
+    s_total="$(printf '%s' "$sandbox_json" | sed -n 's/.*"disk_total_bytes":\([0-9]*\).*/\1/p')"
+    if [[ "$s_ok" == "true" ]]; then
+      ok "runner answers: parser ${s_parser:-?}, ${s_runsc:-?}, bundle ${s_digest:0:12}, probe ${s_probe:-?} ms"
+    else
+      warn "the runner answers but its gVisor boot probe failed — parses are failing there"
+      failures=$((failures+1)); problems+=("sandbox probe failed")
+    fi
+    # The disk report is additive: a runner installed before this check omits it,
+    # and asking the box over SSH would need a key it does not have. Say so
+    # rather than pretend the filesystem was looked at.
+    if [[ "$s_free" =~ ^[0-9]+$ && "$s_total" =~ ^[0-9]+$ ]] && (( s_total > 0 )); then
+      local s_pct=$(( (s_total - s_free) * 100 / s_total ))
+      if (( s_pct > 85 )); then
+        warn "the sandbox root is ${s_pct}% used ($(( s_free / 1048576 )) MB free) — parses will start failing; run ~/bin/forma-prune.sh on the sandbox box now"
+        failures=$((failures+1)); problems+=("sandbox disk ${s_pct}%")
+      else
+        ok "sandbox root ${s_pct}% used, $(( s_free / 1048576 )) MB free"
+      fi
+    else
+      warn "the runner does not report its disk yet (installed before this check) — the next runner install enables it"
+    fi
+  fi
+
   info "edge (Authenticated Origin Pulls)"
   # The origin must refuse anything that did not come through Cloudflare, and the
   # only mechanism that survives the platform gateway's source NAT is the client
@@ -560,6 +602,11 @@ cmd_doctor() {
   ok "all checks passed"
 }
 
+cmd_prune() {
+  require_docker
+  "$DEPLOY_DIR/bin/prune.sh" "$@"
+}
+
 cmd_sandbox() {
   local sub="${1:-status}"; shift || true
   need_env; require_docker
@@ -631,6 +678,7 @@ main() {
     restore) cmd_restore "$@" ;;
     restore-drill) cmd_restore_drill "$@" ;;
     doctor) cmd_doctor "$@" ;;
+    prune)  cmd_prune "$@" ;;
     sandbox) cmd_sandbox "$@" ;;
     cron) cmd_cron "$@" ;;
     config) cmd_config "$@" ;;
