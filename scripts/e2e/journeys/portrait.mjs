@@ -9,10 +9,15 @@
  * pipeline was an in-process probe; this is the same path driven by a browser.
  *
  * What it deliberately does **not** prove, and says so at the end: the photo
- * reaching `available`. That needs the private-media worker to consume the job,
- * and its env schema refuses the local `http://` gateway (`PLAN.md` §12 B-2), so
- * a finalized asset stops at `processing` here. The staff proof-upload route the
- * journey's last step would need does not exist yet either (B-1).
+ * reaching `available`. That needs the private-media worker, and its env schema
+ * refuses the local `http://` gateway (`PLAN.md` §12 B-2), so a finalized asset
+ * stops at `processing` here. The proof half — a staff upload and `Send proof` —
+ * is B-1's route, exercised in the browser by `journeys/portrait-proof.mjs`.
+ *
+ * The deposit half is here: `lib/staff.mjs` signs in a staff fixture (creating and
+ * granting it with the two CLI commands Medusa reserves for an operator), prices
+ * the commission, and the page is then read back as the customer — the pay block
+ * with the deposit amount, and the timeline entry the price wrote.
  *
  * Requires: seeded Medusa at :9000, the storefront at :3000, and the local S3
  * gateway at :9100 (`~/.local/share/forma-dev-storage/start.sh`). One commission
@@ -27,6 +32,7 @@
  *     node scripts/e2e/journeys/portrait.mjs
  */
 import { BASE, settle, createSuite, waitFor } from "../lib/harness.mjs";
+import { ensureStaffSession, getCommission, priceCommission, transitionCommission } from "../lib/staff.mjs";
 
 const suite = await createSuite("portrait");
 const { page, check } = suite;
@@ -236,12 +242,98 @@ await check(
   120_000,
 );
 
+/** The commission this run is about, once the browser is on its detail page. */
+const commissionId = new URL(page.url()).pathname.split("/").filter(Boolean).pop();
+
+/** What the price step left the commission in, for the page check below. */
+let pricedStatus = null;
+
+await check(
+  "staff price the commission and walk it to deposit_pending",
+  async () => {
+    const staff = await ensureStaffSession({ log: (line) => console.log(`  ${line}`) });
+    const before = await getCommission(commissionId, { token: staff.token });
+
+    if (before.status !== "brief_received") {
+      // A reused commission may already be past this point after an earlier run.
+      // The transition is not re-provable, but the price must be there, and the
+      // page check below still reads whatever state the commission is actually in.
+      // The admin DTO is flat (`pricing_snapshot`, `deposit_minor`) where the store
+      // DTO nests `pricing` — measured, and the kind of difference that makes a
+      // journalless check pass for the wrong reason.
+      if (!before.pricing_snapshot) {
+        throw new Error(
+          `the commission is ${before.status} with no pricing — nothing priced it, so this is not a reuse`,
+        );
+      }
+      pricedStatus = before.status;
+      console.log(`  the commission is already ${before.status} — walked by an earlier run`);
+      return;
+    }
+
+    let after = await priceCommission(commissionId, { token: staff.token });
+
+    // `brief_received > review > quote_sent > deposit_pending` — the three edges
+    // the state machine lists, each with its own role guard (artist for the first,
+    // finance for the rest; admin holds all of them).
+    for (const to of ["review", "quote_sent", "deposit_pending"]) {
+      after = await transitionCommission(commissionId, to, {
+        token: staff.token,
+        privateNote: `e2e: ${to}`,
+      });
+    }
+
+    // The transition route answers a thinner DTO than the read route (measured:
+    // `pricing` is absent from it), so the state after the walk is read back the
+    // way a board or a verifier reads it.
+    after = await getCommission(commissionId, { token: staff.token });
+
+    pricedStatus = after.status;
+
+    if (after.status !== "deposit_pending") {
+      throw new Error(`the walk left the commission in ${after.status}, expected deposit_pending`);
+    }
+    if (after.deposit_minor !== 50_000 || after.balance_minor !== 75_000) {
+      throw new Error(
+        `the price reads deposit ${after.deposit_minor} / balance ${after.balance_minor}`,
+      );
+    }
+  },
+  240_000,
+);
+
+await check(
+  "the customer sees the deposit to pay, and the timeline records the price",
+  async () => {
+    // A server render: the price is a stored row, not something the page can know
+    // from the client session.
+    await settle(page, new URL(page.url()).pathname);
+
+    await waitFor(page, ".commission-timeline__item", 30_000);
+    const titles = await page.locator(".commission-timeline__title").allInnerTexts();
+    if (!titles.some((title) => /Ofertă stabilită/.test(title))) {
+      throw new Error(`the timeline reads ${JSON.stringify(titles)} — no price entry`);
+    }
+
+    if (pricedStatus !== "deposit_pending") {
+      console.log(`  the commission is ${pricedStatus}, so the pay block is not on this page`);
+      return;
+    }
+
+    await waitFor(page, ".commission-payment", 30_000);
+    const title = await page.locator("#commission-payment-title").innerText();
+    if (!/Avansul/.test(title) || !/500/.test(title)) {
+      throw new Error(`the pay block reads "${title}" — expected the 500 RON deposit`);
+    }
+  },
+  120_000,
+);
+
 await suite.checkNoConsoleErrors();
 
 console.log(
-  `\nportrait brief and photograph uploaded through ${BASE} for ${EMAIL}` +
-    `\nnot covered here: the worker turning the asset \`available\` (PLAN §12 B-2)` +
-    ` and the staff proof upload (B-1)`,
+  `\nportrait brief, photograph and staff price through ${BASE} for ${EMAIL}` +
+    `\nnot covered here: the worker turning the asset \`available\` (PLAN §12 B-2)`,
 );
 suite.finish();
 await suite.browser.close();
