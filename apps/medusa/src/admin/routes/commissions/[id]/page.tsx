@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { COMMISSION_ASSET_UPLOAD_STATUSES } from "@forma/contracts/commission"
 import { defineRouteConfig } from "@medusajs/admin-sdk"
 import {
   Badge,
@@ -151,6 +152,11 @@ const CommissionDetailPage = () => {
     (action: Parameters<typeof canAct>[1]) => (rolesResolved ? canAct(roles, action) : true),
     [roles, rolesResolved]
   )
+
+  // The route enforces the same table; asking it here keeps the button from
+  // offering an upload the API will answer with UPLOAD_NOT_ALLOWED_IN_<status>.
+  const proofUploadOpen =
+    commission !== null && COMMISSION_ASSET_UPLOAD_STATUSES.proof.includes(commission.status)
 
   const artists = useMemo(
     () => (directory?.staff ?? []).filter((member) => member.roles.includes("artist")),
@@ -480,7 +486,7 @@ const CommissionDetailPage = () => {
                 <Text size="small" className="text-ui-fg-subtle">
                   {commission.assets.length} asset(s)
                 </Text>
-                {allowed("proof") && (
+                {allowed("proof") && proofUploadOpen && (
                   <>
                     <input
                       ref={proofFileRef}
@@ -501,6 +507,11 @@ const CommissionDetailPage = () => {
                       {proofUploading ? "Uploading…" : "Upload proof"}
                     </Button>
                   </>
+                )}
+                {allowed("proof") && !proofUploadOpen && (
+                  <Text size="small" className="text-ui-fg-subtle">
+                    Proofs attach in sculpting — the deposit has to be paid first.
+                  </Text>
                 )}
               </div>
             </div>

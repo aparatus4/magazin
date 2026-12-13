@@ -69,6 +69,42 @@ export const COMMISSION_TRANSITION_EDGES = (
 export type CommissionTransitionEdge =
   (typeof COMMISSION_TRANSITION_EDGES)[number]
 
+/**
+ * Which statuses accept an upload of each asset role (§9.6, §8.7.3 G2/G12).
+ *
+ * This is the rule the server enforces, so it lives beside the state machine
+ * rather than in the workflow: the Admin board needs to know it too, and a board
+ * that offers a control the API will refuse is how a correct refusal reads as a
+ * broken button (measured 2026-12-13: "Upload proof" was offered in
+ * `deposit_pending`, and the route answered `UPLOAD_NOT_ALLOWED_IN_DEPOSIT_PENDING`).
+ *
+ * A proof is only meaningful once the piece is being sculpted — that is what the
+ * deposit buys — and a change request puts it back in the artist's hands.
+ */
+export const COMMISSION_ASSET_UPLOAD_STATUSES: Readonly<
+  Record<CommissionAssetRole, readonly CommissionStatus[]>
+> = Object.freeze({
+  source_photo: [
+    "brief_received",
+    "review",
+    "quote_sent",
+    "deposit_pending",
+    "sculpting",
+    "changes_requested",
+    "proof_sent",
+  ],
+  proof: ["sculpting", "changes_requested"],
+  final: ["approved", "printing", "finishing", "balance_pending"],
+})
+
+/** True when `status` accepts an upload of `role` — the one check both sides use. */
+export function isAssetUploadAllowedAt(
+  role: CommissionAssetRole,
+  status: CommissionStatus
+): boolean {
+  return COMMISSION_ASSET_UPLOAD_STATUSES[role].includes(status)
+}
+
 export function isCommissionTransitionAllowed(
   from: string,
   to: string

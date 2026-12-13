@@ -1,5 +1,6 @@
 import { MedusaError } from "@medusajs/framework/utils"
 
+import { COMMISSION_ASSET_UPLOAD_STATUSES } from "@forma/contracts/commission"
 import type { CommissionAssetRole, CommissionStatus } from "@forma/contracts/commission"
 import type { CommissionActor, CommissionRow } from "../../modules/commissions/service"
 
@@ -12,22 +13,14 @@ import type { CommissionActor, CommissionRow } from "../../modules/commissions/s
  * workflow by a second, weaker check.
  */
 
-/** Uploads are meaningless once the object is on its way out. */
-export const UPLOAD_ALLOWED_STATUSES: Readonly<
-  Record<CommissionAssetRole, readonly CommissionStatus[]>
-> = Object.freeze({
-  source_photo: [
-    "brief_received",
-    "review",
-    "quote_sent",
-    "deposit_pending",
-    "sculpting",
-    "changes_requested",
-    "proof_sent",
-  ],
-  proof: ["sculpting", "changes_requested"],
-  final: ["approved", "printing", "finishing", "balance_pending"],
-})
+/**
+ * Uploads are meaningless once the object is on its way out.
+ *
+ * The table lives in `@forma/contracts` because the Admin board asks the same
+ * question: a control offered here and refused there is a refusal that reads as
+ * a bug (measured 2026-12-13 on "Upload proof" in `deposit_pending`).
+ */
+export const UPLOAD_ALLOWED_STATUSES = COMMISSION_ASSET_UPLOAD_STATUSES
 
 /** Roles a given actor kind may request at all. */
 export function assertActorMayRequestRole(actor: CommissionActor, role: CommissionAssetRole): void {
