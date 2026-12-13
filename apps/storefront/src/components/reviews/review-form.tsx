@@ -24,16 +24,23 @@ import { submitReviewAction, type ReviewActionState } from "@/app/[locale]/(stor
 
 const INITIAL: ReviewActionState = { status: "idle" };
 
+/**
+ * Which bought object the review is about.
+ *
+ * A union, not three optional props, so a form cannot be rendered naming both a
+ * commission and an order line: the server's own strict union would refuse that
+ * body, and the component should not be able to build it.
+ */
+export type ReviewFormSubject =
+  | { kind: "product"; orderId: string; lineItemId: string; title: string }
+  | { kind: "commission"; commissionId: string };
+
 export function ReviewForm({
   locale,
-  orderId,
-  lineItemId,
-  productTitle,
+  subject,
 }: {
   locale: string;
-  orderId: string;
-  lineItemId: string;
-  productTitle: string;
+  subject: ReviewFormSubject;
 }) {
   const t = useTranslations("ReviewsPage");
   const [state, action, pending] = useActionState(submitReviewAction, INITIAL);
@@ -104,10 +111,20 @@ export function ReviewForm({
       }}
     >
       <input type="hidden" name="locale" value={locale} />
-      <input type="hidden" name="order_id" value={orderId} />
-      <input type="hidden" name="line_item_id" value={lineItemId} />
+      {subject.kind === "product" ? (
+        <>
+          <input type="hidden" name="order_id" value={subject.orderId} />
+          <input type="hidden" name="line_item_id" value={subject.lineItemId} />
+        </>
+      ) : (
+        <input type="hidden" name="commission_id" value={subject.commissionId} />
+      )}
 
-      <p className="section-copy">{t("formIntro", { title: productTitle })}</p>
+      <p className="section-copy">
+        {subject.kind === "product"
+          ? t("formIntro", { title: subject.title })
+          : t("formIntroCommission")}
+      </p>
 
       <fieldset className="review-form__stars">
         <legend className="section-label">{t("formRating")}</legend>

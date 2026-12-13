@@ -4989,6 +4989,21 @@ ol {
   color: var(--muted);
 }
 
+/*
+ * What a review is about, when it is not a catalogue product.
+ *
+ * A commission review says "Portrait commission" where a product review links its
+ * object: same slot, same muted label treatment as the verified badge, so the card
+ * does not gain a new visual weight for the second subject.
+ */
+.review-card__subject {
+  margin-top: 12px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
 /* Review submission on a delivered order (§9.8 item 6) */
 .review-write {
   margin-top: 32px;

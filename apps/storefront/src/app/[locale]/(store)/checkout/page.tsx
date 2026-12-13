@@ -5,11 +5,17 @@ import { getTranslations } from "next-intl/server";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { PageHero } from "@/components/ui/page-hero";
+import { FocusOnMount } from "@/components/ui/focus-on-mount";
 import { StripePayment } from "@/components/checkout/stripe-payment";
 import { Link } from "@/i18n/navigation";
 import { reportPageView } from "@/lib/analytics/page-view";
 import { getCheckoutView } from "@/lib/checkout/get-checkout";
-import { CHECKOUT_QUERY_KEY, checkoutErrorKey } from "@/lib/checkout/policy";
+import {
+  CHECKOUT_FOCUS_KEY,
+  CHECKOUT_QUERY_KEY,
+  checkoutErrorKey,
+  checkoutFocusStep,
+} from "@/lib/checkout/policy";
 import { getStripePublishableKey } from "@/lib/env";
 import { formatIndicativeEur, formatRon } from "@/lib/currency/display";
 import {
@@ -38,7 +44,10 @@ export default function CheckoutPage({
   searchParams,
 }: {
   params: Promise<{ locale: string }>;
-  searchParams: Promise<{ checkout?: string | string[] }>;
+  searchParams: Promise<{
+    checkout?: string | string[];
+    focus?: string | string[];
+  }>;
 }) {
   return (
     <Suspense fallback={<CheckoutFallback />}>
@@ -56,11 +65,16 @@ async function CheckoutRoute({
   searchParams,
 }: {
   params: Promise<{ locale: string }>;
-  searchParams: Promise<{ checkout?: string | string[] }>;
+  searchParams: Promise<{
+    checkout?: string | string[];
+    focus?: string | string[];
+  }>;
 }) {
   const { locale } = await params;
   const query = await searchParams;
   const t = await getTranslations("Checkout");
+  // The step a Server Action just unlocked, if this render came from one.
+  const focusStep = checkoutFocusStep(query.focus);
 
   await connection();
 
@@ -114,6 +128,12 @@ async function CheckoutRoute({
             </div>
           ) : (
             <div className="checkout-layout">
+              {/* The redirect that brought us here names the step it unlocked;
+                  focusing it is what makes a keyboard user hear the change. */}
+              <FocusOnMount
+                targetId={focusStep ? `checkout-step-${focusStep}` : null}
+                clearParam={CHECKOUT_FOCUS_KEY}
+              />
               <div className="checkout-steps">
                 <section
                   className="checkout-step"

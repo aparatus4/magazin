@@ -245,6 +245,15 @@ function commissionNotFound(): never {
   throw new MedusaError(MedusaError.Types.NOT_FOUND, "COMMISSION_NOT_FOUND")
 }
 
+/**
+ * Paired with the timestamps Medusa adds to every row.
+ *
+ * `CommissionRow` describes the module's own columns and omits the implicit
+ * `created_at`/`updated_at`; the DTO layer widens the same way, so this follows
+ * that convention rather than casting at the call site.
+ */
+type WithTimestamps<T> = T & { created_at?: Date | string | null }
+
 /** Every commission the customer may still review, newest first. */
 export async function listReviewableCommissions(
   container: MedusaContainer,
@@ -257,7 +266,7 @@ export async function listReviewableCommissions(
 
   return rows
     .filter((row) => row.status === REVIEWABLE_COMMISSION_STATUS)
-    .map((row) => ({
+    .map((row: WithTimestamps<(typeof rows)[number]>) => ({
       commission_id: row.id,
       status: row.status,
       subject_type: row.subject_type,

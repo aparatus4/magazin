@@ -20,6 +20,8 @@ import {
   proofPreviewPath,
 } from "@/lib/commissions/policy";
 import { getMyCommission } from "@/lib/commissions/reads";
+import { listEligibleReviews } from "@/lib/reviews/api";
+import { ReviewForm } from "@/components/reviews/review-form";
 
 export async function generateMetadata({
   params,
@@ -95,6 +97,19 @@ export default async function CommissionDetailPage({
   const { commission } = result;
   const actions = commissionCustomerActions(commission);
   const publishableKey = getStripePublishableKey();
+
+  /**
+   * A shipped commission is reviewable (§5.3 "Review module": a review names a
+   * product *or* a service). The eligibility read is the authority for that — it
+   * filters on the studio's own `shipped` state — so this page shows the form
+   * exactly where the write route would accept it, and nothing where it would
+   * not. A failed read shows nothing rather than an error band.
+   */
+  const tReviews = await getTranslations({ locale, namespace: "ReviewsPage" });
+  const eligibleReviews = await listEligibleReviews(session);
+  const reviewEntry = eligibleReviews.ok
+    ? eligibleReviews.data.commissions.find((row) => row.commission_id === commission.id)
+    : undefined;
 
   const errors = {
     errorGeneric: t("errorGeneric"),
@@ -272,6 +287,25 @@ export default async function CommissionDetailPage({
             </h2>
             <CommissionTimeline events={commission.events} locale={locale} />
           </section>
+
+          {reviewEntry ? (
+            <section className="review-write" aria-labelledby="commission-review-title">
+              <p className="section-label">{tReviews("formSectionTitle")}</p>
+              <h2 id="commission-review-title" className="commission-summary__title">
+                {tReviews("formSectionTitle")}
+              </h2>
+              {reviewEntry.reviewed ? (
+                <p className="review-form__done" role="status">
+                  {tReviews("formAlreadyCommission")}
+                </p>
+              ) : (
+                <ReviewForm
+                  locale={locale}
+                  subject={{ kind: "commission", commissionId: commission.id }}
+                />
+              )}
+            </section>
+          ) : null}
         </div>
       </section>
     </>

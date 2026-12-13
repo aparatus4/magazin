@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs"
+import { createHmac } from "node:crypto"
 import { join } from "node:path"
 
 import {
@@ -26,7 +27,14 @@ import {
 import { renderEmailTemplate, supportedEmailTemplates } from "../modules/resend-notification/templates"
 import { REVIEWS_MODULE } from "../modules/reviews"
 import type ReviewsModuleService from "../modules/reviews/service"
-import { requireReviewableLineItem, listReviewableLineItems } from "../lib/reviews/order-eligibility"
+import { resolveCommissions } from "../lib/commissions/container"
+import { toPublicReview } from "../lib/reviews/dto"
+import {
+  listReviewableCommissions,
+  listReviewableLineItems,
+  requireReviewableCommission,
+  requireReviewableLineItem,
+} from "../lib/reviews/order-eligibility"
 import { renderReviewPhoto } from "../lib/reviews/photo-derivative"
 import { putReviewPhoto, removeReviewPhoto, reviewPhotoKey } from "../lib/reviews/photo-storage"
 
@@ -142,6 +150,35 @@ export default async function verifyReviews({ container }: ExecArgs) {
     if (orders.length > 0) {
       await orderService.deleteOrders(orders.map((order) => order.id)).catch(() => undefined)
     }
+
+    // Commissions are removed in dependency order: their children carry real
+    // foreign keys and the customer link pivot has no cascade. The review rows
+    // above are already gone, and a review's `commission_id` is a plain text
+    // column rather than a FK, so nothing here can strand one.
+    if (customerIds.length > 0) {
+      const knex = container.resolve(ContainerRegistrationKeys.PG_CONNECTION) as any
+      const commissionRows: Array<{ id: string }> = await knex("commission")
+        .select("id")
+        .whereIn("owner_customer_id", customerIds)
+
+      if (commissionRows.length > 0) {
+        const commissionIds = commissionRows.map((row) => row.id)
+        await knex("commissions_commission_cart_cart")
+          .whereIn("commission_id", commissionIds)
+          .del()
+        await knex("commissions_commission_order_order")
+          .whereIn("commission_id", commissionIds)
+          .del()
+        await knex("customer_customer_commissions_commission")
+          .whereIn("commission_id", commissionIds)
+          .del()
+        await knex("commission_event").whereIn("commission_id", commissionIds).del()
+        await knex("commission_asset").whereIn("commission_id", commissionIds).del()
+        await knex("commission_charge").whereIn("commission_id", commissionIds).del()
+        await knex("commission").whereIn("id", commissionIds).del()
+      }
+    }
+
     if (customerIds.length > 0) {
       await customerService.deleteCustomers(customerIds).catch(() => undefined)
     }
@@ -438,7 +475,188 @@ export default async function verifyReviews({ container }: ExecArgs) {
   )
 
   /* ----------------------------------------------------------------------- *
-   * 3b. Review photos (§9.8 item 6's last clause)
+   * 3b. Commissions — the second subject (§5.3 "Review module")
+   *
+   * A portrait is priced in two charges, each its own Medusa order, so it is
+   * addressed by `commission_id` and its eligibility comes from the studio's own
+   * state machine rather than from a fulfilment. The clause this proves beyond
+   * the happy path is the box's own: a commission review must not reach a
+   * product's rating band.
+   * ----------------------------------------------------------------------- */
+
+  console.log("\ncommissions")
+
+  const commissionService = resolveCommissions(container)
+  const knex = container.resolve(ContainerRegistrationKeys.PG_CONNECTION) as any
+
+  const commissionBase = {
+    owner_customer_id: owner,
+    subject_type: "person",
+    style_key: "classical",
+    size_key: "24cm",
+    finish_key: "sandstone",
+    consent_version: "rvw-verify-v1",
+    actor: { kind: "customer" as const, id: owner, roles: [] as any[] },
+  }
+
+  const shippedCommission = await commissionService.createCommission(commissionBase)
+  const inProgressCommission = await commissionService.createCommission({
+    ...commissionBase,
+    style_key: "illustrative",
+  })
+
+  // `shipped` is fixture-written on purpose: the state machine is
+  // `verify:commissions`' subject, and this file reads one column of it. The
+  // retention case in that verifier writes its terminal state the same way.
+  await knex("commission").where({ id: shippedCommission.id }).update({ status: "shipped" })
+
+  const reviewableCommissions = await listReviewableCommissions(container, owner)
+  check(
+    "a shipped commission is reviewable",
+    reviewableCommissions.some((row) => row.commission_id === shippedCommission.id),
+    reviewableCommissions.length,
+  )
+  check(
+    "a commission still in production is absent from the reviewable list",
+    reviewableCommissions.every((row) => row.commission_id !== inProgressCommission.id),
+  )
+  check(
+    "a stranger sees none of the owner's commissions",
+    (await listReviewableCommissions(container, stranger)).length === 0,
+  )
+
+  const resolvedCommission = await requireReviewableCommission(container, {
+    customerId: owner,
+    commissionId: shippedCommission.id,
+  })
+  check(
+    "the resolved commission carries its id and shipped state",
+    resolvedCommission.id === shippedCommission.id && resolvedCommission.status === "shipped",
+  )
+
+  await refuse(
+    "a commission still in production cannot be reviewed",
+    () =>
+      requireReviewableCommission(container, {
+        customerId: owner,
+        commissionId: inProgressCommission.id,
+      }),
+    "COMMISSION_NOT_ELIGIBLE",
+  )
+
+  await refuse(
+    "another customer's commission is a uniform 404",
+    () =>
+      requireReviewableCommission(container, {
+        customerId: stranger,
+        commissionId: shippedCommission.id,
+      }),
+    "COMMISSION_NOT_FOUND",
+  )
+
+  await refuse(
+    "a missing commission id is the same 404",
+    () =>
+      requireReviewableCommission(container, {
+        customerId: owner,
+        commissionId: "com_doesnotexist",
+      }),
+    "COMMISSION_NOT_FOUND",
+  )
+
+  const lineKeysBeforeCommission = (await reviews.reviewedLineItemKeys(owner)).size
+
+  const commissionReview = await reviews.createReview({
+    commission_id: shippedCommission.id,
+    product_id: null,
+    customer_id: owner,
+    rating: 4,
+    title: "The portrait is the room",
+    body: "The likeness is exact and the sandstone is warmer than the proof suggested.",
+  })
+  check(
+    "a commission review is pending and verified",
+    commissionReview.status === "pending" && commissionReview.verified === true,
+    `${commissionReview.status}/${String(commissionReview.verified)}`,
+  )
+  check(
+    "a commission review names no order line and no product",
+    commissionReview.order_id === null &&
+      commissionReview.line_item_id === null &&
+      commissionReview.product_id === null,
+    JSON.stringify({
+      order: commissionReview.order_id,
+      line: commissionReview.line_item_id,
+      product: commissionReview.product_id,
+    }),
+  )
+
+  await refuse(
+    "a second review for the same commission is a coded 409",
+    () =>
+      reviews.createReview({
+        commission_id: shippedCommission.id,
+        product_id: null,
+        customer_id: owner,
+        rating: 5,
+        body: "A second opinion the unique index must refuse outright.",
+      }),
+    "ALREADY_REVIEWED",
+  )
+
+  check(
+    "the reviewed-commission set counts it",
+    (await reviews.reviewedCommissionIds(owner)).has(shippedCommission.id),
+  )
+  check(
+    "a commission review adds no line-item key",
+    (await reviews.reviewedLineItemKeys(owner)).size === lineKeysBeforeCommission,
+    `${lineKeysBeforeCommission} → ${(await reviews.reviewedLineItemKeys(owner)).size}`,
+  )
+
+  // The box's own clause: a commission review must not reach a product's rating.
+  const aggregateBeforeCommission = await reviews.ratingSummaryForProduct(product.id)
+  await reviews.moderateReview({
+    id: commissionReview.id,
+    action: "publish",
+    moderator_id: "user_rvwverify_moderator",
+  })
+  const aggregateAfterCommission = await reviews.ratingSummaryForProduct(product.id)
+  check(
+    "a published commission review does not move any product's aggregate",
+    aggregateAfterCommission.count === 1 && aggregateAfterCommission.average === 5,
+    `${JSON.stringify(aggregateBeforeCommission)} → ${JSON.stringify(aggregateAfterCommission)}`,
+  )
+
+  const publicWithCommission = await reviews.listPublished()
+  const publishedCommissionRow = publicWithCommission.reviews.find(
+    (row) => row.id === commissionReview.id,
+  )
+  check(
+    "the published commission review is in the public list",
+    Boolean(publishedCommissionRow),
+    publicWithCommission.reviews.length,
+  )
+
+  if (publishedCommissionRow) {
+    const commissionDto = toPublicReview(publishedCommissionRow, {
+      author: null,
+      productHandle: null,
+      photos: [],
+    })
+    check(
+      "the public projection labels it a commission and carries no product id",
+      commissionDto.subject === "commission" && commissionDto.product_id === null,
+      JSON.stringify({ subject: commissionDto.subject, product: commissionDto.product_id }),
+    )
+    check(
+      "the public projection does not carry the commission id",
+      !JSON.stringify(commissionDto).includes(shippedCommission.id),
+    )
+  }
+
+  /* ----------------------------------------------------------------------- *
+   * 3c. Review photos (§9.8 item 6's last clause)
    *
    * The derivative is the part worth proving here: a PNG becomes a bounded
    * JPEG, the EXIF block does not survive, and a non-image is refused by the
@@ -684,7 +902,101 @@ export default async function verifyReviews({ container }: ExecArgs) {
     const anonymous = await fetch(`${apiBase}/store/custom/reviews?limit=5`)
     check("the public list refuses a request with no publishable key", anonymous.status === 400)
 
+    /**
+     * A customer bearer token, minted with the app's own secret.
+     *
+     * The verifier runs inside the app, so it signs the same HS256 claim a
+     * customer session carries; `authenticate("customer", ["session","bearer"])`
+     * reads it, and the exact-Origin guard lets a bearer caller through because
+     * it holds no ambient credential. This is the only way to reach the write
+     * route's own branches from here — an anonymous POST is stopped at the
+     * middleware.
+     */
+    const customerToken = (() => {
+      const secret = process.env.JWT_SECRET
+      if (!secret) return null
+      const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url")
+      const header = encode({ alg: "HS256", typ: "JWT" })
+      const now = Math.floor(Date.now() / 1000)
+      const payload = encode({
+        actor_id: owner,
+        actor_type: "customer",
+        auth_identity_id: `authid_${owner}`,
+        app_metadata: {},
+        user_metadata: {},
+        iat: now,
+        exp: now + 3600,
+      })
+      const signature = createHmac("sha256", secret)
+        .update(`${header}.${payload}`)
+        .digest("base64url")
+      return `${header}.${payload}.${signature}`
+    })()
+
     if (publishableKey) {
+      if (customerToken) {
+        const authHeaders = {
+          "content-type": "application/json",
+          "x-publishable-api-key": publishableKey,
+          authorization: `Bearer ${customerToken}`,
+        }
+
+        const eligible = await fetch(`${apiBase}/store/custom/reviews/eligible`, {
+          headers: authHeaders,
+        })
+        const eligibleBody = (await eligible.json()) as {
+          commissions?: Array<{ commission_id: string; reviewed: boolean }>
+        }
+        check(
+          "the eligibility read answers the shipped commission as already reviewed",
+          eligible.status === 200 &&
+            (eligibleBody.commissions ?? []).some(
+              (row) => row.commission_id === shippedCommission.id && row.reviewed === true,
+            ),
+          `${eligible.status} ${JSON.stringify(eligibleBody).slice(0, 160)}`,
+        )
+
+        /*
+         * Two POSTs is the whole burst budget for `reviews:submit`
+         * (per-customer 5/h, burst 2), so each one is spent on a refusal only
+         * this branch can produce.
+         */
+        const inProgressPost = await fetch(`${apiBase}/store/custom/reviews`, {
+          method: "POST",
+          headers: authHeaders,
+          body: JSON.stringify({
+            commission_id: inProgressCommission.id,
+            rating: 5,
+            body: "A commission still in production must be refused over the wire.",
+          }),
+        })
+        const inProgressBody = (await inProgressPost.json()) as { code?: string }
+        check(
+          "a commission still in production is refused over the wire",
+          inProgressPost.status === 409 && inProgressBody.code === "COMMISSION_NOT_ELIGIBLE",
+          `${inProgressPost.status} ${String(inProgressBody.code)}`,
+        )
+
+        const ambiguousPost = await fetch(`${apiBase}/store/custom/reviews`, {
+          method: "POST",
+          headers: authHeaders,
+          body: JSON.stringify({
+            order_id: deliveredOrder.id,
+            line_item_id: firstItem.id,
+            commission_id: shippedCommission.id,
+            rating: 5,
+            body: "A body naming both subjects must match neither branch.",
+          }),
+        })
+        check(
+          "a body naming both subjects is refused",
+          ambiguousPost.status === 400,
+          ambiguousPost.status,
+        )
+      } else {
+        console.log("  … authenticated HTTP checks skipped: JWT_SECRET is not set")
+      }
+
       const list = await fetch(`${apiBase}/store/custom/reviews?limit=5`, {
         headers: { "x-publishable-api-key": publishableKey },
       })
@@ -717,6 +1029,22 @@ export default async function verifyReviews({ container }: ExecArgs) {
       })
       check("an anonymous submission is refused", post.status === 401, post.status)
 
+      const commissionPost = await fetch(`${apiBase}/store/custom/reviews`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-publishable-api-key": publishableKey },
+        body: JSON.stringify({
+          commission_id: shippedCommission.id,
+          rating: 5,
+          body: "no session, and a commission body changes nothing",
+        }),
+      })
+      check("an anonymous commission submission is refused", commissionPost.status === 401, commissionPost.status)
+
+      const eligibleAnonymous = await fetch(`${apiBase}/store/custom/reviews/eligible`, {
+        headers: { "x-publishable-api-key": publishableKey },
+      })
+      check("the eligibility read refuses an anonymous caller", eligibleAnonymous.status === 401, eligibleAnonymous.status)
+
       const admin = await fetch(`${apiBase}/admin/custom/reviews`)
       check("the moderation queue refuses an anonymous read", admin.status === 401, admin.status)
     } else {
@@ -742,6 +1070,10 @@ export default async function verifyReviews({ container }: ExecArgs) {
   check(
     "no review row survived the purge",
     (await (reviews as any).listReviews({ customer_id: { $in: [owner, stranger] } }, { take: 1 })).length === 0,
+  )
+  check(
+    "no commission row survived the purge",
+    (await knex("commission").whereIn("owner_customer_id", [owner, stranger])).length === 0,
   )
 
   console.log(`\n${passed} passed, ${failed} failed`)

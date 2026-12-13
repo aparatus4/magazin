@@ -128,6 +128,22 @@ export function StripePayment({
       });
       element.mount(container);
       setPhase("mounted");
+
+      // The start button that opened this form is gone the moment it mounts,
+      // and the browser drops focus to <body> with it. A cross-origin frame
+      // accepts focus only once its document has loaded, so this is attempted
+      // now and again on the frame's own load event — the first call is a
+      // no-op in Chromium and the second is what actually lands.
+      element.focus();
+      container
+        .querySelector("iframe")
+        ?.addEventListener(
+          "load",
+          () => {
+            if (!disposed) element?.focus();
+          },
+          { once: true },
+        );
     })();
 
     return () => {

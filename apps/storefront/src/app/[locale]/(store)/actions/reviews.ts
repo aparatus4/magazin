@@ -36,6 +36,16 @@ export type ReviewActionState =
 const ID_PATTERN = /^[A-Za-z0-9_]{1,128}$/;
 
 /**
+ * Which bought object the review is about, as the form names it.
+ *
+ * Narrower than `SubmitReviewInput` on purpose: this is only the subject half, so
+ * the rating, title and body are attached in one place below.
+ */
+type ReviewSubject =
+  | { order_id: string; line_item_id: string }
+  | { commission_id: string };
+
+/**
  * The photo files the form carried, already bounded by the contract.
  *
  * A Server Action POST is a public endpoint, so this list is validated here: the
@@ -78,6 +88,7 @@ function reviewErrorKey(failure: ReviewApiFailure): string {
       return "errorAlready";
     case "ORDER_NOT_ELIGIBLE":
     case "LINE_ITEM_NOT_REVIEWABLE":
+    case "COMMISSION_NOT_ELIGIBLE":
       return "errorNotEligible";
     case "RATE_LIMITED":
       return "errorRate";
@@ -105,12 +116,28 @@ export async function submitReviewAction(
 
   const orderId = readField(formData, "order_id");
   const lineItemId = readField(formData, "line_item_id");
+  const commissionId = readField(formData, "commission_id");
   const title = readField(formData, "title");
   const body = readField(formData, "body");
   const rating = Number(readField(formData, "rating"));
   const photos = readPhotos(formData);
 
-  if (!ID_PATTERN.test(orderId) || !ID_PATTERN.test(lineItemId)) {
+  /**
+   * One subject, and the form says which: a commission review names the
+   * commission, a catalogue review names the order line. Both are the customer's
+   * own claim — the API checks them against the Commission or Order module — but
+   * a malformed id is refused here rather than sent.
+   */
+  const subject: ReviewSubject | null =
+    commissionId.length > 0
+      ? ID_PATTERN.test(commissionId)
+        ? { commission_id: commissionId }
+        : null
+      : ID_PATTERN.test(orderId) && ID_PATTERN.test(lineItemId)
+        ? { order_id: orderId, line_item_id: lineItemId }
+        : null;
+
+  if (!subject) {
     return { status: "error", key: "errorGeneric" };
   }
   if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
@@ -127,8 +154,7 @@ export async function submitReviewAction(
   }
 
   const result = await submitReview(session, {
-    order_id: orderId,
-    line_item_id: lineItemId,
+    ...subject,
     rating,
     ...(title.length > 0 ? { title } : {}),
     body,
@@ -173,7 +199,11 @@ export async function submitReviewAction(
   // The account page shows the thank-you state; `/reviews` only changes once a
   // staff decision publishes the row, so it is revalidated for freshness rather
   // than to promise the review is visible.
-  revalidatePath(`/${locale}/account/orders/${orderId}`);
+  if ("commission_id" in subject) {
+    revalidatePath(`/${locale}/account/commissions/${subject.commission_id}`);
+  } else {
+    revalidatePath(`/${locale}/account/orders/${subject.order_id}`);
+  }
   revalidatePath(`/${locale}/reviews`);
 
   return { status: "submitted", reviewId: result.data.id, photos: photoReport };

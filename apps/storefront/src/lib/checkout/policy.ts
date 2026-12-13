@@ -308,6 +308,23 @@ export function checkoutReadiness(input: CheckoutReadinessInput): CheckoutReadin
 
 export const CHECKOUT_QUERY_KEY = "checkout";
 
+/**
+ * Query key that names the step a Server Action just unlocked. The Checkout
+ * page turns it into a focus target, because a redirect back to the same route
+ * is a soft navigation: React reconciles the tree in place, the submit button
+ * stays (or loses) focus, and nothing announces the step that changed.
+ */
+export const CHECKOUT_FOCUS_KEY = "focus";
+
+export type CheckoutFocusStep = "shipping" | "payment";
+
+/** Only the two step ids the page renders are accepted; anything else is ignored. */
+export function checkoutFocusStep(value: unknown): CheckoutFocusStep | null {
+  if (Array.isArray(value)) return null;
+  return value === "shipping" || value === "payment" ? value : null;
+}
+
+
 /** Translation key for a failure code; unknown codes fall back to generic copy. */
 export function checkoutErrorKey(code: string): string {
   switch (code) {

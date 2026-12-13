@@ -49,7 +49,37 @@ export const EligibleReviewItemSchema = z.object({
 
 export type EligibleReviewItem = z.infer<typeof EligibleReviewItemSchema>;
 
-const EligibleResponseSchema = z.object({ items: z.array(EligibleReviewItemSchema) });
+/**
+ * A portrait commission this customer may review.
+ *
+ * A commission is not an order line — it is priced in two charges, each its own
+ * order — so the eligibility read reports it under its own key, with its own id.
+ */
+export const EligibleReviewCommissionSchema = z.object({
+  commission_id: z.string().min(1),
+  status: z.string().min(1),
+  subject_type: z.string().optional(),
+  style_key: z.string().optional(),
+  created_at: z.string().nullable().optional(),
+  reviewed: z.boolean(),
+});
+
+export type EligibleReviewCommission = z.infer<typeof EligibleReviewCommissionSchema>;
+
+export type EligibleReviews = {
+  items: EligibleReviewItem[];
+  commissions: EligibleReviewCommission[];
+};
+
+/**
+ * `commissions` is optional on the wire: an older API answered `items` alone, and
+ * a page that required the key would break on a rolling deploy rather than simply
+ * offering no commission form.
+ */
+const EligibleResponseSchema = z.object({
+  items: z.array(EligibleReviewItemSchema),
+  commissions: z.array(EligibleReviewCommissionSchema).optional().default([]),
+});
 
 const CreatedSchema = z.object({
   review: z.object({
@@ -106,29 +136,43 @@ function failureFrom(status: number, body: unknown): ReviewApiFailure {
   return { status, code };
 }
 
-/** Line items this customer may still review, newest order first. */
+/** What this customer may still review: delivered order lines and shipped commissions. */
 export async function listEligibleReviews(
   session: CustomerSession,
-): Promise<ReviewApiResult<EligibleReviewItem[]>> {
+): Promise<ReviewApiResult<EligibleReviews>> {
   try {
     const { response, body } = await request(session, "/store/custom/reviews/eligible");
     if (!response.ok) return { ok: false, failure: failureFrom(response.status, body) };
 
     const parsed = EligibleResponseSchema.safeParse(body);
     if (!parsed.success) return { ok: false, failure: { status: 0, code: "INVALID_RESPONSE" } };
-    return { ok: true, data: parsed.data.items };
+    return { ok: true, data: { items: parsed.data.items, commissions: parsed.data.commissions } };
   } catch {
     return { ok: false, failure: { status: 0, code: null } };
   }
 }
 
-export type SubmitReviewInput = {
-  order_id: string;
-  line_item_id: string;
-  rating: number;
-  title?: string;
-  body: string;
-};
+/**
+ * The two subjects a review can be written about.
+ *
+ * A union rather than one shape with optional ids, so the compiler refuses a body
+ * that names neither subject and the server's own strict union refuses one that
+ * names both.
+ */
+export type SubmitReviewInput =
+  | {
+      order_id: string;
+      line_item_id: string;
+      rating: number;
+      title?: string;
+      body: string;
+    }
+  | {
+      commission_id: string;
+      rating: number;
+      title?: string;
+      body: string;
+    };
 
 export async function submitReview(
   session: CustomerSession,

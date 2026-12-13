@@ -8,10 +8,12 @@ import { routing } from "@/i18n/routing";
 import { readAnalyticsState } from "@/lib/analytics/consent";
 import { CartError } from "@/lib/cart/policy";
 import {
+  CHECKOUT_FOCUS_KEY,
   CHECKOUT_QUERY_KEY,
   CheckoutAddressSchema,
   CheckoutError,
   checkoutErrorKey,
+  type CheckoutFocusStep,
   isPaymentProviderId,
   isShippingOptionId,
 } from "@/lib/checkout/policy";
@@ -37,8 +39,17 @@ const field = (formData: FormData, name: string): string | undefined => {
   return typeof value === "string" ? value : undefined;
 };
 
-const backToCheckout = (locale: string, code?: string) =>
-  `/${locale}/checkout${code ? `?${CHECKOUT_QUERY_KEY}=${code}` : ""}`;
+const backToCheckout = (
+  locale: string,
+  code?: string,
+  focus?: CheckoutFocusStep,
+) => {
+  const params = new URLSearchParams();
+  if (code) params.set(CHECKOUT_QUERY_KEY, code);
+  if (focus) params.set(CHECKOUT_FOCUS_KEY, focus);
+  const query = params.toString();
+  return `/${locale}/checkout${query ? `?${query}` : ""}`;
+};
 
 const failureCode = (error: unknown): string => {
   if (error instanceof CheckoutError) return error.code;
@@ -98,10 +109,10 @@ export async function saveCheckoutAddressAction(formData: FormData): Promise<voi
   }
 
   revalidatePath(`/${locale}/checkout`);
-  // The step change re-renders the same URL, which leaves focus on <body> and
-  // makes a keyboard user tab through the whole page again. The fragment moves
-  // the sequential focus point to the step that just unlocked.
-  redirect(`${backToCheckout(locale)}#checkout-step-shipping`);
+  // The step change re-renders the same URL. The query parameter names the
+  // step that just unlocked so the page can move focus to it — a soft
+  // navigation leaves the reader's focus on the submit button otherwise.
+  redirect(backToCheckout(locale, undefined, "shipping"));
 }
 
 export async function selectShippingOptionAction(formData: FormData): Promise<void> {
@@ -133,7 +144,7 @@ export async function selectShippingOptionAction(formData: FormData): Promise<vo
   }
 
   revalidatePath(`/${locale}/checkout`);
-  redirect(`${backToCheckout(locale)}#checkout-step-payment`);
+  redirect(backToCheckout(locale, undefined, "payment"));
 }
 
 export type StartPaymentState =

@@ -3,12 +3,33 @@ import { ArrowUpRight } from "lucide-react";
 import { getTranslations } from "next-intl/server";
 import { Suspense } from "react";
 import { PageHero } from "@/components/ui/page-hero";
+import { FocusOnMount } from "@/components/ui/focus-on-mount";
 import { Link } from "@/i18n/navigation";
 import { readOrderId } from "@/lib/checkout/order-cookie";
 
-export const metadata: Metadata = {
-  robots: { index: false, follow: false },
-};
+/**
+ * The confirmation is reached by a Server Action redirect, which is a soft
+ * navigation: nothing announces it on its own. The title names it for the tab
+ * and the history entry, and the heading is focused on mount so a screen-reader
+ * user hears "Comandă confirmată" (and then the order reference) instead of
+ * being silently dropped on `<body>` after paying.
+ */
+/** The heading a keyboard user lands on; see the note above `generateMetadata`. */
+const CONFIRMATION_FOCUS_ID = "checkout-confirmation";
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ locale: string }>;
+}): Promise<Metadata> {
+  const { locale } = await params;
+  const t = await getTranslations({ locale, namespace: "Checkout" });
+
+  return {
+    title: t("confirmedLabel"),
+    robots: { index: false, follow: false },
+  };
+}
 
 export default function ConfirmationPage({
   params,
@@ -34,7 +55,9 @@ async function Confirmation({ params }: { params: Promise<{ locale: string }> })
 
   return (
     <>
+      <FocusOnMount targetId={CONFIRMATION_FOCUS_ID} />
       <PageHero
+        focusId={CONFIRMATION_FOCUS_ID}
         label={t("confirmedLabel")}
         title={t.rich("confirmedTitle", {
           em: (chunks) => <em className="serif">{chunks}</em>,

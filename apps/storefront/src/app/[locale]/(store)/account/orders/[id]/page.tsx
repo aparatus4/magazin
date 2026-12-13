@@ -71,7 +71,7 @@ export default async function AccountOrderPage({
   // to report that the review service is unwell.
   const eligible = await listEligibleReviews(session);
   const reviewable = eligible.ok
-    ? eligible.data.filter((item) => item.order_id === order.id)
+    ? eligible.data.items.filter((item) => item.order_id === order.id)
     : [];
   const tReviews = await getTranslations({ locale, namespace: "ReviewsPage" });
 
@@ -174,9 +174,12 @@ export default async function AccountOrderPage({
                       ) : (
                         <ReviewForm
                           locale={locale}
-                          orderId={order.id}
-                          lineItemId={item.line_item_id}
-                          productTitle={item.product_title ?? "—"}
+                          subject={{
+                            kind: "product",
+                            orderId: order.id,
+                            lineItemId: item.line_item_id,
+                            title: item.product_title ?? "—",
+                          }}
                         />
                       )}
                     </div>

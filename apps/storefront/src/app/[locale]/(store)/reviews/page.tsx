@@ -177,7 +177,15 @@ export default async function ReviewsPage({
                         : ""}
                     </p>
 
-                    {review.product_handle ? (
+                    {review.subject === "commission" ? (
+                      /*
+                       * A commission review is about a service and has no
+                       * product to link. It says so, rather than rendering
+                       * nothing: "verified" has to be legible about *what* was
+                       * bought, and a portrait is not a catalogue item.
+                       */
+                      <p className="review-card__subject">{t("commissionSubject")}</p>
+                    ) : review.product_handle ? (
                       <Link
                         className="link-arrow"
                         href={`/products/${review.product_handle}`}
