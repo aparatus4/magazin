@@ -23,6 +23,7 @@ const {
   isReviewEligibleFulfillment,
   reviewModerateSchema,
   reviewPhotoUploadSchema,
+  reviewSubmitBodySchema,
   reviewSubmitSchema,
   sniffImageType,
   summariseRatings,
@@ -101,6 +102,65 @@ describe("review submission", () => {
     assert.equal(reviewModerateSchema.safeParse({ action: "delete" }).success, false)
     assert.equal(
       reviewModerateSchema.safeParse({ action: "publish", status: "published" }).success,
+      false,
+    )
+  })
+})
+
+/**
+ * The two subjects a review may name (§5.3 "Review module": a product **or** a
+ * service).
+ *
+ * The union is the whole point: a body that names both subjects must match
+ * neither branch, because each branch is strict. One object with three optional
+ * ids would parse whichever ids it saw first and write a row whose subject is
+ * whatever the spread order happened to be — the database's check constraint would
+ * then refuse it at insert, after the eligibility work had already run.
+ */
+describe("review subject union", () => {
+  const commission = {
+    commission_id: "com_01M8SZEMCCCCCCCCCCCCCCCC",
+    rating: 5,
+    body: "The portrait arrived packed like a museum piece.",
+  }
+
+  test("a commission body parses and carries no order line", () => {
+    const parsed = reviewSubmitBodySchema.parse(commission)
+    assert.equal(parsed.commission_id, commission.commission_id)
+    assert.equal("order_id" in parsed, false)
+  })
+
+  test("an order-line body parses and carries no commission", () => {
+    const parsed = reviewSubmitBodySchema.parse(valid)
+    assert.equal(parsed.line_item_id, valid.line_item_id)
+    assert.equal("commission_id" in parsed, false)
+  })
+
+  test("naming both subjects matches neither branch", () => {
+    const both = { ...valid, ...commission, rating: 5 }
+    assert.equal(reviewSubmitBodySchema.safeParse(both).success, false)
+  })
+
+  test("naming neither subject is refused", () => {
+    assert.equal(
+      reviewSubmitBodySchema.safeParse({ rating: 5, body: commission.body }).success,
+      false,
+    )
+  })
+
+  test("the commission branch keeps the same rating and body bounds", () => {
+    for (const rating of [0, 6, 4.5, "5"]) {
+      assert.equal(
+        reviewSubmitBodySchema.safeParse({ ...commission, rating }).success,
+        false,
+        `rating ${String(rating)} was accepted`,
+      )
+    }
+    assert.equal(
+      reviewSubmitBodySchema.safeParse({
+        ...commission,
+        body: "too short",
+      }).success,
       false,
     )
   })
