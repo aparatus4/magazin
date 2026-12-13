@@ -681,8 +681,11 @@ export default async function verifyQuoteAdmin({ container }: ExecArgs) {
     machine_seconds: 3600,
     material_rate_minor_per_cm3: 2500,
     machine_rate_minor_per_second: 100,
-    unit_minor: 390_000,
-    total_minor: 780_000,
+    // D-71: the setup fee is per order, outside the per-piece base. The fixture
+    // used to fold it in (390,000 × 2 = 780,000), which `verifyQuoteSnapshot`
+    // has refused since the engine landed — a stale fixture, not a code defect.
+    unit_minor: 385_000,
+    total_minor: 775_000,
     setup_minor: 5_000,
     material_minor: 25_000,
     machine_minor: 360_000,
@@ -717,7 +720,7 @@ export default async function verifyQuoteAdmin({ container }: ExecArgs) {
   assertEqual(
     "the stored total is the snapshot total",
     (priced?.pricing as Json | undefined)?.total_minor,
-    780_000,
+    775_000,
   )
   assert(
     "the price event carries both audiences",
