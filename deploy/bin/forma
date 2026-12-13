@@ -153,13 +153,20 @@ cmd_deploy() {
   require_catalogue 1
   info "pruning old images"
   # `prune -f` alone only removes dangling layers. A tagged `forma/medusa:<sha>` is
-  # not dangling, so releases accumulate: on 2026-12-12 the box held 28 medusa and
+  # not dangling, so releases accumulated: on 2026-12-12 the box held 28 medusa and
   # 24 storefront images (38 GB) plus 31 GB of build cache, and the root filesystem
-  # reached 87 %. A week is the rollback window, and an image a container is running
-  # is never removed whatever its age; the cache keeps enough to build quickly.
+  # reached 87 % — 11 GB free on a 77 GB disk. Docker refuses to remove an image a
+  # running container uses, so keeping the newest three of each is safe; the rest
+  # are releases from earlier today that nothing references.
   docker image prune -f --filter "label!=keep" >/dev/null || true
-  docker image prune -af --filter "until=168h" >/dev/null || true
-  docker builder prune -f --keep-storage 8GB >/dev/null || true
+  for repo in forma/medusa forma/storefront forma/media-worker; do
+    docker images "$repo" --format '{{.ID}}' | tail -n +4 | while read -r id; do
+      docker rmi -f "$id" >/dev/null 2>&1 || true
+    done
+  done
+  # `--keep-storage` is deprecated on newer engines; try the current name first.
+  docker builder prune -f --reserved-space 8GB >/dev/null 2>&1 \
+    || docker builder prune -f --keep-storage 8GB >/dev/null 2>&1 || true
   ok "deployed $release"
 }
 
