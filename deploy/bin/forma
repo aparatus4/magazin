@@ -152,7 +152,14 @@ cmd_deploy() {
   # an empty shop fails here instead of being announced as `✓ deployed`.
   require_catalogue 1
   info "pruning old images"
+  # `prune -f` alone only removes dangling layers. A tagged `forma/medusa:<sha>` is
+  # not dangling, so releases accumulate: on 2026-12-12 the box held 28 medusa and
+  # 24 storefront images (38 GB) plus 31 GB of build cache, and the root filesystem
+  # reached 87 %. A week is the rollback window, and an image a container is running
+  # is never removed whatever its age; the cache keeps enough to build quickly.
   docker image prune -f --filter "label!=keep" >/dev/null || true
+  docker image prune -af --filter "until=168h" >/dev/null || true
+  docker builder prune -f --keep-storage 8GB >/dev/null || true
   ok "deployed $release"
 }
 
