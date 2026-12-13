@@ -1,5 +1,6 @@
 import "server-only";
 import { getCurrencyDisplay } from "@/lib/env";
+import { formatIndicativeEurAmount } from "@/lib/currency/indicative";
 
 export function formatRon(minor: number | null, locale: string): string | null {
   if (minor === null) return null;
@@ -16,19 +17,13 @@ export function formatIndicativeEur(
   minor: number | null,
   locale: string,
 ): string | null {
-  if (minor === null) return null;
-
   // The rate is validated once at the env boundary: a placeholder, a malformed
-  // number, or an expired rate date yields null here instead of a bad price.
+  // number, or a rejected rate date yields null here instead of a bad price.
+  // The arithmetic and the formatting live in `./indicative.ts`, which has no
+  // `server-only` marker so `test/currency-display.test.mjs` can drive it.
   const { rate } = getCurrencyDisplay();
-  if (rate === null) return null;
 
-  const eur = Math.round((minor / 100 / rate) * 100) / 100;
-
-  return new Intl.NumberFormat(locale === "ro" ? "ro-RO" : "en-RO", {
-    style: "currency",
-    currency: "EUR",
-  }).format(eur);
+  return formatIndicativeEurAmount(minor, rate, locale);
 }
 
 export function formatWeight(grams: number, locale: string): string {
