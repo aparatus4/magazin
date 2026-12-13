@@ -318,13 +318,30 @@ function json(res: ServerResponse, status: number, payload: unknown): void {
 }
 
 /**
- * Free and total bytes of the filesystem the bundle lives on. This is the one
- * number the app box cannot learn any other way: the sandbox runs no container
- * that could go unhealthy, so a root filesystem with nothing left breaks every
- * parse while every check on the other box stays green. Best-effort by design —
- * an engine without `statfs` reports nothing rather than failing a health probe.
+ * `df`'s Use%: blocks in use over the space a non-root writer could still
+ * reach, rounded up. Reproduced here rather than derived from total/free because
+ * the app box reads its own disk with `df -P /`, and both boxes must cross the
+ * same threshold at the same moment — a formula that counted the reserved
+ * blocks (5 % on ext4) would report ~4 points lower and alert late.
  */
-export async function diskSummary(path: string): Promise<{ total_bytes: number; free_bytes: number } | null> {
+export function diskPercent(stats: { blocks: number; bfree: number; bavail: number }): number {
+  const used = Math.max(0, stats.blocks - stats.bfree)
+  const usable = used + Math.max(0, stats.bavail)
+  if (!Number.isFinite(usable) || usable <= 0) return 0
+  return Math.min(100, Math.ceil((used * 100) / usable))
+}
+
+/**
+ * Free and total bytes of the filesystem the bundle lives on, plus the
+ * percentage the doctor judges. This is the one number the app box cannot learn
+ * any other way: the sandbox runs no container that could go unhealthy, so a
+ * root filesystem with nothing left breaks every parse while every check on the
+ * other box stays green. Best-effort by design — an engine without `statfs`
+ * reports nothing rather than failing a health probe.
+ */
+export async function diskSummary(
+  path: string,
+): Promise<{ total_bytes: number; free_bytes: number; percent: number } | null> {
   try {
     const stats = await statfs(path)
     // `bavail`, not `bfree`: the bytes a process that is not root can actually
@@ -332,7 +349,7 @@ export async function diskSummary(path: string): Promise<{ total_bytes: number; 
     const total_bytes = stats.blocks * stats.bsize
     const free_bytes = stats.bavail * stats.bsize
     if (!Number.isFinite(total_bytes) || !Number.isFinite(free_bytes) || total_bytes <= 0) return null
-    return { total_bytes, free_bytes }
+    return { total_bytes, free_bytes, percent: diskPercent(stats) }
   } catch {
     return null
   }
@@ -357,7 +374,16 @@ async function handle(state: RunnerState, req: IncomingMessage, res: ServerRespo
       probe_error: state.probeError,
       active_jobs: state.active,
       wall_time_ms: state.env.wallTimeMs,
-      ...(disk ? { disk_total_bytes: disk.total_bytes, disk_free_bytes: disk.free_bytes } : {}),
+      // Still no secret and no input byte: a percentage, a byte count and a
+      // total. `disk_percent` is what the doctor alerts on; the bytes are there
+      // so a human reading the same line can see how much room is left.
+      ...(disk
+        ? {
+            disk_percent: disk.percent,
+            disk_total_bytes: disk.total_bytes,
+            disk_free_bytes: disk.free_bytes,
+          }
+        : {}),
     })
     return
   }
@@ -465,6 +491,10 @@ export async function startRunner(env: RunnerEnv): Promise<{ close: () => Promis
     server.listen(env.port, env.bind, () => resolve())
   })
 
+  // The disk rides on the boot line too, so the install transcript itself says
+  // what the box had when it went up — the health endpoint answers the same
+  // question later, per request.
+  const bootDisk = await diskSummary(env.bundle)
   log("runner.ready", {
     bind: env.bind,
     port: env.port,
@@ -473,6 +503,8 @@ export async function startRunner(env: RunnerEnv): Promise<{ close: () => Promis
     bundle_digest: state.bundleDigest,
     probe_ms: state.probeMs,
     wall_time_ms: env.wallTimeMs,
+    disk_percent: bootDisk?.percent ?? null,
+    disk_free_bytes: bootDisk?.free_bytes ?? null,
   })
 
   return {

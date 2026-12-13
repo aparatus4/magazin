@@ -135,16 +135,22 @@ else
 fi
 
 echo "▸ waiting for the runner's boot probe"
+# The runner binds the private address its env file names (never 0.0.0.0), so
+# probe *that*: a 127.0.0.1 check fails on a runner that is up, which would make
+# the one transcript that proves the boot probe green print a ✗ instead.
+health_host="$(sed -n 's/^PARSER_RUNNER_BIND=//p' /etc/forma-parser/runner.env 2>/dev/null | tail -1)"
+[[ -n "$health_host" && "$health_host" != "0.0.0.0" ]] || health_host="127.0.0.1"
+health_url="http://${health_host}:${PORT}/v1/health"
 for _ in $(seq 1 30); do
-  if curl -fsS "http://127.0.0.1:${PORT}/v1/health" >/tmp/forma-runner-health.json 2>/dev/null; then
+  if curl -fsS "$health_url" >/tmp/forma-runner-health.json 2>/dev/null; then
     cat /tmp/forma-runner-health.json
     echo
-    echo "✓ runner is up"
+    echo "✓ runner is up ($health_url)"
     exit 0
   fi
   sleep 2
 done
 
-echo "✗ runner did not answer; last journal lines:" >&2
+echo "✗ runner did not answer on $health_url; last journal lines:" >&2
 journalctl -u forma-parser-runner.service -n 30 --no-pager >&2 || true
 exit 1

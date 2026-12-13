@@ -378,14 +378,17 @@ cmd_doctor() {
   need_env
   local failures=0
   local -a problems=()
+  # One threshold for both boxes: the sandbox crosses it the same morning the app
+  # box would, so a single number explains every "disk N% used" line in the mail.
+  local disk_threshold=85
 
   info "disk"
   local disk_pct disk_free
   disk_pct="$(df -P / | awk 'NR==2 {gsub("%","",$5); print $5}')"
   disk_free="$(df -Ph / | awk 'NR==2 {print $4}')"
-  if (( disk_pct > 85 )); then
+  if (( disk_pct > disk_threshold )); then
     warn "root filesystem ${disk_pct}% used (${disk_free} free)"
-    fail "disk ${disk_pct}% used (${disk_free} free, threshold 85%) — run: forma prune"
+    fail "disk ${disk_pct}% used (${disk_free} free, threshold ${disk_threshold}%) — run: forma prune"
   else
     ok "root ${disk_pct}% used, ${disk_free} free"
   fi
@@ -561,46 +564,52 @@ cmd_doctor() {
   # meshes are parsed on the *other* box. A full disk there makes every parse
   # fail while nothing here goes unhealthy and the shop keeps serving, so probe
   # the runner over the private network — the same channel the worker uses —
-  # and judge the filesystem it reports about itself.
+  # and judge the filesystem it reports about itself. The runner measures it per
+  # request (`fs.statfs`), so this is the filesystem now, not at boot; the
+  # percentage is `df`'s own Use%, which is why `disk_threshold` compares like
+  # for like with the root-disk check above.
   local sandbox_url="${PARSER_RUNNER_URL:-http://10.0.0.3:8787}"
   sandbox_url="${sandbox_url%/}"
   local sandbox_json=""
   sandbox_json="$(curl -fsS -m 5 "$sandbox_url/v1/health" 2>/dev/null || true)"
   if [[ -z "$sandbox_json" ]]; then
-    if [[ "${PARSER_SANDBOX_MODE:-}" == "runsc" ]]; then
-      warn "no answer from $sandbox_url/v1/health — mesh parsing is switched on, so every quote parse will fail"
-      fail "sandbox runner down — run: forma sandbox doctor (on the sandbox box: systemctl status forma-parser-runner)"
-    else
-      warn "no answer from $sandbox_url/v1/health (mesh parsing is off — PARSER_SANDBOX_MODE is empty — so nothing waits on it yet)"
-    fi
+    # No answer is a fault whether or not the mesh consumer is switched on: the
+    # runner is also the only reporter of that box's disk, so an off box is a
+    # filesystem nobody watches. There is no "nothing waits on it yet" state —
+    # the box is provisioned, and a silent pass here is how it fills up.
+    warn "no answer from $sandbox_url/v1/health — every mesh parse fails and the sandbox disk is unwatched"
+    fail "sandbox runner unreachable ($sandbox_url/v1/health) — on the sandbox box: systemctl status forma-parser-runner"
   else
-    local s_ok s_parser s_runsc s_digest s_probe s_free s_total
+    local s_ok s_parser s_runsc s_digest s_probe s_free s_pct
     s_ok="$(printf '%s' "$sandbox_json" | sed -n 's/.*"ok":\([a-z]*\).*/\1/p')"
     s_parser="$(printf '%s' "$sandbox_json" | sed -n 's/.*"parser_version":"\([^"]*\)".*/\1/p')"
     s_runsc="$(printf '%s' "$sandbox_json" | sed -n 's/.*"runsc_version":"\([^"]*\)".*/\1/p')"
     s_digest="$(printf '%s' "$sandbox_json" | sed -n 's/.*"bundle_digest":"\([^"]*\)".*/\1/p')"
     s_probe="$(printf '%s' "$sandbox_json" | sed -n 's/.*"probe_ms":\([0-9]*\).*/\1/p')"
+    s_pct="$(printf '%s' "$sandbox_json" | sed -n 's/.*"disk_percent":\([0-9]*\).*/\1/p')"
     s_free="$(printf '%s' "$sandbox_json" | sed -n 's/.*"disk_free_bytes":\([0-9]*\).*/\1/p')"
-    s_total="$(printf '%s' "$sandbox_json" | sed -n 's/.*"disk_total_bytes":\([0-9]*\).*/\1/p')"
     if [[ "$s_ok" == "true" ]]; then
       ok "runner answers: parser ${s_parser:-?}, ${s_runsc:-?}, bundle ${s_digest:0:12}, probe ${s_probe:-?} ms"
     else
       warn "the runner answers but its gVisor boot probe failed — parses are failing there"
       fail "sandbox probe failed — run: forma sandbox doctor"
     fi
-    # The disk report is additive: a runner installed before this check omits it,
-    # and asking the box over SSH would need a key it does not have. Say so
-    # rather than pretend the filesystem was looked at.
-    if [[ "$s_free" =~ ^[0-9]+$ && "$s_total" =~ ^[0-9]+$ ]] && (( s_total > 0 )); then
-      local s_pct=$(( (s_total - s_free) * 100 / s_total ))
-      if (( s_pct > 85 )); then
-        warn "the sandbox root is ${s_pct}% used ($(( s_free / 1048576 )) MB free) — parses will start failing; run ~/bin/forma-prune.sh on the sandbox box now"
-        fail "sandbox disk ${s_pct}% used ($(( s_free / 1048576 ))MB free, threshold 85%) — run: ~/bin/forma-prune.sh on the sandbox box"
+    # A reachable runner with no disk report is the same hole as a down one: the
+    # fields are what this check exists for, so their absence fails and names the
+    # one command that puts them back. (The runner built before `disk_percent`
+    # existed is exactly the case that used to print a warning and pass.)
+    if [[ "$s_pct" =~ ^[0-9]+$ && "$s_free" =~ ^[0-9]+$ ]]; then
+      # Integer tenths of a GB, so 33.4 G never rounds down to a comfortable 33.
+      local s_gb="$(( s_free / 1073741824 )).$(( (s_free % 1073741824) * 10 / 1073741824 ))"
+      if (( s_pct > disk_threshold )); then
+        warn "the sandbox root filesystem is ${s_pct}% used (${s_gb} GB free) — the next parse that fills it fails"
+        fail "sandbox disk ${s_pct}% used (${s_gb} GB free, threshold ${disk_threshold}%) — on the sandbox box: sudo forma-prune"
       else
-        ok "sandbox root ${s_pct}% used, $(( s_free / 1048576 )) MB free"
+        ok "sandbox disk is ${s_pct}% used (${s_gb} GB free)"
       fi
     else
-      warn "the runner does not report its disk yet (installed before this check) — the next runner install enables it"
+      warn "the runner answered without a disk report — the sandbox filesystem is unwatched"
+      fail "sandbox runner does not report its disk — reinstall it: sudo deploy/parser-runner/install.sh <release>"
     fi
   fi
 
