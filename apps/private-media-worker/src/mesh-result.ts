@@ -75,8 +75,13 @@ const Bad = Base.extend({
 export const MeshAnalysisResultSchema = z.discriminatedUnion("result", [Ok, Bad])
 export type MeshAnalysisResult = z.infer<typeof MeshAnalysisResultSchema>
 
-/** The parser's stdout budget, and the supervisor's read ceiling for it. */
-export const PARSER_MAX_OUTPUT_BYTES = 64 * 1024
+/**
+ * The parser's stdout budget, and the supervisor's read ceiling for it.
+ *
+ * Defined in the sandbox protocol because the host-level runner imports it too;
+ * re-exported here so every existing consumer keeps one import path.
+ */
+export { PARSER_MAX_OUTPUT_BYTES } from "./sandbox/mesh-protocol.ts"
 
 export type ResultIdentityMismatch =
   | "JOB_MISMATCH"

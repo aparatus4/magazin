@@ -80,7 +80,7 @@ test("production refuses an unisolated parser; development allows it", () => {
   assert.equal(resolveMeshSandboxMode({ configured: "runsc", nodeEnv: "production" }), "runsc")
 })
 
-test("the runsc mode fails closed until item 2568 supplies the bundle", async () => {
+test("runsc without a runner fails closed instead of running unisolated", async () => {
   await assert.rejects(
     () => runMeshSandbox(new Uint8Array([1, 2, 3]), context, { mode: "runsc" }),
     (error) => error instanceof MeshSandboxError && error.code === "sandbox_exit",

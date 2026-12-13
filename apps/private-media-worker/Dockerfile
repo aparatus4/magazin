@@ -9,12 +9,13 @@
 # upload signer, Medusa's secret keys, or the database URL. It gets exactly one
 # credential: read-only access to the quarantine bucket (PLAN.md §8.7.3 A4).
 #
-# PHASE 4 ISOLATION (PLAN.md §9.7 item 2568): the Python parser in this image is
-# run by the supervisor as a child process. A child process is NOT the Phase 4
-# boundary — hostile meshes must be parsed under gVisor (`runsc`) or a microVM,
-# and the supervisor refuses to boot in production with PARSER_SANDBOX_MODE=direct
-# for that reason. Until 2568 adds the bundle, this image is a development and
-# staging shape.
+# PHASE 4 ISOLATION (PLAN §9.7 item 2568): the Python parser in this image is
+# run by the supervisor as a child process only in `direct` mode, the
+# development shortcut. A child process is NOT the Phase 4 boundary — hostile
+# meshes run under gVisor (`runsc`) through the host-level parser runner on the
+# sandbox box, and the supervisor refuses to boot in production with
+# PARSER_SANDBOX_MODE=direct for that reason. The runner and its pinned bundle
+# live in `deploy/parser-runner/` and `parser/build-bundle.sh`.
 
 FROM node:24.22-bookworm-slim AS builder
 WORKDIR /repo

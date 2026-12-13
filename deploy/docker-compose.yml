@@ -93,6 +93,7 @@ x-medusa-env: &medusa-env
   R2_PUBLIC_ACCESS_KEY_ID: ${R2_PUBLIC_ACCESS_KEY_ID:-}
   R2_PUBLIC_SECRET_ACCESS_KEY: ${R2_PUBLIC_SECRET_ACCESS_KEY:-}
   QUOTE_ANALYSIS_FAILURE_KEYS: ${QUOTE_ANALYSIS_FAILURE_KEYS:-}
+  QUOTE_ANALYSIS_RESULT_KEYS: ${QUOTE_ANALYSIS_RESULT_KEYS:-}
 
 services:
   caddy:
@@ -274,6 +275,20 @@ services:
       R2_UPLOAD_QUARANTINE_BUCKET: ${R2_UPLOAD_QUARANTINE_BUCKET:-}
       R2_WORKER_ACCESS_KEY_ID: ${R2_WORKER_ACCESS_KEY_ID:-}
       R2_WORKER_SECRET_ACCESS_KEY: ${R2_WORKER_SECRET_ACCESS_KEY:-}
+      # Mesh parser (item 2568). Empty `PARSER_SANDBOX_MODE` keeps the mesh
+      # consumer off; a runsc deployment sets it plus the runner channel and the
+      # quote queue/result endpoints. `QUOTE_REDIS_URL` is the switch that turns
+      # the consumer on at all, so an unset block changes nothing.
+      PARSER_SANDBOX_MODE: ${PARSER_SANDBOX_MODE:-}
+      PARSER_RUNNER_URL: ${PARSER_RUNNER_URL:-}
+      PARSER_RUNNER_SECRET: ${PARSER_RUNNER_SECRET:-}
+      QUOTE_REDIS_URL: ${QUOTE_REDIS_URL:-}
+      QUOTE_RESULT_URL: ${QUOTE_RESULT_URL:-}
+      QUOTE_FAILURE_URL: ${QUOTE_FAILURE_URL:-}
+      QUOTE_RESULT_KEY_ID: ${QUOTE_RESULT_KEY_ID:-}
+      QUOTE_RESULT_SECRET: ${QUOTE_RESULT_SECRET:-}
+      QUOTE_FAILURE_KEY_ID: ${QUOTE_FAILURE_KEY_ID:-}
+      QUOTE_FAILURE_SECRET: ${QUOTE_FAILURE_SECRET:-}
     mem_limit: 400m
     logging: *default-logging
 

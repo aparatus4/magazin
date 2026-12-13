@@ -1,0 +1,17 @@
+# The mesh parser's sandbox root filesystem (PLAN §9.7 item 2568).
+#
+# This image is never run by a container runtime at job time. `build-bundle.sh`
+# exports it to an OCI rootfs, and the host-level runner runs that rootfs under
+# `runsc`. The base digest is pinned so a rebuild is a deliberate act and the
+# manifest's digest identifies exactly what the sandbox contained.
+FROM python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+
+WORKDIR /parser
+COPY pyproject.toml PROTOCOL.md ./
+COPY src ./src
+
+# The five dependencies are pinned in pyproject.toml; no dev extra, no cache.
+RUN python -m pip install --no-cache-dir --disable-pip-version-check .
+
+# `docker create` needs a command; the runner replaces the args in the OCI spec.
+CMD ["/usr/local/bin/python3", "-c", "import forma_mesh_parser as m; print(m.__version__)"]

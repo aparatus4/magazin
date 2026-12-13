@@ -1,0 +1,25 @@
+[Unit]
+Description=FORMA mesh parser runner (gVisor)
+Documentation=file:///opt/forma-parser/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# `runsc` needs mount, namespace and cgroup privileges, and rootless was refused
+# by this host's AppArmor policy (measured 2026-12-13). The parser inside the
+# sandbox runs as UID 10001 with an empty capability set; this service only
+# launches it, holds no storage/database/mail credential, and listens only on
+# the private network.
+User=root
+EnvironmentFile=/etc/forma-parser/runner.env
+ExecStart=/usr/local/bin/node /opt/forma-parser/runner/runner.js
+Restart=on-failure
+RestartSec=3
+LimitNOFILE=4096
+# A crash loop that never reaches a parse should be visible, not silent.
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

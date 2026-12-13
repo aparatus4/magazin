@@ -11,6 +11,20 @@ import { MeshAnalysisResultSchema, PARSER_MAX_OUTPUT_BYTES } from "../mesh-resul
 import type { MeshAnalysisResult } from "../mesh-result.ts"
 import { REJECTION_REASONS } from "../result.ts"
 import type { RejectionReason } from "../result.ts"
+import {
+  MeshSandboxError,
+  PARSER_WALL_TIME_MS,
+  failureCodeFor,
+  meshParserArgs,
+  parseParserDocument,
+  parserEnvironment,
+  tetrahedronStl,
+  type ChildOutcome,
+  type MeshFailureCode,
+  type MeshSandboxContext,
+  type MeshSandboxMode,
+} from "./mesh-protocol.ts"
+import { RUNNER_PATH, RunnerFailure, parseRunnerResponse, runnerHeaders } from "./runsc.ts"
 
 /**
  * Trust boundary between the supervisor and the untrusted decoder.
@@ -295,24 +309,21 @@ export async function probeImageSandbox(options: SandboxOptions = {}): Promise<v
  *   - `direct` — the development shortcut. It spawns the interpreter directly
  *     with no kernel isolation. It is refused at boot in production, so an
  *     unisolated parser can never accept a customer file there.
- *   - `runsc`  — the deployment mode. It is deliberately unimplemented until
- *     item 2568 proves a gVisor bundle on the sandbox box; resolving it today
- *     throws, which fails the boot closed rather than pretending.
+ *   - `runsc`  — the deployment mode. The parse is executed by the host-level
+ *     runner on the sandbox box (item 2568), reached over an HMAC-signed
+ *     private-network channel; the worker never touches `runsc`. A deployment
+ *     that asks for it without the runner fails closed.
  */
 
-export type MeshFailureCode = "timeout" | "sandbox_exit" | "resource_limit" | "transient_parser_error"
-
-export type MeshSandboxMode = "direct" | "runsc"
-
-export type MeshSandboxContext = {
-  job_id: string
-  asset_id: string
-  spec_revision: number
-  /** The digest Medusa measured; the parser re-measures and must agree. */
-  sha256: string
-  /** From the object key; a hint for preflight, never trusted over magic. */
-  extension: string
-}
+export {
+  MeshSandboxError,
+  PARSER_WALL_TIME_MS,
+  failureCodeFor,
+  meshParserArgs,
+  parseParserDocument,
+  parserEnvironment,
+} from "./mesh-protocol.ts"
+export type { MeshFailureCode, MeshSandboxContext, MeshSandboxMode } from "./mesh-protocol.ts"
 
 export type MeshSandbox = (input: Uint8Array, context: MeshSandboxContext) => Promise<MeshAnalysisResult>
 
@@ -322,65 +333,11 @@ export type MeshSandboxOptions = {
   pythonPath?: string
   wallTimeMs?: number
   tmpRoot?: string
-}
-
-export class MeshSandboxError extends Error {
-  readonly code: MeshFailureCode
-
-  constructor(code: MeshFailureCode) {
-    super(code)
-    this.name = "MeshSandboxError"
-    this.code = code
-  }
-}
-
-export const PARSER_WALL_TIME_MS = 60_000
-
-/**
- * The command line the parser documents in `parser/PROTOCOL.md`. Building it in
- * one function keeps the protocol and the spawn in agreement.
- */
-export function meshParserArgs(inputPath: string, context: MeshSandboxContext): string[] {
-  return [
-    "-m",
-    "forma_mesh_parser.main",
-    "--input",
-    inputPath,
-    "--extension",
-    context.extension,
-    "--expected-sha256",
-    context.sha256,
-    "--job-id",
-    context.job_id,
-    "--asset-id",
-    context.asset_id,
-    "--spec-revision",
-    String(context.spec_revision),
-  ]
-}
-
-/**
- * The parser's environment. Anything added here is a deliberate decision:
- * storage, Redis, Medusa and callback credentials must never be.
- */
-export function parserEnvironment(tempDir: string): Record<string, string> {
-  return {
-    PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
-    HOME: tempDir,
-    TMPDIR: tempDir,
-    LANG: "C",
-    PYTHONDONTWRITEBYTECODE: "1",
-  }
-}
-
-type ChildOutcome = {
-  code: number | null
-  signal: NodeJS.Signals | null
-  timedOut: boolean
-  spawnError: boolean
-  stdout: string
-  stdoutBytes: number
-  stderrBytes: number
+  /** The private-network runner that owns the `runsc` invocation (deployment). */
+  runnerUrl?: string
+  runnerSecret?: string
+  /** Injectable for the unit tests; production uses the global fetch. */
+  fetch?: typeof fetch
 }
 
 /** One spawn with a wall clock, a bounded stdout and no inherited stdio. */
@@ -447,41 +404,6 @@ async function spawnBounded(
 }
 
 /**
- * Exit code → failure code. `PROTOCOL.md` owns this table; the parser treats a
- * hostile file as an ordinary result, so anything non-zero is infrastructure.
- */
-export function failureCodeFor(outcome: ChildOutcome): MeshFailureCode {
-  if (outcome.timedOut) return "timeout"
-  if (outcome.signal === "SIGKILL" && outcome.code === null) {
-    // Killed from outside the wall clock: the cgroup's OOM killer looks exactly
-    // like this, and a memory refusal is retryable at the same input size only
-    // after the box is healthy.
-    return "resource_limit"
-  }
-  if (outcome.code === 3 || outcome.code === 2) return "sandbox_exit"
-  if (outcome.code === 4 || (outcome.code !== 0 && outcome.code !== null)) {
-    return "transient_parser_error"
-  }
-  return "sandbox_exit"
-}
-
-/** The last JSON object line on stdout, or null when the parser said nothing. */
-export function parseParserDocument(stdout: string): unknown | null {
-  const line = stdout
-    .trim()
-    .split("\n")
-    .map((entry) => entry.trim())
-    .filter((entry) => entry.startsWith("{"))
-    .pop()
-  if (!line) return null
-  try {
-    return JSON.parse(line)
-  } catch {
-    return null
-  }
-}
-
-/**
  * Resolve the sandbox for this deployment. Production refuses `direct`: the
  * parser must not see a customer file without kernel isolation (item 2568).
  */
@@ -505,11 +427,7 @@ export async function runMeshSandbox(
     nodeEnv: process.env.NODE_ENV,
   })
 
-  if (mode === "runsc") {
-    // Item 2568 supplies the gVisor bundle and its boot proof. Until then the
-    // deployment mode fails closed rather than running unisolated.
-    throw new MeshSandboxError("sandbox_exit")
-  }
+  if (mode === "runsc") return await runRunscSandbox(input, context, options)
 
   const command = options.pythonPath ?? "python3"
   const tempDir = await mkdtemp(join(options.tmpRoot ?? tmpdir(), "forma-mesh-"))
@@ -543,15 +461,109 @@ export async function runMeshSandbox(
   }
 }
 
+/**
+ * The deployment path: one authenticated request to the host-level runner on the
+ * sandbox box. The worker never touches `runsc`; the runner never sees the R2
+ * credential or the object, only the bytes of this one job.
+ */
+async function runRunscSandbox(
+  input: Uint8Array,
+  context: MeshSandboxContext,
+  options: MeshSandboxOptions,
+): Promise<MeshAnalysisResult> {
+  const url = options.runnerUrl?.trim()
+  const secret = options.runnerSecret?.trim()
+  if (!url || !secret) {
+    // A deployment that asks for isolation but has no runner is misconfigured,
+    // not transient: fail closed, exactly as the boot gate does.
+    throw new MeshSandboxError("sandbox_exit")
+  }
+
+  const body = Buffer.from(input)
+  const wallTimeMs = options.wallTimeMs ?? PARSER_WALL_TIME_MS
+  const fetchImpl = options.fetch ?? fetch
+
+  let response: Response
+  try {
+    response = await fetchImpl(new URL(RUNNER_PATH, url), {
+      method: "POST",
+      headers: runnerHeaders({ secret, body, context, wallTimeMs }),
+      body,
+      signal: AbortSignal.timeout(wallTimeMs + 10_000),
+    })
+  } catch (error) {
+    // A runner that never answers is the wall clock expiring one layer out; a
+    // refused connection is retryable infrastructure.
+    if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
+      throw new MeshSandboxError("timeout")
+    }
+    throw new MeshSandboxError("transient_parser_error")
+  }
+
+  const text = await response.text()
+  let payload: unknown = null
+  try {
+    payload = JSON.parse(text)
+  } catch {
+    payload = null
+  }
+
+  let runner
+  try {
+    runner = parseRunnerResponse(response.status, payload, { maxStdoutBytes: PARSER_MAX_OUTPUT_BYTES })
+  } catch (error) {
+    if (error instanceof RunnerFailure) throw new MeshSandboxError(error.code)
+    throw new MeshSandboxError("sandbox_exit")
+  }
+
+  if (runner.stdout_bytes > PARSER_MAX_OUTPUT_BYTES) throw new MeshSandboxError("sandbox_exit")
+  const document = parseParserDocument(runner.stdout)
+  if (!document) throw new MeshSandboxError("sandbox_exit")
+
+  const parsed = MeshAnalysisResultSchema.safeParse(document)
+  if (!parsed.success) throw new MeshSandboxError("sandbox_exit")
+  return parsed.data
+}
+
 /** The version the parser reports, for the boot log and the allowlist. */
 export const PARSER_PROBE = "import forma_mesh_parser as m; print(m.__version__)"
 
 /**
- * Boot probe: the interpreter is present and the parser package imports.
- *
- * It proves importability, not isolation — `runsc` mode is item 2568's proof.
+ * Boot probe. In `direct` mode it proves the interpreter and package import; in
+ * `runsc` mode it pushes a real, closed tetrahedron through the whole boundary —
+ * authenticated runner → gVisor → parser → strict `MeshAnalysisResult` — and
+ * fails closed if any layer is absent. Importability is not isolation.
  */
-export async function probeMeshSandbox(options: { pythonPath?: string; wallTimeMs?: number } = {}): Promise<string> {
+export async function probeMeshSandbox(options: {
+  mode?: MeshSandboxMode
+  pythonPath?: string
+  runnerUrl?: string
+  runnerSecret?: string
+  wallTimeMs?: number
+  fetch?: typeof fetch
+} = {}): Promise<string> {
+  if ((options.mode ?? "direct") === "runsc") {
+    const probe = tetrahedronStl()
+    const context: MeshSandboxContext = {
+      job_id: "6f1a1c0e-5c3b-4b8f-9a6f-2f6a1b0c9d8e",
+      asset_id: "qasset_boot_probe",
+      spec_revision: 1,
+      sha256: createHash("sha256").update(probe).digest("hex"),
+      extension: "stl",
+    }
+    const result = await runMeshSandbox(probe, context, {
+      mode: "runsc",
+      runnerUrl: options.runnerUrl,
+      runnerSecret: options.runnerSecret,
+      wallTimeMs: options.wallTimeMs ?? 20_000,
+      fetch: options.fetch,
+    })
+    if (result.result === "rejected" || result.triangle_count !== 4) {
+      throw new MeshSandboxError("sandbox_exit")
+    }
+    return result.parser_version
+  }
+
   const command = options.pythonPath ?? "python3"
   const tempDir = await mkdtemp(join(tmpdir(), "forma-mesh-probe-"))
 

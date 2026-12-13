@@ -213,6 +213,8 @@ const mesh = {
   QUOTE_RESULT_SECRET: "0123456789abcdef0123456789abcdef",
   QUOTE_FAILURE_KEY_ID: "mesh-failure-2026-12",
   QUOTE_FAILURE_SECRET: "fedcba9876543210fedcba9876543210",
+  PARSER_RUNNER_URL: "http://10.0.0.3:8787",
+  PARSER_RUNNER_SECRET: "r".repeat(40),
 }
 
 test("the mesh pipeline is off unless its Redis URL is set", () => {
@@ -290,6 +292,32 @@ test("production requires TLS to the parse queue too, because it carries the obj
     QUOTE_REDIS_URL: "redis://:pw@valkey-queue:6379",
   })
   assert.equal(internal.QUOTE_REDIS_URL, "redis://:pw@valkey-queue:6379")
+})
+
+test("a runsc deployment must name the runner it will use", () => {
+  const runsc = { ...base, ...mesh, PARSER_SANDBOX_MODE: "runsc" }
+
+  for (const key of ["PARSER_RUNNER_URL", "PARSER_RUNNER_SECRET"]) {
+    const without = { ...runsc }
+    delete without[key]
+    const issues = expectIssues(without)
+    assert.ok(
+      issues?.some((issue) => issue.startsWith(key)),
+      `expected ${key} to be required when PARSER_SANDBOX_MODE=runsc`,
+    )
+  }
+
+  const env = parseWorkerEnv(runsc)
+  assert.equal(env.PARSER_RUNNER_URL, "http://10.0.0.3:8787")
+  assert.equal(env.PARSER_RUNNER_SECRET, "r".repeat(40))
+
+  // The channel is private; a public plaintext origin stays refused.
+  assert.ok(
+    expectIssues({ ...runsc, PARSER_RUNNER_URL: "http://runner.example.com:8787" })?.some((issue) =>
+      issue.startsWith("PARSER_RUNNER_URL"),
+    ),
+  )
+  assert.ok(expectIssues({ ...runsc, PARSER_RUNNER_SECRET: "short" })?.some((issue) => issue.startsWith("PARSER_RUNNER_SECRET")))
 })
 
 test("the parser wall clock is bounded", () => {

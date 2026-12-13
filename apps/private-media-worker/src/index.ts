@@ -92,20 +92,19 @@ async function main(): Promise<void> {
   let meshRuntime: ReturnType<typeof startMeshWorker> | null = null
   let parserVersion: string | null = null
   if (env.QUOTE_REDIS_URL) {
-    if (env.PARSER_SANDBOX_MODE === "runsc") {
-      // Item 2568 supplies the gVisor bundle and the boot proof that a sandbox
-      // actually starts. Until then a deployment asking for isolation is
-      // refused here instead of being silently downgraded to a plain child.
-      logEvent("error", "boot.parser_isolation_unavailable", { mode: env.PARSER_SANDBOX_MODE })
-      await runtime.close()
-      process.exitCode = 1
-      return
-    }
-
     try {
-      parserVersion = await probeMeshSandbox({ pythonPath: env.PARSER_PYTHON })
+      // A real isolation probe in `runsc` mode: a tetrahedron travels through
+      // the authenticated runner, gVisor and the parser before the worker
+      // accepts a job (item 2568). Importability alone is not isolation.
+      parserVersion = await probeMeshSandbox({
+        mode: env.PARSER_SANDBOX_MODE,
+        pythonPath: env.PARSER_PYTHON,
+        runnerUrl: env.PARSER_RUNNER_URL,
+        runnerSecret: env.PARSER_RUNNER_SECRET,
+      })
     } catch (error) {
-      logEvent("error", "boot.parser_probe_failed", {
+      logEvent("error", "boot.parser_isolation_unavailable", {
+        mode: env.PARSER_SANDBOX_MODE,
         code: error instanceof Error ? error.name : "unknown",
       })
       await runtime.close()
@@ -133,6 +132,8 @@ async function main(): Promise<void> {
         runMeshSandbox(input, context, {
           mode: env.PARSER_SANDBOX_MODE,
           pythonPath: env.PARSER_PYTHON,
+          runnerUrl: env.PARSER_RUNNER_URL,
+          runnerSecret: env.PARSER_RUNNER_SECRET,
           wallTimeMs: env.PARSER_TIMEOUT_MS,
         }),
       deliverResult: (result) => resultClient.deliver(result),

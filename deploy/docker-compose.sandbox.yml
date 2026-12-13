@@ -76,9 +76,11 @@ services:
     mem_limit: 400m
     logging: *default-logging
 
-  # Phase 4: the mesh parser joins this box once item 2559 is built. Its own
-  # sandbox (gVisor/runsc) carries the 1.5 GiB limit and the 2-core allowance,
-  # so it must not be added here until that adapter exists.
+  # Phase 4: the mesh parser does NOT join this compose file. It runs under
+  # gVisor through the host-level `forma-parser-runner` systemd service on this
+  # box (deploy/parser-runner/README.md), because `runsc` needs host privileges
+  # the worker container must not have. The runner carries the 1.5 GiB / 2-core
+  # sandbox limits itself.
   #
   # parser:
   #   build:

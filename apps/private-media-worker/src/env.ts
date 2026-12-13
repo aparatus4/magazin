@@ -172,10 +172,22 @@ export const WorkerEnvSchema = z.object({
     .optional(),
   /**
    * `direct` spawns the interpreter with no kernel isolation and is refused in
-   * production. `runsc` is the deployment mode and requires the gVisor bundle
-   * that item 2568 installs.
+   * production. `runsc` is the deployment mode: the parse is executed by the
+   * host-level runner on the sandbox box (item 2568).
    */
   PARSER_SANDBOX_MODE: z.enum(["direct", "runsc"]).default("direct"),
+  /**
+   * The runner's authenticated private-network channel. Required whenever
+   * `PARSER_SANDBOX_MODE=runsc`; a public http origin is still refused by
+   * `internalUrl`, because the runner must not be reachable from the internet.
+   */
+  PARSER_RUNNER_URL: internalUrl.optional(),
+  PARSER_RUNNER_SECRET: z
+    .string()
+    .trim()
+    .min(32, "must be at least 32 characters")
+    .refine((value) => !/\s/.test(value), "must not contain whitespace")
+    .optional(),
   /** The parser's own wall clock, under the supervisor's kill at the same value. */
   PARSER_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(120_000).default(60_000),
   /** `python3` in the image, or the parser venv's interpreter in development. */
@@ -202,14 +214,25 @@ export const WorkerEnvSchema = z.object({
   }
 
   // An unisolated parser must never accept a customer file in production
-  // (§9.7 item 2568). runsc is installed by that item; until then a production
-  // mesh deployment fails to boot instead of running directly.
+  // (§9.7 item 2568). runsc is the deployment mode; a runsc deployment must
+  // name the runner it will use, or it would boot and fail every parse.
   if (env.NODE_ENV === "production" && env.PARSER_SANDBOX_MODE === "direct") {
     context.addIssue({
       code: "custom",
       path: ["PARSER_SANDBOX_MODE"],
       message: "production requires runsc isolation for the mesh parser",
     })
+  }
+  if (env.PARSER_SANDBOX_MODE === "runsc") {
+    for (const key of ["PARSER_RUNNER_URL", "PARSER_RUNNER_SECRET"] as const) {
+      if (!env[key]) {
+        context.addIssue({
+          code: "custom",
+          path: [key],
+          message: "is required when PARSER_SANDBOX_MODE=runsc",
+        })
+      }
+    }
   }
 })
 
