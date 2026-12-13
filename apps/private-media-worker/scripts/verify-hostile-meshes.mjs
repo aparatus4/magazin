@@ -41,30 +41,55 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const PACKAGE_ROOT = dirname(HERE)
 const FIXTURES = join(PACKAGE_ROOT, "parser", "test", "fixtures", "hostile")
 const MANIFEST = process.env.HOSTILE_CORPUS_MANIFEST?.trim() || join(FIXTURES, "manifest.json")
+const SRC = join(PACKAGE_ROOT, "src")
 const DIST = process.env.WORKER_DIST ?? join(PACKAGE_ROOT, "dist")
-
-/** Mirrors `QUOTE_INTAKE_MAX_BYTES` (contracts) and `INPUT_MAX_BYTES` (parser). */
 const FAILURE_CODES = ["timeout", "sandbox_exit", "resource_limit", "transient_parser_error"]
 
-async function loadDist() {
-  try {
-    await access(join(DIST, "sandbox", "runsc.js"))
-    await access(join(DIST, "sandbox", "mesh-protocol.js"))
-    await access(join(DIST, "mesh-result.js"))
-  } catch {
-    console.error(
-      JSON.stringify({
-        event: "hostile-corpus.build-missing",
-        reason: `no built modules under ${DIST}`,
-        hint: "run `pnpm --filter @forma/private-media-worker build` first",
-      }),
-    )
-    process.exit(1)
+/**
+ * The shared modules the suite drives. In a checkout with a build, `dist` is
+ * used — it is the code that ships. In a clean checkout without one, the
+ * source `.ts` files are imported directly (Node 24 strips types), so the
+ * corpus needs no build step to run. WORKER_DIST pins the built tree.
+ */
+async function loadModules() {
+  const candidates = process.env.WORKER_DIST
+    ? [{ kind: "dist", base: DIST, extension: "js" }]
+    : [
+        { kind: "dist", base: DIST, extension: "js" },
+        { kind: "src", base: SRC, extension: "ts" },
+      ]
+  let lastError = null
+  for (const candidate of candidates) {
+    try {
+      const file = (relative) =>
+        pathToFileURL(join(candidate.base, `${relative}.${candidate.extension}`)).href
+      const runscPath = file("sandbox/runsc")
+      const protocolPath = file("sandbox/mesh-protocol")
+      const meshResultPath = file("mesh-result")
+      const adapterPath = file("sandbox/adapter")
+      for (const path of [runscPath, protocolPath, meshResultPath]) {
+        await access(fileURLToPath(path))
+      }
+      return {
+        kind: candidate.kind,
+        runsc: await import(runscPath),
+        protocol: await import(protocolPath),
+        meshResult: await import(meshResultPath),
+        adapterPath,
+      }
+    } catch (error) {
+      lastError = error
+    }
   }
-  const runsc = await import(pathToFileURL(join(DIST, "sandbox", "runsc.js")).href)
-  const protocol = await import(pathToFileURL(join(DIST, "sandbox", "mesh-protocol.js")).href)
-  const meshResult = await import(pathToFileURL(join(DIST, "mesh-result.js")).href)
-  return { runsc, protocol, meshResult }
+  console.error(
+    JSON.stringify({
+      event: "hostile-corpus.build-missing",
+      reason: `no usable modules under ${DIST} or ${SRC}`,
+      error: lastError instanceof Error ? lastError.message : "unknown",
+      hint: "run `pnpm install` in the workspace; a build is optional (source .ts is imported when dist/ is absent)",
+    }),
+  )
+  process.exit(1)
 }
 
 function parseArgs(argv) {
@@ -406,8 +431,14 @@ async function main() {
     }
     // Negative control: the fixtures run, so a red suite is not a broken suite —
     // but there is no boundary, so it must not report success.
-    const adapter = await import(pathToFileURL(join(DIST, "sandbox", "adapter.js")).href)
-    line("hostile-corpus.start", { mode: "direct", fixtures: fixtures.filter((entry) => entry.kind === "mesh").length, isolation: "none" })
+    const modules = await loadModules()
+    const adapter = await import(modules.adapterPath)
+    line("hostile-corpus.start", {
+      mode: "direct",
+      fixtures: fixtures.filter((entry) => entry.kind === "mesh").length,
+      isolation: "none",
+      modules: modules.kind,
+    })
     let passed = 0
     for (const entry of fixtures.filter((item) => item.kind === "mesh")) {
       const bytes = await readFile(join(FIXTURES, entry.file))
@@ -450,12 +481,13 @@ async function main() {
     return 2
   }
 
-  const modules = await loadDist()
+  const modules = await loadModules()
   line("hostile-corpus.start", {
     mode: "runsc",
     runner: options.runnerUrl,
     fixtures: selected.length,
     resource_edges: options.resourceEdges,
+    modules: modules.kind,
   })
 
   let passed = 0

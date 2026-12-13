@@ -7,7 +7,9 @@ two bulky fixtures are generated into a temp dir at run time, and the whole run
 takes well under a minute on the sandbox box.
 
 ```bash
-# On a host that can reach the parser runner (the app box or the sandbox box):
+# From a checkout (run `pnpm install` once). A build is optional: `dist/` is
+# used when it exists — that is the code that ships — and the source `.ts` is
+# imported directly when it does not (Node 24 strips types).
 pnpm --filter @forma/private-media-worker build
 PARSER_RUNNER_URL=http://10.0.0.3:8787 PARSER_RUNNER_SECRET=… \
   pnpm --filter @forma/private-media-worker verify:hostile-meshes
