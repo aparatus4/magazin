@@ -28,6 +28,10 @@ const JOURNEYS = [
     "keyboard",
     "the whole checkout driven by Tab, Shift+Tab, Space and Enter (journey 8)",
   ],
+  [
+    "cms",
+    "CMS case studies: server-rendered index, detail, home band, revalidation, empty state (journey 5)",
+  ],
 ];
 
 const withVisual = !process.argv.includes("--no-visual");
