@@ -2919,6 +2919,12 @@ Work that is known, not scheduled into a phase, and not waiting on the owner. Ea
 
 ## 13. Session log
 
+### 2026-12-13 — The board offered a proof upload the route was always going to refuse
+
+Reported from the board: a brief "gets stuck at `deposit_pending` and won't let me upload a proof any sooner". Both halves are the design — `proof` uploads are allowed only in `sculpting`/`changes_requested`, and `deposit_pending>sculpting` carries `pre: "deposit_captured"`, so a proof cannot exist before the deposit is paid — but the *button* was the bug: it was gated on the viewer's role alone, so it appeared in every earlier status and the asset route answered `UPLOAD_NOT_ALLOWED_IN_DEPOSIT_PENDING`. A correct refusal read as a broken control, from the one seat that has to use it.
+
+The status table now lives beside the state machine in `@forma/contracts` (`COMMISSION_ASSET_UPLOAD_STATUSES`, `isAssetUploadAllowedAt`), `lib/media/upload-policy.ts` re-exports it so route and board ask the same object, and the board gates the button and says why when it is closed. Verified: contracts tests 0 failures, medusa typecheck 0, units 215/215, `admin:build` green, deployed `cfb8a89`, and the **served** admin bundle (`/app/assets/index-CftNmSqX.js`, the file the browser actually downloads) contains the new copy exactly once.
+
 ### 2026-12-12 — The disk doctor was right about
 
 After the day's deploys, `forma doctor` came back with one problem: root filesystem **87 % used, 11 GB free of 77 GB**. `docker system df` named it — 38 GB of images (28 `forma/medusa`, 24 `forma/storefront`: every release of the day, each one tagged) and **31 GB of build cache**. `docker image prune -f` had run at the end of every deploy and had never removed one of them, because a tagged image is not dangling. Keeping the newest three releases per service and capping the cache at 8 GB took the box to **30 GB used, 48 GB free** and doctor back to zero. The age-based filter (`prune -af --filter until=168h`) reclaimed nothing, which is the part worth remembering: every image on the box had been built that same day, so "older than a week" protects a box that has been running for a week, not one that has been deployed to all afternoon. `forma deploy` now keeps three per service and prunes the cache by reserved space, using the engine's current flag with the deprecated one as fallback.
