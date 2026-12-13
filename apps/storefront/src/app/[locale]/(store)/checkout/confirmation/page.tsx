@@ -6,6 +6,7 @@ import { PageHero } from "@/components/ui/page-hero";
 import { FocusOnMount } from "@/components/ui/focus-on-mount";
 import { Link } from "@/i18n/navigation";
 import { readOrderId } from "@/lib/checkout/order-cookie";
+import { pageMetadata } from "@/lib/seo/page-metadata";
 
 /**
  * The confirmation is reached by a Server Action redirect, which is a soft
@@ -27,6 +28,7 @@ export async function generateMetadata({
 
   return {
     title: t("confirmedLabel"),
+    ...pageMetadata({ locale, path: "/checkout/confirmation" }),
     robots: { index: false, follow: false },
   };
 }

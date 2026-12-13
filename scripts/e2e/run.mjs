@@ -24,6 +24,10 @@ const JOURNEYS = [
   ["discovery", "search, mega menu, mobile dialog, projects"],
   ["quote", "quote file step: draw, count, and refuse bad files"],
   ["portrait", "portrait brief → photograph through the private gateway → commission page"],
+  [
+    "keyboard",
+    "the whole checkout driven by Tab, Shift+Tab, Space and Enter (journey 8)",
+  ],
 ];
 
 const withVisual = !process.argv.includes("--no-visual");
