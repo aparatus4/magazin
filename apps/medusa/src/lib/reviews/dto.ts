@@ -46,6 +46,10 @@ export function toPublicReview(
     body: row.body,
     author: context.author,
     published_at: isoString(row.published_at) ?? "",
+    // The kind travels; the commission id does not. A public page needs to know
+    // whether to label this "portrait commission" or link a product, and never
+    // needs a private object's identifier to do it.
+    subject: row.commission_id ? "commission" : "product",
     product_id: row.product_id,
     product_handle: context.productHandle,
     photos: context.photos.map(toPublicReviewPhoto),
@@ -55,8 +59,10 @@ export function toPublicReview(
 
 export type AdminReview = {
   id: string
-  order_id: string
-  line_item_id: string
+  /** Null on a commission review; the moderator reads `commission_id` then. */
+  order_id: string | null
+  line_item_id: string | null
+  commission_id: string | null
   product_id: string | null
   customer_id: string
   rating: number
@@ -78,6 +84,7 @@ export function toAdminReview(row: ReviewRow, photos: ReviewPhotoRow[] = []): Ad
     id: row.id,
     order_id: row.order_id,
     line_item_id: row.line_item_id,
+    commission_id: row.commission_id,
     product_id: row.product_id,
     customer_id: row.customer_id,
     rating: row.rating,

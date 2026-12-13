@@ -1,6 +1,8 @@
 import type { MedusaContainer } from "@medusajs/framework/types"
 import { ContainerRegistrationKeys, MedusaError } from "@medusajs/framework/utils"
 
+import { resolveCommissions } from "../commissions/container"
+
 /**
  * Which order line items a customer may review, and nothing else.
  *
@@ -14,9 +16,11 @@ import { ContainerRegistrationKeys, MedusaError } from "@medusajs/framework/util
  * 3. the fulfilment must be `shipped`/`delivered` (or a partial form), because a
  *    review written before the piece leaves the studio is about the wait.
  *
- * A line item with no `product_id` cannot be reviewed through this path: the
- * service works and portrait commissions attach reviews differently, and neither
- * is built yet.
+ * A line item with no `product_id` is refused (`LINE_ITEM_NOT_REVIEWABLE`). The
+ * two subjects a customer can review are a catalogue line item and a portrait
+ * commission, and a commission is addressed by its own id — see
+ * `requireReviewableCommission` below, which derives "verified" from the
+ * studio's own state machine rather than from an order.
  */
 
 /**
@@ -203,4 +207,97 @@ export async function productHandlesById(
     if (product.handle) handles[product.id] = product.handle
   }
   return handles
+}
+
+/* ------------------------------------------------------------------------- *
+ * Commissions — the second subject a review may name (§5.3 "Review module").
+ *
+ * A commission is the flagship purchase and it is not an order line: it is
+ * priced in two charges, each its own Medusa order, so there is no single line
+ * item to address it by. Eligibility therefore comes from the studio's own state
+ * machine — and the bar is the same fact as the order rule, expressed the way
+ * the commission module expresses it: `shipped` means the piece has left the
+ * studio. `finishing` and `balance_pending` are production states; a review
+ * written there would be about the wait.
+ *
+ * The id is verified against the owner *before* the state, so a foreign
+ * commission and a missing one answer one byte-identical 404 and ids stay
+ * useless as an existence oracle.
+ * ------------------------------------------------------------------------- */
+
+/** The only commission state a review may be written from. */
+export const REVIEWABLE_COMMISSION_STATUS = "shipped" as const
+
+/** A customer's commission list is a page, not an export. */
+const COMMISSION_SCAN_LIMIT = 50
+
+export type ReviewableCommission = {
+  commission_id: string
+  /** The studio's own stage, so the account page can say what it is. */
+  status: string
+  subject_type: string
+  style_key: string
+  /** ISO date, so the list orders without a second read. */
+  created_at: string | null
+}
+
+function commissionNotFound(): never {
+  throw new MedusaError(MedusaError.Types.NOT_FOUND, "COMMISSION_NOT_FOUND")
+}
+
+/** Every commission the customer may still review, newest first. */
+export async function listReviewableCommissions(
+  container: MedusaContainer,
+  customerId: string,
+): Promise<ReviewableCommission[]> {
+  const commissions = resolveCommissions(container)
+  const { commissions: rows } = await commissions.listCommissionsForOwner(customerId, {
+    limit: COMMISSION_SCAN_LIMIT,
+  })
+
+  return rows
+    .filter((row) => row.status === REVIEWABLE_COMMISSION_STATUS)
+    .map((row) => ({
+      commission_id: row.id,
+      status: row.status,
+      subject_type: row.subject_type,
+      style_key: row.style_key,
+      created_at: row.created_at ? new Date(row.created_at).toISOString() : null,
+    }))
+}
+
+/**
+ * The commission the caller is allowed to review, or a coded refusal.
+ *
+ * Returns the row rather than a projection because the route needs only its id
+ * and owner, both of which were just checked.
+ */
+export async function requireReviewableCommission(
+  container: MedusaContainer,
+  input: { customerId: string; commissionId: string },
+): Promise<{ id: string; status: string }> {
+  const commissions = resolveCommissions(container)
+
+  let commission: { id: string; owner_customer_id: string; status: string }
+  try {
+    commission = await commissions.retrieveCommissionOrThrow(input.commissionId)
+  } catch (error) {
+    // The module's own not-found is the answer this path wants. Anything else —
+    // a dropped connection, a bad query — is a real fault and must not be
+    // dressed up as "you never bought this".
+    const candidate = error as { type?: unknown; code?: unknown }
+    if (candidate?.type === MedusaError.Types.NOT_FOUND || candidate?.code === "COMMISSION_NOT_FOUND") {
+      commissionNotFound()
+    }
+    throw error
+  }
+
+  if (!commission || commission.owner_customer_id !== input.customerId) {
+    commissionNotFound()
+  }
+  if (commission.status !== REVIEWABLE_COMMISSION_STATUS) {
+    notEligible("COMMISSION_NOT_ELIGIBLE")
+  }
+
+  return { id: commission.id, status: commission.status }
 }

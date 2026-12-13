@@ -79,6 +79,56 @@ export const reviewSubmitSchema = z.strictObject({
 })
 export type ReviewSubmitInput = z.infer<typeof reviewSubmitSchema>
 
+/**
+ * The subject a review is about.
+ *
+ * `product` is a catalogue line item on an order; `commission` is a portrait
+ * made for the customer (§5.3 "Review module": a review may name a product *or*
+ * a service). The distinction is not cosmetic — the two subjects are eligible by
+ * different facts, and only the first may reach a product's rating band.
+ */
+export const REVIEW_SUBJECTS = ["product", "commission"] as const
+export type ReviewSubject = (typeof REVIEW_SUBJECTS)[number]
+
+/**
+ * A commission review, addressed by the commission and nothing else.
+ *
+ * A commission is not an order line: it is the object, priced in two charges
+ * (deposit and balance), each of which is its own Medusa order. Naming one of
+ * them would be an arbitrary choice between two halves of the same purchase and
+ * would let one piece be reviewed twice — once per charge. So the commission id
+ * is the key, and `Review.commission_id` carries it with a unique index.
+ *
+ * Eligibility is the studio's own state machine, not the order's: a commission
+ * is reviewable once it is `shipped` — the same bar as "a parcel left the
+ * studio" on the order side, because both mean the customer has the object.
+ */
+export const commissionReviewSubmitSchema = z.strictObject({
+  commission_id: id,
+  rating: z.number().int().min(1).max(5),
+  title: z.string().trim().max(REVIEW_LIMITS.title).optional(),
+  body: z
+    .string()
+    .trim()
+    .min(REVIEW_LIMITS.bodyMin)
+    .max(REVIEW_LIMITS.body),
+})
+export type CommissionReviewSubmitInput = z.infer<typeof commissionReviewSubmitSchema>
+
+/**
+ * What the store route accepts: either subject, never both.
+ *
+ * A union of two strict objects rather than one object with three optional ids,
+ * so each branch keeps its own required fields and a body naming both subjects
+ * matches neither (strict refuses the other branch's keys) instead of silently
+ * writing the pair it happened to parse first.
+ */
+export const reviewSubmitBodySchema = z.union([
+  reviewSubmitSchema,
+  commissionReviewSubmitSchema,
+])
+export type ReviewSubmitBody = z.infer<typeof reviewSubmitBodySchema>
+
 export const reviewModerateSchema = z.strictObject({
   action: z.enum(["publish", "reject"]),
   reason: z.string().trim().max(REVIEW_LIMITS.reason).optional(),
@@ -194,6 +244,14 @@ export type PublicReview = {
    */
   author: string | null
   published_at: string
+  /**
+   * Which kind of bought thing this review is about.
+   *
+   * Explicit rather than inferred from `product_id === null`: a commission id is
+   * a private object, so the wire carries the kind and no id at all, and a page
+   * that had to guess would one day label a deleted product as a commission.
+   */
+  subject: ReviewSubject
   product_id: string | null
   product_handle: string | null
   /** Published photos, in upload order. Empty when the customer attached none. */

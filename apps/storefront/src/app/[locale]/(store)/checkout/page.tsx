@@ -117,6 +117,7 @@ async function CheckoutRoute({
               <div className="checkout-steps">
                 <section
                   className="checkout-step"
+                  id="checkout-step-address"
                   aria-labelledby="checkout-address-title"
                 >
                   <p className="section-label">{t("stepOne")}</p>
@@ -254,6 +255,8 @@ async function CheckoutRoute({
 
                 <section
                   className="checkout-step"
+                  id="checkout-step-shipping"
+                  tabIndex={-1}
                   aria-labelledby="checkout-shipping-title"
                 >
                   <p className="section-label">{t("stepTwo")}</p>
@@ -304,6 +307,8 @@ async function CheckoutRoute({
 
                 <section
                   className="checkout-step"
+                  id="checkout-step-payment"
+                  tabIndex={-1}
                   aria-labelledby="checkout-payment-title"
                 >
                   <p className="section-label">{t("stepThree")}</p>

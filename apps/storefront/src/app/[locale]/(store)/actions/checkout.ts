@@ -98,7 +98,10 @@ export async function saveCheckoutAddressAction(formData: FormData): Promise<voi
   }
 
   revalidatePath(`/${locale}/checkout`);
-  redirect(backToCheckout(locale));
+  // The step change re-renders the same URL, which leaves focus on <body> and
+  // makes a keyboard user tab through the whole page again. The fragment moves
+  // the sequential focus point to the step that just unlocked.
+  redirect(`${backToCheckout(locale)}#checkout-step-shipping`);
 }
 
 export async function selectShippingOptionAction(formData: FormData): Promise<void> {
@@ -130,7 +133,7 @@ export async function selectShippingOptionAction(formData: FormData): Promise<vo
   }
 
   revalidatePath(`/${locale}/checkout`);
-  redirect(backToCheckout(locale));
+  redirect(`${backToCheckout(locale)}#checkout-step-payment`);
 }
 
 export type StartPaymentState =

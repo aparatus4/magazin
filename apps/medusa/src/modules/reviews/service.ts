@@ -30,8 +30,11 @@ import { ReviewPhoto } from "./models/review-photo"
 
 export type ReviewRow = {
   id: string
-  order_id: string
-  line_item_id: string
+  /** Set with `line_item_id` for a catalogue review; null for a commission one. */
+  order_id: string | null
+  line_item_id: string | null
+  /** Set for a commission review; null otherwise. */
+  commission_id: string | null
   product_id: string | null
   customer_id: string
   rating: number
@@ -47,10 +50,20 @@ export type ReviewRow = {
   updated_at?: Date | string
 }
 
+/**
+ * What the route proved and the module writes.
+ *
+ * Exactly one subject: the order-line pair, or the commission. The database says
+ * the same thing in `review_subject_check`, so a caller that gets this wrong
+ * fails at the insert rather than writing an orphan the public page cannot
+ * describe.
+ */
 export type CreateReviewInput = {
   /** The order the line item belongs to; the route already proved it eligible. */
-  order_id: string
-  line_item_id: string
+  order_id?: string | null
+  line_item_id?: string | null
+  /** The commission the review is about; null when it is about an order line. */
+  commission_id?: string | null
   product_id: string | null
   /** From `auth_context.actor_id`, never a body field. */
   customer_id: string
@@ -166,6 +179,13 @@ function assertRating(value: unknown): number {
     invalid("REVIEW_RATING_INVALID")
   }
   return value
+}
+
+/** A trimmed non-empty string, or `null` — how a subject id is read. */
+function nonEmpty(value: string | null | undefined): string | null {
+  if (typeof value !== "string") return null
+  const trimmed = value.trim()
+  return trimmed.length === 0 ? null : trimmed
 }
 
 function assertBody(value: unknown): string {
@@ -343,22 +363,55 @@ class ReviewsModuleService extends MedusaService({
    * The reply is `order_id:line_item_id` keys so the eligibility route can mark
    * a delivered line item as reviewed without a second read per order. Rejected
    * reviews count as reviewed: the customer has had their say, and the unique
-   * index would refuse a resubmission anyway.
+   * index would refuse a resubmission anyway. A commission review has no order
+   * line, so it contributes no key here — it is reported by
+   * `reviewedCommissionIds` instead.
    */
   @InjectManager()
   async reviewedLineItemKeys(
     customer_id: string,
     @MedusaContext() context: Context<EntityManager> = {}
   ): Promise<Set<string>> {
-    const rows: Array<{ order_id: string; line_item_id: string }> =
+    const rows: Array<{ order_id: string | null; line_item_id: string | null }> =
       await this.reviewRepository_.find(
         {
-          where: { customer_id },
+          where: { customer_id, commission_id: null },
           options: { limit: MAX_SUMMARY_ROWS, fields: ["order_id", "line_item_id"] },
         },
         context
       )
-    return new Set(rows.map((row) => `${row.order_id}:${row.line_item_id}`))
+    const keys = new Set<string>()
+    for (const row of rows) {
+      if (!row.order_id || !row.line_item_id) continue
+      keys.add(`${row.order_id}:${row.line_item_id}`)
+    }
+    return keys
+  }
+
+  /**
+   * Which commissions the customer has already reviewed.
+   *
+   * The same rule as the line-item keys, one subject over: a rejected review
+   * still counts, because the unique index would refuse the resubmission.
+   */
+  @InjectManager()
+  async reviewedCommissionIds(
+    customer_id: string,
+    @MedusaContext() context: Context<EntityManager> = {}
+  ): Promise<Set<string>> {
+    const rows: Array<{ commission_id: string | null }> =
+      await this.reviewRepository_.find(
+        {
+          where: { customer_id, commission_id: { $ne: null } },
+          options: { limit: MAX_SUMMARY_ROWS, fields: ["commission_id"] },
+        },
+        context
+      )
+    const ids = new Set<string>()
+    for (const row of rows) {
+      if (row.commission_id) ids.add(row.commission_id)
+    }
+    return ids
   }
 
   @InjectManager()
@@ -410,12 +463,19 @@ class ReviewsModuleService extends MedusaService({
     input: CreateReviewInput,
     @MedusaContext() context: Context<EntityManager> = {}
   ): Promise<ReviewRow> {
-    if (typeof input.order_id !== "string" || input.order_id.length === 0) {
-      invalid("ORDER_ID_REQUIRED")
+    const commissionId = nonEmpty(input.commission_id)
+    const orderId = nonEmpty(input.order_id)
+    const lineItemId = nonEmpty(input.line_item_id)
+
+    // Exactly one subject. Partly redundant with `review_subject_check`, and
+    // deliberately so: the constraint is the guarantee, this is the error a
+    // caller can read without a database trace.
+    if (commissionId) {
+      if (orderId || lineItemId) invalid("REVIEW_SUBJECT_AMBIGUOUS")
+    } else if (!orderId || !lineItemId) {
+      invalid("REVIEW_SUBJECT_REQUIRED")
     }
-    if (typeof input.line_item_id !== "string" || input.line_item_id.length === 0) {
-      invalid("LINE_ITEM_ID_REQUIRED")
-    }
+
     if (typeof input.customer_id !== "string" || input.customer_id.length === 0) {
       invalid("CUSTOMER_ID_REQUIRED")
     }
@@ -423,15 +483,17 @@ class ReviewsModuleService extends MedusaService({
     const [created] = await this.reviewRepository_.create(
       [
         {
-          order_id: input.order_id,
-          line_item_id: input.line_item_id,
+          order_id: commissionId ? null : orderId,
+          line_item_id: commissionId ? null : lineItemId,
+          commission_id: commissionId ?? null,
           product_id: input.product_id ?? null,
           customer_id: input.customer_id,
           rating: assertRating(input.rating),
           title: optionalTitle(input.title),
           body: assertBody(input.body),
-          // Verification is derived by the caller from the order; the column is
-          // written here as a fact, never read from a request body.
+          // Verification is derived by the caller from the order or the
+          // commission; the column is written here as a fact, never read from a
+          // request body.
           status: "pending",
           verified: true,
           published_at: null,
