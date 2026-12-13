@@ -1,0 +1,189 @@
+#!/usr/bin/env bash
+# alert-drill — exercise the alert paths one fault at a time.
+#
+#   deploy/bin/alert-drill storefront          stop it, run doctor, restore, verify
+#   deploy/bin/alert-drill medusa              same, for the API
+#   deploy/bin/alert-drill clamd               stop the scanner (expected: no alert)
+#   deploy/bin/alert-drill clamd-signatures    fake a 72 h-old signature mtime, restore it
+#   deploy/bin/alert-drill backup              run the doctor against a stale dump (copied tree)
+#   deploy/bin/alert-drill flood               send 50 identical alerts to a local webhook
+#
+# Why this exists: `forma doctor` is the only thing on this box that turns a fault
+# into an email, and until the drill on 2026-12-13 only its transport had ever been
+# seen. Each container subcommand keeps the outage to seconds, prints when the
+# fault started and when the alert reached the mail provider, and restores the
+# service before it exits — the doctor runs twice, once into the fault and once
+# after it, so "is it green again" is answered by the same command.
+#
+# It never deletes production data: the backup drill copies `deploy/` to a scratch
+# directory and puts a 40 h-old file in that copy's `backups/`; the signature
+# drill changes one mtime inside the clamd container and puts the original back.
+# No alert variable is printed.
+#
+# Exit: 0 the drill ran and the expected state was reached; 1 a restore failed.
+
+set -uo pipefail
+
+DEPLOY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+REPO_DIR="$(cd "$DEPLOY_DIR/.." && pwd)"
+ENV_FILE="${FORMA_ENV_FILE:-$DEPLOY_DIR/.env}"
+COMPOSE=(docker compose --project-name forma-app --env-file "$ENV_FILE" -f "$DEPLOY_DIR/docker-compose.yml")
+DOCTOR="$DEPLOY_DIR/bin/forma"
+
+ts() { date -u +%FT%T.%3NZ; }
+say() { printf '%s\n' "$*"; }
+
+need_box() {
+  [[ -f "$ENV_FILE" ]] || { say "no $ENV_FILE — run this on the app box" >&2; exit 1; }
+  # The mail-provider query below needs RESEND_API_KEY and ALERT_EMAIL, and the
+  # service names need SITE_HOST — the same source `forma` itself does.
+  # shellcheck disable=SC1090
+  set -a; . "$ENV_FILE"; set +a
+  command -v docker >/dev/null || { say "docker is not installed" >&2; exit 1; }
+  docker info >/dev/null 2>&1 || { say "cannot talk to the Docker daemon" >&2; exit 1; }
+}
+
+# The alert's own timestamp, straight from the mail provider. Filtered to ALERT_EMAIL
+# so a probe address cannot be mistaken for the alert; the address itself is not printed.
+mail_since() {
+  local since_epoch="$1" tmp
+  [[ -n "${RESEND_API_KEY:-}" && -n "${ALERT_EMAIL:-}" ]] || { say "  MAIL| (no Resend key; check the mailbox by hand)"; return 0; }
+  tmp="$(mktemp)"
+  if curl -sS -m 20 -H "authorization: Bearer $RESEND_API_KEY" \
+      "https://api.resend.com/emails?limit=10" -o "$tmp" 2>/dev/null; then
+    python3 - "$since_epoch" "$ALERT_EMAIL" "$tmp" <<'PY'
+import json, sys, datetime
+since, addr, path = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+try:
+    data = json.load(open(path)).get("data", [])
+except Exception as exc:                      # a provider error must not hide the drill
+    print(f"  MAIL| could not read the listing ({exc})")
+    raise SystemExit(0)
+found = False
+for m in data:
+    if addr not in m.get("to", []):
+        continue
+    at = int(datetime.datetime.fromisoformat(m["created_at"]).timestamp())
+    if at >= since:
+        found = True
+        print(f"  MAIL| {m['created_at']} {m['last_event']} subject={m['subject']!r}")
+if not found:
+    print("  MAIL| (none)")
+PY
+  else
+    say "  MAIL| listing request failed"
+  fi
+  rm -f "$tmp"
+}
+
+wait_healthy() {
+  local name="$1" st="" i
+  for i in $(seq 1 40); do
+    st="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$name" 2>/dev/null || echo missing)"
+    [[ "$st" == "healthy" ]] && break
+    sleep 3
+  done
+  printf '%s' "$st"
+}
+
+drill_container() {
+  local svc="$1" expect="$2" cname="forma-app-$1-1"
+  local t0 t0e rc st
+  t0="$(ts)"; t0e="$(date +%s)"
+  say "fault=$svc start=$t0"
+  "${COMPOSE[@]}" stop "$svc" </dev/null >/dev/null 2>&1
+  say "stopped=$(ts) public_health=$(curl -s -o /dev/null -w '%{http_code}' -m 10 "https://${SITE_HOST:-www.3dprintstudio.ro}/api/health" || true)"
+  sleep 4
+  say "doctor_start=$(ts)"
+  "$DOCTOR" doctor </dev/null >/tmp/alert-drill-doctor.txt 2>&1; rc=$?
+  say "doctor_end=$(ts) rc=$rc"
+  sed 's/^/  DOCTOR| /' /tmp/alert-drill-doctor.txt | sed 's/\x1b\[[0-9;]*m//g' | grep -E 'DOCTOR\| (!|✗)' || true
+  mail_since "$t0e"
+  say "restore_start=$(ts)"
+  "${COMPOSE[@]}" start "$svc" </dev/null >/dev/null 2>&1
+  st="$(wait_healthy "$cname")"
+  say "restored=$(ts) state=$st"
+  "$DOCTOR" doctor </dev/null >/tmp/alert-drill-after.txt 2>&1
+  say "doctor_after_rc=$? $(tail -1 /tmp/alert-drill-after.txt | sed 's/\x1b\[[0-9;]*m//g')"
+  say "expect=$expect"
+  [[ "$st" == "healthy" ]] || exit 1
+}
+
+drill_clamd_signatures() {
+  local orig faked rc
+  orig="$(docker exec forma-app-clamd-1 stat -c %Y /var/lib/clamav/daily.cld)" || {
+    say "cannot read the signature mtime (is clamd running?)" >&2; exit 1; }
+  faked="$(date -u -d '72 hours ago' +%Y%m%d%H%M.%S)"
+  docker exec -u 0 forma-app-clamd-1 touch -t "$faked" /var/lib/clamav/daily.cld || exit 1
+  say "fault=clamd-signatures faked_mtime=$faked (container UTC)"
+  "$DOCTOR" doctor </dev/null >/tmp/alert-drill-sig.txt 2>&1; rc=$?
+  say "doctor_rc=$rc"
+  sed 's/^/  DOCTOR| /' /tmp/alert-drill-sig.txt | sed 's/\x1b\[[0-9;]*m//g' | grep -E 'DOCTOR\| (!|✗)' || true
+  mail_since "$(( $(date +%s) - 30 ))"
+  # put the original mtime back, content untouched
+  docker exec -u 0 forma-app-clamd-1 touch -t "$(date -u -d "@$orig" +%Y%m%d%H%M.%S)" /var/lib/clamav/daily.cld
+  say "restored_mtime=$(docker exec forma-app-clamd-1 stat -c %y /var/lib/clamav/daily.cld)"
+}
+
+drill_backup() {
+  local d rc real
+  d="$(mktemp -d "$HOME/alert-drill.XXXXXX")"
+  mkdir -p "$d/backups"
+  rsync -a --exclude '.env' --exclude 'backups/' --exclude '*.key' "$DEPLOY_DIR/" "$d/"
+  : > "$d/backups/forma-20000101T000000Z.dump"
+  touch -d '40 hours ago' "$d/backups/forma-20000101T000000Z.dump"
+  real="$(ls -t "$DEPLOY_DIR"/backups/forma-*.dump 2>/dev/null | head -1)"
+  say "fault=backup-overdue fake_dump=$d/backups/forma-20000101T000000Z.dump"
+  say "real_newest_before=${real:-none} mtime=$(stat -c %y "${real:-/dev/null}" 2>/dev/null || echo none)"
+  FORMA_ENV_FILE="$ENV_FILE" "$d/bin/forma" doctor </dev/null >"$d/doctor.out" 2>&1; rc=$?
+  say "doctor_rc=$rc"
+  sed 's/^/  DOCTOR| /' "$d/doctor.out" | sed 's/\x1b\[[0-9;]*m//g' | grep -E 'DOCTOR\| (!|✗)' || true
+  mail_since "$(( $(date +%s) - 30 ))"
+  say "real_newest_after=${real:-none} mtime=$(stat -c %y "${real:-/dev/null}" 2>/dev/null || echo none)"
+  case "$d" in "$HOME"/alert-drill.*) rm -rf "$d" ;; esac
+}
+
+drill_flood() {
+  local count_log="$HOME/alert-drill-flood.log" env="$HOME/alert-drill-flood.env" srv i t0 t1
+  : > "$count_log"
+  cat > "$env" <<'EOF'
+ALERT_WEBHOOK_URL=http://127.0.0.1:8799/hook
+ALERT_NAME=alert-drill
+EOF
+  python3 -c '
+import http.server, sys
+LOG = sys.argv[1]
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        n = int(self.headers.get("content-length", 0))
+        body = self.rfile.read(n).decode("utf-8", "replace")
+        open(LOG, "a").write(body + "\n")
+        self.send_response(200); self.end_headers(); self.wfile.write(b"{}")
+    def log_message(self, *a):
+        pass
+http.server.HTTPServer(("127.0.0.1", 8799), H).serve_forever()
+' "$count_log" >/dev/null 2>&1 &
+  srv=$!
+  sleep 0.7
+  t0=$(date +%s%3N)
+  for i in $(seq 1 50); do
+    FORMA_ENV_FILE="$env" "$DEPLOY_DIR/bin/notify.sh" "doctor: 1 problem(s) on $(hostname -s): disk 87%" >/dev/null 2>&1 || true
+  done
+  t1=$(date +%s%3N)
+  sleep 0.4
+  kill "$srv" 2>/dev/null; wait "$srv" 2>/dev/null
+  say "delivered=$(wc -l < "$count_log") unique=$(sort -u "$count_log" | wc -l) elapsed_ms=$((t1 - t0))"
+  say "dedup_in_notify=$(grep -cE 'flock|cooldown|dedup|last_sent' "$DEPLOY_DIR/bin/notify.sh") (0 means nothing stops a repeat)"
+  rm -f "$env"
+}
+
+need_box
+case "${1:-}" in
+  storefront)       drill_container storefront "an email naming storefront health" ;;
+  medusa)           drill_container medusa "an email naming medusa health" ;;
+  clamd)            drill_container clamd "NO email: doctor warns and still exits 0" ;;
+  clamd-signatures) drill_clamd_signatures ;;
+  backup)           drill_backup ;;
+  flood)            drill_flood ;;
+  *) sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
