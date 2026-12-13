@@ -16,6 +16,9 @@
     "dev": "node --env-file-if-exists=.env src/index.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test test/",
+    "verify:hostile-meshes": "node scripts/verify-hostile-meshes.mjs",
+    "verify:runsc": "node scripts/verify-runsc.mjs",
+    "verify:runsc-limits": "node scripts/verify-runsc-limits.mjs",
     "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\""
   },
   "dependencies": {

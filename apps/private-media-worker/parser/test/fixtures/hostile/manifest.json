@@ -1,0 +1,318 @@
+{
+  "schema_version": 1,
+  "generator": "generate.py",
+  "protocol": "../../../PROTOCOL.md",
+  "description": "Hostile mesh inputs run through the gVisor runner by scripts/verify-hostile-meshes.mjs. Regenerate with `python3 generate.py`; verify the committed bytes and codes with `python3 generate.py --check`.",
+  "fixtures": [
+    {
+      "name": "valid-tetrahedron",
+      "file": "valid-tetrahedron.stl",
+      "extension": "stl",
+      "kind": "mesh",
+      "attacks": "control: a well-formed mesh must still be accepted, so a suite that only proves rejections cannot pass",
+      "expect": {
+        "result": "valid"
+      },
+      "bytes": 284,
+      "sha256": "c48379e322a680d6e35df5ca39a00bb597360e9584d00b51b1c52f1f7aee5714"
+    },
+    {
+      "name": "nan-coordinate",
+      "file": "nan-coordinate.stl",
+      "extension": "stl",
+      "kind": "mesh",
+      "attacks": "a binary STL whose fourth vertex is NaN; the loader must not turn it into geometry or a crash",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_GEOMETRY"
+      },
+      "bytes": 284,
+      "sha256": "eb5a959c535d9f6af744c24b4099e0ec7d272cecd4c335bdb05f4d8d4fcdcb12"
+    },
+    {
+      "name": "magnitude-over-cap",
+      "file": "magnitude-over-cap.stl",
+      "extension": "stl",
+      "kind": "mesh",
+      "attacks": "a coordinate at 150,000 mm, over the 100,000 mm magnitude cap",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_GEOMETRY"
+      },
+      "bytes": 284,
+      "sha256": "a360fdcf666c03992a91b207eae5017839805b406f9d04387fec5011017c1123"
+    },
+    {
+      "name": "truncated-stl",
+      "file": "truncated.stl",
+      "extension": "stl",
+      "kind": "mesh",
+      "attacks": "a binary STL cut seven bytes short: the declared triangle count disagrees with the bytes",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_MAGIC"
+      },
+      "bytes": 277,
+      "sha256": "2be8dd7be3455c609f907cdaa27fac3ccda49025023ea28d738d6e71a76c2293"
+    },
+    {
+      "name": "triangle-count-over-cap",
+      "file": "triangle-count-over-cap.stl",
+      "extension": "stl",
+      "kind": "mesh",
+      "attacks": "an 84-byte binary STL header claiming 2,000,000 triangles; preflight must refuse before trimesh allocates",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_COMPLEXITY"
+      },
+      "bytes": 84,
+      "sha256": "330ba67d9954a53c2598bb3bbe706301ae52053a82bc43853ce1d67eab2f4aa1"
+    },
+    {
+      "name": "png-named-stl",
+      "file": "png-named-stl.stl",
+      "extension": "stl",
+      "kind": "mesh",
+      "attacks": "a PNG under an .stl name: extension and magic bytes disagree",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_MAGIC"
+      },
+      "bytes": 520,
+      "sha256": "b5904d4003240196b5bc722de48b3a1d29b4e2ab9587e4b8c31cf1f5b948aeea"
+    },
+    {
+      "name": "ascii-lie",
+      "file": "ascii-lie.stl",
+      "extension": "stl",
+      "kind": "mesh",
+      "attacks": "a file that says 'solid' but is not an ASCII STL",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_MAGIC"
+      },
+      "bytes": 36,
+      "sha256": "bc8ae363b71783c4859b4975475866d653364d92e0d6d35c41a3c4ab587f40f7"
+    },
+    {
+      "name": "remote-texture-obj",
+      "file": "remote-texture.obj",
+      "extension": "obj",
+      "kind": "mesh",
+      "attacks": "an OBJ whose mtllib is an http:// URL: a remote material or texture reference must never be resolved",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_REF"
+      },
+      "bytes": 89,
+      "sha256": "a3f8011ad8f0ef4dccaeab2d021970ab378a857fdcefe5bef9426a56f9c93a4f"
+    },
+    {
+      "name": "mtllib-local-obj",
+      "file": "mtllib-local.obj",
+      "extension": "obj",
+      "kind": "mesh",
+      "attacks": "an OBJ naming an adjacent material file; no resolver runs inside the sandbox",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_REF"
+      },
+      "bytes": 237,
+      "sha256": "bac3cc2a92518c1ab43fe210fd2d967f1971c314b255bd1bc8f7358f3fffcff4"
+    },
+    {
+      "name": "nan-vertex-obj",
+      "file": "nan-vertex.obj",
+      "extension": "obj",
+      "kind": "mesh",
+      "attacks": "an OBJ vertex written as 'nan', which float() happily parses",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_GEOMETRY"
+      },
+      "bytes": 218,
+      "sha256": "681a746beb1021d7d58547084d81218e127e8d1449de35dcddd66fff340da7c6"
+    },
+    {
+      "name": "face-index-out-of-range",
+      "file": "face-index-out-of-range.obj",
+      "extension": "obj",
+      "kind": "mesh",
+      "attacks": "an OBJ face index past the vertex list: a malformed index must not index a numpy array",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_GEOMETRY"
+      },
+      "bytes": 217,
+      "sha256": "8cd5c909a9780380f5f08dd95c5ca17417736b7279b71ce86ec61d7e68b359ff"
+    },
+    {
+      "name": "line-over-8k",
+      "file": "line-over-8k.obj",
+      "extension": "obj",
+      "kind": "mesh",
+      "attacks": "a 9 KB OBJ line, over the per-line cap",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_MAGIC"
+      },
+      "bytes": 9007,
+      "sha256": "c387aad9b96a58fcb96212b8b2ad85a8af7e144ca2da57a6fa0e0be9049e94e4"
+    },
+    {
+      "name": "unknown-unit-3mf",
+      "file": "unknown-unit.3mf",
+      "extension": "3mf",
+      "kind": "mesh",
+      "attacks": "a valid 3MF with no unit attribute: a review verdict, not a rejection",
+      "expect": {
+        "result": "review_required",
+        "reasons": [
+          "unknown_unit"
+        ]
+      },
+      "bytes": 751,
+      "sha256": "98e16258f04c2376240c8dddcce91b3d211ba0ccaff4992adace0461b6233466"
+    },
+    {
+      "name": "doctype-3mf",
+      "file": "doctype.3mf",
+      "extension": "3mf",
+      "kind": "mesh",
+      "attacks": "a 3MF model part carrying a DOCTYPE (the door to entity expansion)",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_XML"
+      },
+      "bytes": 584,
+      "sha256": "a06766c4af2c51c5a3261d3762c9cab15e9c29a29457bc8700d5a67135fc6aa6"
+    },
+    {
+      "name": "entity-expansion-3mf",
+      "file": "entity-expansion.3mf",
+      "extension": "3mf",
+      "kind": "mesh",
+      "attacks": "a nested entity declaration: defusedxml must refuse before expansion",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_XML"
+      },
+      "bytes": 620,
+      "sha256": "f762ea785de4d7f4355cc81157914bb1ecceca479c28bdd98516015f608a61f7"
+    },
+    {
+      "name": "deep-xml-3mf",
+      "file": "deep-xml.3mf",
+      "extension": "3mf",
+      "kind": "mesh",
+      "attacks": "200 nested elements, over the depth cap of 64",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_XML"
+      },
+      "bytes": 587,
+      "sha256": "336306d8f485f3132b37085bffe84e95022951c92a369d1c9eae7cf8944c9d2c"
+    },
+    {
+      "name": "attribute-flood-3mf",
+      "file": "attribute-flood.3mf",
+      "extension": "3mf",
+      "kind": "mesh",
+      "attacks": "40 attributes on one element, over the 32-attribute cap",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_XML"
+      },
+      "bytes": 741,
+      "sha256": "6b6b863c9abc2a02644d4a9ef23d45e49ddea6f2cb96e652dd8f309b8f2f6532"
+    },
+    {
+      "name": "path-traversal-3mf",
+      "file": "path-traversal.3mf",
+      "extension": "3mf",
+      "kind": "mesh",
+      "attacks": "a ZIP entry named ../../escape.model: an extraction path that leaves the archive root",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_ARCHIVE"
+      },
+      "bytes": 885,
+      "sha256": "c6b5d53258d09ea771bea5d422d72f726b8ff0dec3b8ea047b668fba71e71969"
+    },
+    {
+      "name": "absolute-path-3mf",
+      "file": "absolute-path.3mf",
+      "extension": "3mf",
+      "kind": "mesh",
+      "attacks": "a ZIP entry with an absolute path (/etc/3dmodel.model)",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_ARCHIVE"
+      },
+      "bytes": 885,
+      "sha256": "933a365bcc64c668c9b7d3613d241f528b6996ffdec767556dde2c7ba9ab7225"
+    },
+    {
+      "name": "duplicate-path-3mf",
+      "file": "duplicate-path.3mf",
+      "extension": "3mf",
+      "kind": "mesh",
+      "attacks": "two entries whose normalized paths collide (3D/3dmodel.model and 3D/./3dmodel.model)",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_ARCHIVE"
+      },
+      "bytes": 885,
+      "sha256": "81daf949aa16273c6ff80e8d074c01cd77c901e9a68bc8b15ab226025893aa69"
+    },
+    {
+      "name": "symlink-3mf",
+      "file": "symlink.3mf",
+      "extension": "3mf",
+      "kind": "mesh",
+      "attacks": "a ZIP entry whose external attributes mark it a symlink",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_ARCHIVE"
+      },
+      "bytes": 655,
+      "sha256": "7abd229924c94e9abd34be44ea7519b5c64561f86f54fb872a57b4710ba5374e"
+    },
+    {
+      "name": "compression-bomb-3mf",
+      "file": "compression-bomb.3mf",
+      "extension": "3mf",
+      "kind": "mesh",
+      "attacks": "4 MiB of zeros deflated into a few KiB: an expansion ratio far over 20:1",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_BOMB"
+      },
+      "bytes": 4941,
+      "sha256": "aadc7cda8aa902c8158df7516a6e762e614d22430594283f9220cb17550c7e26"
+    },
+    {
+      "name": "wall-clock-kill",
+      "file": null,
+      "extension": "stl",
+      "kind": "timeout",
+      "attacks": "a legal 500k-triangle STL whose full parse takes seconds; the supervisor is given a sub-runtime budget and must kill it",
+      "expect": {
+        "supervisor": "timeout"
+      },
+      "generate": "large-stl"
+    },
+    {
+      "name": "resource-allocator",
+      "file": "resource-allocator.py",
+      "extension": null,
+      "kind": "allocator",
+      "attacks": "a 2 GiB allocator inside the same OCI spec: the cgroup's OOM kill must map to resource_limit, not to a parser verdict",
+      "expect": {
+        "supervisor": "resource_limit"
+      },
+      "bytes": 499,
+      "sha256": "571fe7fe7306945376ee77b0479fa884f338459c5724f0fdd3b5e90aa063ef77"
+    }
+  ]
+}

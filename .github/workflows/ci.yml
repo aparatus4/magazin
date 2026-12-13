@@ -109,6 +109,22 @@ jobs:
           fi
           pnpm test:legacy
 
-      # TODO(Phase 0/8.7.5): add scripts/security/check-invariants.sh,
-      # migration drift checks, and the hostile-fixture suite once those
-      # scripts exist.
+      # The corpus's own gate (manifest, committed bytes, vocabulary, coverage,
+      # 300 KiB budget) runs on every change and needs no sandbox. The fixtures
+      # themselves need a gVisor host; the script then exits 2 with a named
+      # skip event, and a suite that passed with no boundary would prove
+      # nothing. Point PARSER_RUNNER_URL/SECRET at a runner to run them.
+      - name: Hostile mesh corpus
+        run: |
+          pnpm --filter @forma/private-media-worker exec node --test test/hostile-corpus.test.mjs
+          status=0
+          pnpm --filter @forma/private-media-worker verify:hostile-meshes || status=$?
+          if [ "$status" -eq 2 ]; then
+            echo "::notice::hostile mesh corpus skipped: no PARSER_RUNNER_URL/SECRET (CI has no gVisor host)"
+            exit 0
+          fi
+          exit "$status"
+
+      # TODO(Phase 0/8.7.5): add scripts/security/check-invariants.sh and
+      # migration drift checks once those scripts exist. The hostile-fixture
+      # suite is above.
