@@ -233,6 +233,16 @@ export default async function verifyReviews({ container }: ExecArgs) {
         items: [
           { variant_id: variantId, quantity: 1, title: "Halo Lamp", unit_price: 100 },
           { variant_id: variantId, quantity: 2, title: "Halo Lamp (pair)", unit_price: 100 },
+          // The quote conversion's own fee line (D-74) — same variant, so it
+          // inherits the product id, but it is a price adjustment, not a bought
+          // object. Its presence here is what makes the two checks below real.
+          {
+            variant_id: variantId,
+            quantity: 1,
+            title: "Setup & minimum",
+            unit_price: 50,
+            metadata: { quote_adjustment_for: "quote_fixture" },
+          },
         ],
       },
     })
@@ -282,10 +292,22 @@ export default async function verifyReviews({ container }: ExecArgs) {
 
   const firstItem = deliveredItems[0]
   const secondItem = deliveredItems[1]
+  /**
+   * The pricing-adjustment line, found by its own title rather than by position:
+   * `createOrdersWorkflow` echoes the items in its own order, and a positional
+   * read would silently start asserting against a different line.
+   */
+  const feeItem = deliveredItems.find((item: any) => item.title === "Setup & minimum")
   if (!firstItem || !secondItem) {
     throw new MedusaError(
       MedusaError.Types.UNEXPECTED_STATE,
       "the fixture order was created without its two line items",
+    )
+  }
+  if (!feeItem) {
+    throw new MedusaError(
+      MedusaError.Types.UNEXPECTED_STATE,
+      "the fixture order was created without its pricing-adjustment line",
     )
   }
 
@@ -308,6 +330,31 @@ export default async function verifyReviews({ container }: ExecArgs) {
   check(
     "a stranger sees none of the owner's line items",
     (await listReviewableLineItems(container, stranger)).length === 0,
+  )
+
+  // The fee line is the case this rule exists for: it is built from the same
+  // variant as the piece, so it carries the product id and would otherwise read
+  // as a second review of that product.
+  check(
+    "a pricing-adjustment line is not offered for review",
+    reviewable.every((item) => item.line_item_id !== feeItem.id),
+    { fee_line: feeItem.id, offered: reviewable.map((item) => item.line_item_id) },
+  )
+  check(
+    "the pricing-adjustment line carries the product id it must not be reviewed through",
+    Boolean(feeItem.product_id),
+    feeItem.product_id,
+  )
+
+  await refuse(
+    "a pricing-adjustment line is refused by the write path",
+    () =>
+      requireReviewableLineItem(container, {
+        customerId: owner,
+        orderId: deliveredOrder.id,
+        lineItemId: feeItem.id,
+      }),
+    "LINE_ITEM_NOT_REVIEWABLE",
   )
 
   const resolved = await requireReviewableLineItem(container, {

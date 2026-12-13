@@ -16,8 +16,12 @@ import { resolveCommissions } from "../commissions/container"
  * 3. the fulfilment must be `shipped`/`delivered` (or a partial form), because a
  *    review written before the piece leaves the studio is about the wait.
  *
- * A line item with no `product_id` is refused (`LINE_ITEM_NOT_REVIEWABLE`). The
- * two subjects a customer can review are a catalogue line item and a portrait
+ * A line item with no `product_id` is refused (`LINE_ITEM_NOT_REVIEWABLE`), and
+ * so is a line the checkout wrote to carry a price adjustment rather than a
+ * bought object — the quote conversion's `Setup & minimum` line inherits the
+ * variant's `product_id`, so without that rule one quote order would offer two
+ * reviews of the same product and the fee's review would count in its rating.
+ * The two subjects a customer can review are a catalogue line item and a portrait
  * commission, and a commission is addressed by its own id — see
  * `requireReviewableCommission` below, which derives "verified" from the
  * studio's own state machine rather than from an order.
@@ -43,6 +47,7 @@ const ORDER_FIELDS = [
   "items.product_title",
   "items.variant_title",
   "items.quantity",
+  "items.metadata",
   "fulfillments.id",
   "fulfillments.shipped_at",
   "fulfillments.delivered_at",
@@ -58,6 +63,7 @@ type OrderItemRow = {
   product_title: string | null
   variant_title: string | null
   quantity: number | null
+  metadata?: Record<string, unknown> | null
 }
 
 type OrderFulfillmentRow = {
@@ -95,6 +101,23 @@ function notFound(): never {
 
 function notEligible(code: string): never {
   throw new MedusaError(MedusaError.Types.CONFLICT, code)
+}
+
+/**
+ * A line the checkout wrote to carry a price adjustment, not a bought object.
+ *
+ * The quote conversion adds the studio's per-order setup/minimum fee as its own
+ * line so the cart total reproduces the accepted snapshot (D-74), and it marks
+ * that line with `metadata.quote_adjustment_for`. Because the line is built from
+ * the quote's variant it inherits the product's `id`, so without this rule one
+ * quote order would offer the product twice — once as the piece, once as
+ * "Setup & minimum" — and a review of the fee would be counted in the product's
+ * rating. The marker is written by our own conversion and copied onto the order
+ * line by `prepareLineItemData`; it is never read from a request.
+ */
+function isPricingAdjustment(item: OrderItemRow): boolean {
+  const marker = item.metadata?.quote_adjustment_for
+  return typeof marker === "string" && marker.length > 0
 }
 
 async function readOrders(
@@ -148,7 +171,10 @@ export async function requireReviewableLineItem(
   if (!item) notFound()
 
   if (!orderIsReviewable(order)) notEligible("ORDER_NOT_ELIGIBLE")
+  // Two separate guards, not one predicate: the first narrows `product_id` to a
+  // string for every caller, the second refuses a fee line that carries one.
   if (!item.product_id) notEligible("LINE_ITEM_NOT_REVIEWABLE")
+  if (isPricingAdjustment(item)) notEligible("LINE_ITEM_NOT_REVIEWABLE")
 
   return { order, item }
 }
@@ -164,7 +190,7 @@ export async function listReviewableLineItems(
   for (const order of orders) {
     if (!orderIsReviewable(order)) continue
     for (const item of order.items ?? []) {
-      if (!item.product_id) continue
+      if (!item.product_id || isPricingAdjustment(item)) continue
       rows.push({
         order_id: order.id,
         order_display_id: order.display_id,
