@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "rules": [
+    {
+      "schema_version": 1,
+      "pricing_version": "v1",
+      "currency_code": "ron",
+      "effective_from": "2026-12-09T22:00:00.000Z",
+      "effective_to": null,
+      "setup_minor": 0,
+      "postprocess_minor": 0,
+      "minimum_minor": 5000,
+      "margin_bps": 20000,
+      "max_quantity": 100,
+      "processes": [
+        {
+          "process_key": "fdm",
+          "machine_rate_minor_per_hour": 200,
+          "estimator": {
+            "estimator": "linear_v1",
+            "machine_seconds_per_cm3": 66.375,
+            "infill_reference_percent": 15,
+            "layer_height_reference_mm": 0.16
+          },
+          "materials": [
+            { "material_key": "pla", "price_minor_per_kilogram": 5000, "density_g_per_cm3": 1.24 },
+            { "material_key": "petg", "price_minor_per_kilogram": 5000, "density_g_per_cm3": 1.25 },
+            { "material_key": "abs", "price_minor_per_kilogram": 7000, "density_g_per_cm3": 1.04 },
+            { "material_key": "tpu", "price_minor_per_kilogram": 7000, "density_g_per_cm3": 1.2 }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "forma-mesh-parser"
+version = "1.0.0"
+description = "Sandboxed mesh preflight and geometry analyser for the FORMA media worker"
+readme = "PROTOCOL.md"
+requires-python = ">=3.12,<3.13"
+license = { text = "UNLICENSED" }
+dependencies = [
+  "trimesh==5.2.2",
+  "numpy==2.5.5",
+  "lxml==6.2.1",
+  "networkx==3.7",
+  "defusedxml==0.7.1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==9.2.0"]
+
+[project.scripts]
+forma-mesh-parser = "forma_mesh_parser.main:entrypoint"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/forma_mesh_parser"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

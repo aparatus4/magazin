@@ -1,0 +1,5 @@
+mtllib http://evil.example/steal.mtl
+v 0.0 0.0 0.0
+v 10.0 0.0 0.0
+v 0.0 10.0 0.0
+f 1 2 3

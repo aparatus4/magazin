@@ -1,0 +1,139 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - migration/medusa
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NEXT_TELEMETRY_DISABLED: "1"
+  MEDUSA_TELEMETRY_DISABLED: "1"
+  # Dummy build-time values only. Never add real secrets to this workflow.
+  # The CMS build accepts them because a build is not a deployment (D-88); its
+  # deployment gate is `pnpm --filter @forma/cms verify:env`, run where the CMS
+  # would be released.
+  DATABASE_URL: postgres://ci:ci@127.0.0.1:5432/forma_ci
+  PAYLOAD_SECRET: ci-only-secret-ci-only-secret-000000
+  CMS_PUBLIC_URL: http://localhost:3001
+  NEXT_PUBLIC_CMS_URL: http://localhost:3001
+
+jobs:
+  verify:
+    name: Install, lint, typecheck, build, test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out repository
+        # Pinned to a reviewed commit (v4.4.0); never float a major tag.
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        with:
+          run_install: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # §8.7.5: CI must fail on the security invariants and on migration drift.
+      # One command surface over three source-reading checks (no database, no
+      # server, no network): the §8.7.2 invariants, the route-guard coverage of
+      # every custom route family, and each custom module's model/snapshot/
+      # migration/index agreement. `pnpm security:invariants` is the same gate.
+      - name: Security invariants and migration drift
+        run: pnpm security:invariants
+
+      # Fails on critical/high production advisories unless the advisory is
+      # listed with a reason and expiry in scripts/security/audit-exceptions.json.
+      # Moderate and low findings are reported, not blocking.
+      - name: Production dependency audit
+        run: pnpm security:audit
+
+      - name: Generate SBOM (CycloneDX)
+        run: pnpm sbom --sbom-format cyclonedx --lockfile-only --out sbom.cdx.json
+
+      - name: Upload SBOM
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sbom-cyclonedx
+          path: sbom.cdx.json
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Build
+        # `pnpm build` runs every workspace, and exactly one of them cannot build
+        # here: the storefront prerenders its catalogue pages by reading Medusa,
+        # so `next build` throws MissingMedusaConfigError without a live, seeded
+        # API. It is built where that API exists — `forma deploy` starts Medusa
+        # and waits for health first (deploy/bin/forma). Everything else is
+        # hermetic against the dummy env above, the CMS included: a build is not
+        # a deployment, so it accepts those values on a warning (D-88) and this
+        # step is what proves that derivation still works. `pnpm typecheck`
+        # below still covers the storefront's types, so this excludes the build,
+        # not the package.
+        run: |
+          pnpm --filter @forma/contracts build
+          pnpm --filter @forma/private-media-worker build
+          pnpm --filter @forma/medusa build
+          pnpm --filter @forma/cms build
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Legacy functional checks
+        run: |
+          pnpm dev:legacy > /tmp/legacy-dev.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:5173 > /dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          if ! curl -fsS http://127.0.0.1:5173 > /dev/null; then
+            echo "Legacy dev server did not start" >&2
+            cat /tmp/legacy-dev.log >&2
+            exit 1
+          fi
+          pnpm test:legacy
+
+      # The corpus's own gate (manifest, committed bytes, vocabulary, coverage,
+      # 300 KiB budget) runs on every change and needs no sandbox. The fixtures
+      # themselves need a gVisor host; the script then exits 2 with a named
+      # skip event, and a suite that passed with no boundary would prove
+      # nothing. Point PARSER_RUNNER_URL/SECRET at a runner to run them.
+      - name: Hostile mesh corpus
+        run: |
+          pnpm --filter @forma/private-media-worker exec node --test test/hostile-corpus.test.mjs
+          status=0
+          pnpm --filter @forma/private-media-worker verify:hostile-meshes || status=$?
+          if [ "$status" -eq 2 ]; then
+            echo "::notice::hostile mesh corpus skipped: no PARSER_RUNNER_URL/SECRET (CI has no gVisor host)"
+            exit 0
+          fi
+          exit "$status"
+
+      # The hostile-fixture suite is above. The invariants and migration-drift
+      # gate runs earlier ("Security invariants and migration drift"), before the
+      # build, because it reads source only and a red guard there is cheaper to
+      # act on than a red build.

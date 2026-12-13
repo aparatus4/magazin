@@ -1,0 +1,36 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+  - "legacy"
+
+# Security overrides (2026-11-30 production audit). Each is a patch/minor bump of a
+# transitive dependency pinned exactly by an upstream release; see PLAN.md §9.3.
+overrides:
+  ajv@^8.0.0: 8.20.0
+  # 2026-12-04: GHSA-hrxw-jjj6-2g2j (high, SAFE_FOR_TEMPLATES bypass via nested
+  # <form>) covers dompurify <3.5.0, so the previous 3.4.18 pin was itself the
+  # vulnerable version. Both consumers declare ^3 (medusajs cloud dashboard,
+  # monaco-editor under @payloadcms/ui), so 3.5.1 is inside their ranges and is
+  # a patch bump of an HTML sanitiser, not an API change. See PLAN.md §11 (D-70).
+  dompurify: 3.5.1
+  happy-dom: 21.0.4
+  # 2026-12-01: GHSA-ghv9-86vm-4v8m (critical, command injection on Windows when
+  # spawning batch files) covers cross-spawn <7.1.0. cross-env 10.1.0 (apps/cms)
+  # declares ^7.0.6, so 7.1.2 is inside the range; no consumer break. See PLAN.md D-26.
+  cross-spawn: 7.1.2
+  # 2026-12-02: GHSA-37g9-w4hg-h9qr (high, memory exhaustion via unbounded
+  # automatic pong responses) covers ws <8.23.0. Both consumers declare ^8 —
+  # happy-dom 21.0.4 via @lexical/headless, and payload 3.94.2 — so 8.23.0 is
+  # inside their ranges and is a patch bump of a WebSocket parser, not an API
+  # change. See PLAN.md §11 (D-43).
+  ws: 8.23.0
+
+allowBuilds:
+  '@medusajs/telemetry': false
+  '@swc/core': true
+  esbuild: true
+  msgpackr-extract: true
+  '@parcel/watcher': false
+  protobufjs: true
+  sharp: false
+  unrs-resolver: false

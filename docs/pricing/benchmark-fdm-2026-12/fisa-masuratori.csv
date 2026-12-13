@@ -1,0 +1,6 @@
+piesa_id,piesa,volum_cm3,suprafata_cm2,strat_mm,pereti,umplere_procent,timp_estimat_studio_min,timp_real_printer_min,filament_g,observatii
+bench-1-cub-20mm,stl/bench-1-cub-20mm.stl,8.0,24.0,,,,,,,
+bench-2-cub-50mm,stl/bench-2-cub-50mm.stl,125.0,150.0,,,,,,,
+bench-3-cub-80mm,stl/bench-3-cub-80mm.stl,512.0,384.0,,,,,,,
+bench-4-detaliu-40x40x70,stl/bench-4-detaliu-40x40x70.stl,19.154,51.127,,,,,,,
+bench-5-gol-50mm-perete-1.5mm,stl/bench-5-gol-50mm-perete-1.5mm.stl,21.177,282.54,,,,,,,

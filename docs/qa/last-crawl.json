@@ -1,0 +1,1276 @@
+{
+  "base": "https://www.3dprintstudio.ro",
+  "at": "2026-12-12T16:40:54.563Z",
+  "crawlPolicy": "closed",
+  "sitemapLocs": 70,
+  "uniqueLocs": 70,
+  "checked": 70,
+  "ok": 70,
+  "problems": 0,
+  "robotsStatus": 200,
+  "results": [
+    {
+      "url": "https://www.3dprintstudio.ro/ro",
+      "status": 200,
+      "ms": 247,
+      "bytes": 425317,
+      "lang": "ro",
+      "title": "3D Print Studio — obiecte printate în atelier",
+      "description": "Portrete sculptate din fotografii, obiecte de colecție și printare 3D la comandă. Proiectate, imprimate și finisate manual în atelier.",
+      "canonical": "https://www.3dprintstudio.ro/ro",
+      "ogUrl": "https://www.3dprintstudio.ro/ro",
+      "ogImage": "https://www.3dprintstudio.ro/ro/opengraph-image?8ae408e77ffd6071",
+      "jsonLd": 6,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en",
+        "x-default"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/en",
+      "status": 200,
+      "ms": 200,
+      "bytes": 422439,
+      "lang": "en",
+      "title": "3D Print Studio — objects printed in the studio",
+      "description": "Portraits sculpted from photographs, small-edition objects, and custom 3D printing. Designed, printed, and hand-finished in the studio.",
+      "canonical": "https://www.3dprintstudio.ro/en",
+      "ogUrl": "https://www.3dprintstudio.ro/en",
+      "ogImage": "https://www.3dprintstudio.ro/en/opengraph-image?8ae408e77ffd6071",
+      "jsonLd": 6,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en",
+        "x-default"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/ro/shop",
+      "status": 200,
+      "ms": 222,
+      "bytes": 281609,
+      "lang": "ro",
+      "title": "Magazin — 3D Print Studio",
+      "description": "Colecția 3D Print Studio: obiecte imprimate 3D, gata de livrare sau făcute la comandă, cu prețuri în RON și TVA inclus.",
+      "canonical": "https://www.3dprintstudio.ro/ro/shop",
+      "ogUrl": "https://www.3dprintstudio.ro/ro/shop",
+      "ogImage": "https://www.3dprintstudio.ro/ro/opengraph-image",
+      "jsonLd": 6,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/en/shop",
+      "status": 200,
+      "ms": 187,
+      "bytes": 278693,
+      "lang": "en",
+      "title": "Shop — 3D Print Studio",
+      "description": "The 3D Print Studio collection: 3D-printed objects, ready to ship or made to order, priced in RON with VAT included.",
+      "canonical": "https://www.3dprintstudio.ro/en/shop",
+      "ogUrl": "https://www.3dprintstudio.ro/en/shop",
+      "ogImage": "https://www.3dprintstudio.ro/en/opengraph-image",
+      "jsonLd": 6,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/ro/collections",
+      "status": 200,
+      "ms": 134,
+      "bytes": 226673,
+      "lang": "ro",
+      "title": "Colecții — 3D Print Studio",
+      "description": "Colecțiile 3D Print Studio: selecții editoriale din catalogul de obiecte imprimate 3D, cu disponibilitate reală și prețuri în RON.",
+      "canonical": "https://www.3dprintstudio.ro/ro/collections",
+      "ogUrl": "https://www.3dprintstudio.ro/ro/collections",
+      "ogImage": "https://www.3dprintstudio.ro/ro/opengraph-image",
+      "jsonLd": 6,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/en/collections",
+      "status": 200,
+      "ms": 127,
+      "bytes": 223744,
+      "lang": "en",
+      "title": "Collections — 3D Print Studio",
+      "description": "3D Print Studio collections: editorial selections from the 3D-printed catalogue, with real availability and prices in RON.",
+      "canonical": "https://www.3dprintstudio.ro/en/collections",
+      "ogUrl": "https://www.3dprintstudio.ro/en/collections",
+      "ogImage": "https://www.3dprintstudio.ro/en/opengraph-image",
+      "jsonLd": 6,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/ro/portrait-studio",
+      "status": 200,
+      "ms": 106,
+      "bytes": 124077,
+      "lang": "ro",
+      "title": "Studioul de portrete — 3D Print Studio",
+      "description": "Portrete sculptate din fotografii, imprimate 3D în rășină și finisate manual în atelierul 3D Print Studio.",
+      "canonical": "https://www.3dprintstudio.ro/ro/portrait-studio",
+      "ogUrl": "https://www.3dprintstudio.ro/ro/portrait-studio",
+      "ogImage": "https://www.3dprintstudio.ro/ro/opengraph-image",
+      "jsonLd": 4,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/en/portrait-studio",
+      "status": 200,
+      "ms": 121,
+      "bytes": 122403,
+      "lang": "en",
+      "title": "The Portrait Studio — 3D Print Studio",
+      "description": "Portraits sculpted from photographs, 3D-printed in resin and hand-finished in the 3D Print Studio studio.",
+      "canonical": "https://www.3dprintstudio.ro/en/portrait-studio",
+      "ogUrl": "https://www.3dprintstudio.ro/en/portrait-studio",
+      "ogImage": "https://www.3dprintstudio.ro/en/opengraph-image",
+      "jsonLd": 4,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/ro/custom-printing",
+      "status": 200,
+      "ms": 113,
+      "bytes": 120748,
+      "lang": "ro",
+      "title": "Printare la comandă — 3D Print Studio",
+      "description": "Printare 3D la comandă pentru prototipuri, piese de schimb și serii mici. Verificare geometrică și ofertă după analiza fișierului.",
+      "canonical": "https://www.3dprintstudio.ro/ro/custom-printing",
+      "ogUrl": "https://www.3dprintstudio.ro/ro/custom-printing",
+      "ogImage": "https://www.3dprintstudio.ro/ro/opengraph-image",
+      "jsonLd": 4,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/en/custom-printing",
+      "status": 200,
+      "ms": 100,
+      "bytes": 119103,
+      "lang": "en",
+      "title": "Custom Printing — 3D Print Studio",
+      "description": "Custom 3D printing for prototypes, replacement parts, and short runs. Geometry review and a quote after the file check.",
+      "canonical": "https://www.3dprintstudio.ro/en/custom-printing",
+      "ogUrl": "https://www.3dprintstudio.ro/en/custom-printing",
+      "ogImage": "https://www.3dprintstudio.ro/en/opengraph-image",
+      "jsonLd": 4,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/ro/projects",
+      "status": 200,
+      "ms": 97,
+      "bytes": 117024,
+      "lang": "ro",
+      "title": "Proiecte — 3D Print Studio",
+      "description": "Proiecte și studii de caz 3D Print Studio, publicate după finalizare și cu acordul clienților.",
+      "canonical": "https://www.3dprintstudio.ro/ro/projects",
+      "ogUrl": "https://www.3dprintstudio.ro/ro/projects",
+      "ogImage": "https://www.3dprintstudio.ro/ro/opengraph-image",
+      "jsonLd": 4,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/en/projects",
+      "status": 200,
+      "ms": 95,
+      "bytes": 115536,
+      "lang": "en",
+      "title": "Projects — 3D Print Studio",
+      "description": "3D Print Studio projects and case studies, published after completion and with client permission.",
+      "canonical": "https://www.3dprintstudio.ro/en/projects",
+      "ogUrl": "https://www.3dprintstudio.ro/en/projects",
+      "ogImage": "https://www.3dprintstudio.ro/en/opengraph-image",
+      "jsonLd": 4,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/ro/materials",
+      "status": 200,
+      "ms": 101,
+      "bytes": 123676,
+      "lang": "ro",
+      "title": "Materiale — 3D Print Studio",
+      "description": "Materialele 3D Print Studio: rășină, filament și nylon, alese în funcție de destinația obiectului.",
+      "canonical": "https://www.3dprintstudio.ro/ro/materials",
+      "ogUrl": "https://www.3dprintstudio.ro/ro/materials",
+      "ogImage": "https://www.3dprintstudio.ro/ro/opengraph-image",
+      "jsonLd": 4,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/en/materials",
+      "status": 200,
+      "ms": 99,
+      "bytes": 122081,
+      "lang": "en",
+      "title": "Materials — 3D Print Studio",
+      "description": "3D Print Studio materials: resin, filament, and nylon, chosen for the job the object has to do.",
+      "canonical": "https://www.3dprintstudio.ro/en/materials",
+      "ogUrl": "https://www.3dprintstudio.ro/en/materials",
+      "ogImage": "https://www.3dprintstudio.ro/en/opengraph-image",
+      "jsonLd": 4,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/ro/reviews",
+      "status": 200,
+      "ms": 97,
+      "bytes": 118785,
+      "lang": "ro",
+      "title": "Recenzii — 3D Print Studio",
+      "description": "Recenzii verificate 3D Print Studio, publicate după comenzi confirmate. Fără evaluări inventate.",
+      "canonical": "https://www.3dprintstudio.ro/ro/reviews",
+      "ogUrl": "https://www.3dprintstudio.ro/ro/reviews",
+      "ogImage": "https://www.3dprintstudio.ro/ro/opengraph-image",
+      "jsonLd": 4,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/en/reviews",
+      "status": 200,
+      "ms": 95,
+      "bytes": 117256,
+      "lang": "en",
+      "title": "Reviews — 3D Print Studio",
+      "description": "Verified 3D Print Studio reviews, published after confirmed orders. No invented ratings.",
+      "canonical": "https://www.3dprintstudio.ro/en/reviews",
+      "ogUrl": "https://www.3dprintstudio.ro/en/reviews",
+      "ogImage": "https://www.3dprintstudio.ro/en/opengraph-image",
+      "jsonLd": 4,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/ro/about",
+      "status": 200,
+      "ms": 95,
+      "bytes": 118612,
+      "lang": "ro",
+      "title": "Atelier — 3D Print Studio",
+      "description": "3D Print Studio este un atelier de printare 3D: obiecte proiectate, imprimate și finisate manual în serii mici.",
+      "canonical": "https://www.3dprintstudio.ro/ro/about",
+      "ogUrl": "https://www.3dprintstudio.ro/ro/about",
+      "ogImage": "https://www.3dprintstudio.ro/ro/opengraph-image",
+      "jsonLd": 4,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/en/about",
+      "status": 200,
+      "ms": 94,
+      "bytes": 117102,
+      "lang": "en",
+      "title": "Studio — 3D Print Studio",
+      "description": "3D Print Studio is a 3D printing studio: objects designed, printed, and hand-finished in small runs.",
+      "canonical": "https://www.3dprintstudio.ro/en/about",
+      "ogUrl": "https://www.3dprintstudio.ro/en/about",
+      "ogImage": "https://www.3dprintstudio.ro/en/opengraph-image",
+      "jsonLd": 4,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/ro/shop/personalised",
+      "status": 200,
+      "ms": 226,
+      "bytes": 240727,
+      "lang": "ro",
+      "title": "Personalizate — 3D Print Studio",
+      "description": "Portrete sculptate din fotografii, obiecte de colecție și printare 3D la comandă. Proiectate, imprimate și finisate manual în atelier.",
+      "canonical": "https://www.3dprintstudio.ro/ro/shop/personalised",
+      "ogUrl": "https://www.3dprintstudio.ro/ro/shop/personalised",
+      "ogImage": "https://www.3dprintstudio.ro/ro/opengraph-image",
+      "jsonLd": 9,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/en/shop/personalised",
+      "status": 200,
+      "ms": 118,
+      "bytes": 237179,
+      "lang": "en",
+      "title": "Personalised — 3D Print Studio",
+      "description": "Portraits sculpted from photographs, small-edition objects, and custom 3D printing. Designed, printed, and hand-finished in the studio.",
+      "canonical": "https://www.3dprintstudio.ro/en/shop/personalised",
+      "ogUrl": "https://www.3dprintstudio.ro/en/shop/personalised",
+      "ogImage": "https://www.3dprintstudio.ro/en/opengraph-image",
+      "jsonLd": 9,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/ro/shop/home",
+      "status": 200,
+      "ms": 182,
+      "bytes": 248162,
+      "lang": "ro",
+      "title": "Casă și living — 3D Print Studio",
+      "description": "Portrete sculptate din fotografii, obiecte de colecție și printare 3D la comandă. Proiectate, imprimate și finisate manual în atelier.",
+      "canonical": "https://www.3dprintstudio.ro/ro/shop/home",
+      "ogUrl": "https://www.3dprintstudio.ro/ro/shop/home",
+      "ogImage": "https://www.3dprintstudio.ro/ro/opengraph-image",
+      "jsonLd": 9,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/en/shop/home",
+      "status": 200,
+      "ms": 129,
+      "bytes": 244163,
+      "lang": "en",
+      "title": "Home &amp; Living — 3D Print Studio",
+      "description": "Portraits sculpted from photographs, small-edition objects, and custom 3D printing. Designed, printed, and hand-finished in the studio.",
+      "canonical": "https://www.3dprintstudio.ro/en/shop/home",
+      "ogUrl": "https://www.3dprintstudio.ro/en/shop/home",
+      "ogImage": "https://www.3dprintstudio.ro/en/opengraph-image",
+      "jsonLd": 9,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/ro/shop/art",
+      "status": 200,
+      "ms": 172,
+      "bytes": 240566,
+      "lang": "ro",
+      "title": "Artă și colecții — 3D Print Studio",
+      "description": "Portrete sculptate din fotografii, obiecte de colecție și printare 3D la comandă. Proiectate, imprimate și finisate manual în atelier.",
+      "canonical": "https://www.3dprintstudio.ro/ro/shop/art",
+      "ogUrl": "https://www.3dprintstudio.ro/ro/shop/art",
+      "ogImage": "https://www.3dprintstudio.ro/ro/opengraph-image",
+      "jsonLd": 9,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/en/shop/art",
+      "status": 200,
+      "ms": 126,
+      "bytes": 237161,
+      "lang": "en",
+      "title": "Art &amp; Collectibles — 3D Print Studio",
+      "description": "Portraits sculpted from photographs, small-edition objects, and custom 3D printing. Designed, printed, and hand-finished in the studio.",
+      "canonical": "https://www.3dprintstudio.ro/en/shop/art",
+      "ogUrl": "https://www.3dprintstudio.ro/en/shop/art",
+      "ogImage": "https://www.3dprintstudio.ro/en/opengraph-image",
+      "jsonLd": 9,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/ro/shop/jewellery",
+      "status": 200,
+      "ms": 191,
+      "bytes": 240478,
+      "lang": "ro",
+      "title": "Bijuterii — 3D Print Studio",
+      "description": "Portrete sculptate din fotografii, obiecte de colecție și printare 3D la comandă. Proiectate, imprimate și finisate manual în atelier.",
+      "canonical": "https://www.3dprintstudio.ro/ro/shop/jewellery",
+      "ogUrl": "https://www.3dprintstudio.ro/ro/shop/jewellery",
+      "ogImage": "https://www.3dprintstudio.ro/ro/opengraph-image",
+      "jsonLd": 9,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/en/shop/jewellery",
+      "status": 200,
+      "ms": 135,
+      "bytes": 237183,
+      "lang": "en",
+      "title": "Jewellery &amp; Wear — 3D Print Studio",
+      "description": "Portraits sculpted from photographs, small-edition objects, and custom 3D printing. Designed, printed, and hand-finished in the studio.",
+      "canonical": "https://www.3dprintstudio.ro/en/shop/jewellery",
+      "ogUrl": "https://www.3dprintstudio.ro/en/shop/jewellery",
+      "ogImage": "https://www.3dprintstudio.ro/en/opengraph-image",
+      "jsonLd": 9,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/ro/shop/tech",
+      "status": 200,
+      "ms": 180,
+      "bytes": 248344,
+      "lang": "ro",
+      "title": "Tehnologie și hobby — 3D Print Studio",
+      "description": "Portrete sculptate din fotografii, obiecte de colecție și printare 3D la comandă. Proiectate, imprimate și finisate manual în atelier.",
+      "canonical": "https://www.3dprintstudio.ro/ro/shop/tech",
+      "ogUrl": "https://www.3dprintstudio.ro/ro/shop/tech",
+      "ogImage": "https://www.3dprintstudio.ro/ro/opengraph-image",
+      "jsonLd": 9,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/en/shop/tech",
+      "status": 200,
+      "ms": 132,
+      "bytes": 244201,
+      "lang": "en",
+      "title": "Tech &amp; Hobby — 3D Print Studio",
+      "description": "Portraits sculpted from photographs, small-edition objects, and custom 3D printing. Designed, printed, and hand-finished in the studio.",
+      "canonical": "https://www.3dprintstudio.ro/en/shop/tech",
+      "ogUrl": "https://www.3dprintstudio.ro/en/shop/tech",
+      "ogImage": "https://www.3dprintstudio.ro/en/opengraph-image",
+      "jsonLd": 9,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/ro/shop/toys",
+      "status": 200,
+      "ms": 263,
+      "bytes": 240410,
+      "lang": "ro",
+      "title": "Jucării — 3D Print Studio",
+      "description": "Portrete sculptate din fotografii, obiecte de colecție și printare 3D la comandă. Proiectate, imprimate și finisate manual în atelier.",
+      "canonical": "https://www.3dprintstudio.ro/ro/shop/toys",
+      "ogUrl": "https://www.3dprintstudio.ro/ro/shop/toys",
+      "ogImage": "https://www.3dprintstudio.ro/ro/opengraph-image",
+      "jsonLd": 9,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/en/shop/toys",
+      "status": 200,
+      "ms": 140,
+      "bytes": 237065,
+      "lang": "en",
+      "title": "Toys &amp; Games — 3D Print Studio",
+      "description": "Portraits sculpted from photographs, small-edition objects, and custom 3D printing. Designed, printed, and hand-finished in the studio.",
+      "canonical": "https://www.3dprintstudio.ro/en/shop/toys",
+      "ogUrl": "https://www.3dprintstudio.ro/en/shop/toys",
+      "ogImage": "https://www.3dprintstudio.ro/en/opengraph-image",
+      "jsonLd": 9,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/ro/shop/food",
+      "status": 200,
+      "ms": 267,
+      "bytes": 240644,
+      "lang": "ro",
+      "title": "Bucătărie și evenimente — 3D Print Studio",
+      "description": "Portrete sculptate din fotografii, obiecte de colecție și printare 3D la comandă. Proiectate, imprimate și finisate manual în atelier.",
+      "canonical": "https://www.3dprintstudio.ro/ro/shop/food",
+      "ogUrl": "https://www.3dprintstudio.ro/ro/shop/food",
+      "ogImage": "https://www.3dprintstudio.ro/ro/opengraph-image",
+      "jsonLd": 9,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/en/shop/food",
+      "status": 200,
+      "ms": 131,
+      "bytes": 237009,
+      "lang": "en",
+      "title": "Food &amp; Events — 3D Print Studio",
+      "description": "Portraits sculpted from photographs, small-edition objects, and custom 3D printing. Designed, printed, and hand-finished in the studio.",
+      "canonical": "https://www.3dprintstudio.ro/en/shop/food",
+      "ogUrl": "https://www.3dprintstudio.ro/en/shop/food",
+      "ogImage": "https://www.3dprintstudio.ro/en/opengraph-image",
+      "jsonLd": 9,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/ro/shop/prototypes",
+      "status": 200,
+      "ms": 180,
+      "bytes": 240896,
+      "lang": "ro",
+      "title": "Prototipuri și industrie — 3D Print Studio",
+      "description": "Portrete sculptate din fotografii, obiecte de colecție și printare 3D la comandă. Proiectate, imprimate și finisate manual în atelier.",
+      "canonical": "https://www.3dprintstudio.ro/ro/shop/prototypes",
+      "ogUrl": "https://www.3dprintstudio.ro/ro/shop/prototypes",
+      "ogImage": "https://www.3dprintstudio.ro/ro/opengraph-image",
+      "jsonLd": 9,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/en/shop/prototypes",
+      "status": 200,
+      "ms": 127,
+      "bytes": 237393,
+      "lang": "en",
+      "title": "Prototypes &amp; Industry — 3D Print Studio",
+      "description": "Portraits sculpted from photographs, small-edition objects, and custom 3D printing. Designed, printed, and hand-finished in the studio.",
+      "canonical": "https://www.3dprintstudio.ro/en/shop/prototypes",
+      "ogUrl": "https://www.3dprintstudio.ro/en/shop/prototypes",
+      "ogImage": "https://www.3dprintstudio.ro/en/opengraph-image",
+      "jsonLd": 9,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/ro/shop/health",
+      "status": 200,
+      "ms": 170,
+      "bytes": 240662,
+      "lang": "ro",
+      "title": "Sănătate și știință — 3D Print Studio",
+      "description": "Portrete sculptate din fotografii, obiecte de colecție și printare 3D la comandă. Proiectate, imprimate și finisate manual în atelier.",
+      "canonical": "https://www.3dprintstudio.ro/ro/shop/health",
+      "ogUrl": "https://www.3dprintstudio.ro/ro/shop/health",
+      "ogImage": "https://www.3dprintstudio.ro/ro/opengraph-image",
+      "jsonLd": 9,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/en/shop/health",
+      "status": 200,
+      "ms": 124,
+      "bytes": 237167,
+      "lang": "en",
+      "title": "Health &amp; Science — 3D Print Studio",
+      "description": "Portraits sculpted from photographs, small-edition objects, and custom 3D printing. Designed, printed, and hand-finished in the studio.",
+      "canonical": "https://www.3dprintstudio.ro/en/shop/health",
+      "ogUrl": "https://www.3dprintstudio.ro/en/shop/health",
+      "ogImage": "https://www.3dprintstudio.ro/en/opengraph-image",
+      "jsonLd": 9,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/ro/shop/automotive",
+      "status": 200,
+      "ms": 199,
+      "bytes": 240764,
+      "lang": "ro",
+      "title": "Auto și reparații — 3D Print Studio",
+      "description": "Portrete sculptate din fotografii, obiecte de colecție și printare 3D la comandă. Proiectate, imprimate și finisate manual în atelier.",
+      "canonical": "https://www.3dprintstudio.ro/ro/shop/automotive",
+      "ogUrl": "https://www.3dprintstudio.ro/ro/shop/automotive",
+      "ogImage": "https://www.3dprintstudio.ro/ro/opengraph-image",
+      "jsonLd": 9,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/en/shop/automotive",
+      "status": 200,
+      "ms": 123,
+      "bytes": 237369,
+      "lang": "en",
+      "title": "Automotive &amp; Repair — 3D Print Studio",
+      "description": "Portraits sculpted from photographs, small-edition objects, and custom 3D printing. Designed, printed, and hand-finished in the studio.",
+      "canonical": "https://www.3dprintstudio.ro/en/shop/automotive",
+      "ogUrl": "https://www.3dprintstudio.ro/en/shop/automotive",
+      "ogImage": "https://www.3dprintstudio.ro/en/opengraph-image",
+      "jsonLd": 9,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/ro/collections/ready-to-ship",
+      "status": 200,
+      "ms": 197,
+      "bytes": 253484,
+      "lang": "ro",
+      "title": "Ready to Ship — 3D Print Studio",
+      "description": "Objects in stock and ready to leave the studio. Availability is derived from real inventory, never from a badge.",
+      "canonical": "https://www.3dprintstudio.ro/ro/collections/ready-to-ship",
+      "ogUrl": "https://www.3dprintstudio.ro/ro/collections/ready-to-ship",
+      "ogImage": "https://www.3dprintstudio.ro/ro/opengraph-image",
+      "jsonLd": 9,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/en/collections/ready-to-ship",
+      "status": 200,
+      "ms": 152,
+      "bytes": 248238,
+      "lang": "en",
+      "title": "Ready to Ship — 3D Print Studio",
+      "description": "Objects in stock and ready to leave the studio. Availability is derived from real inventory, never from a badge.",
+      "canonical": "https://www.3dprintstudio.ro/en/collections/ready-to-ship",
+      "ogUrl": "https://www.3dprintstudio.ro/en/collections/ready-to-ship",
+      "ogImage": "https://www.3dprintstudio.ro/en/opengraph-image",
+      "jsonLd": 9,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/ro/collections/architectural-models",
+      "status": 200,
+      "ms": 175,
+      "bytes": 233728,
+      "lang": "ro",
+      "title": "Architectural Models — 3D Print Studio",
+      "description": "Scale models and architectural studies made to order.",
+      "canonical": "https://www.3dprintstudio.ro/ro/collections/architectural-models",
+      "ogUrl": "https://www.3dprintstudio.ro/ro/collections/architectural-models",
+      "ogImage": "https://www.3dprintstudio.ro/ro/opengraph-image",
+      "jsonLd": 9,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/en/collections/architectural-models",
+      "status": 200,
+      "ms": 110,
+      "bytes": 229879,
+      "lang": "en",
+      "title": "Architectural Models — 3D Print Studio",
+      "description": "Scale models and architectural studies made to order.",
+      "canonical": "https://www.3dprintstudio.ro/en/collections/architectural-models",
+      "ogUrl": "https://www.3dprintstudio.ro/en/collections/architectural-models",
+      "ogImage": "https://www.3dprintstudio.ro/en/opengraph-image",
+      "jsonLd": 9,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/ro/products/the-portrait",
+      "status": 200,
+      "ms": 328,
+      "bytes": 265667,
+      "lang": "ro",
+      "title": "The Portrait — a sculpted likeness by FORMA — 3D Print Studio",
+      "description": "A museum-grade portrait bust sculpted from your photographs and hand-finished in the studio.",
+      "canonical": "https://www.3dprintstudio.ro/ro/products/the-portrait",
+      "ogUrl": "https://www.3dprintstudio.ro/ro/products/the-portrait",
+      "ogImage": "https://www.3dprintstudio.ro/ro/products/the-portrait/opengraph-image-1xzzbh?7c6fc884e4263a2d",
+      "jsonLd": 10,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/en/products/the-portrait",
+      "status": 200,
+      "ms": 128,
+      "bytes": 260495,
+      "lang": "en",
+      "title": "The Portrait — a sculpted likeness by FORMA — 3D Print Studio",
+      "description": "A museum-grade portrait bust sculpted from your photographs and hand-finished in the studio.",
+      "canonical": "https://www.3dprintstudio.ro/en/products/the-portrait",
+      "ogUrl": "https://www.3dprintstudio.ro/en/products/the-portrait",
+      "ogImage": "https://www.3dprintstudio.ro/en/products/the-portrait/opengraph-image-1xzzbh?7c6fc884e4263a2d",
+      "jsonLd": 10,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/ro/products/mobius-vase",
+      "status": 200,
+      "ms": 247,
+      "bytes": 265229,
+      "lang": "ro",
+      "title": "Möbius Vase — recycled ceramic by FORMA — 3D Print Studio",
+      "description": "A continuous fluted vase in recycled ceramic, with a removable glass insert.",
+      "canonical": "https://www.3dprintstudio.ro/ro/products/mobius-vase",
+      "ogUrl": "https://www.3dprintstudio.ro/ro/products/mobius-vase",
+      "ogImage": "https://www.3dprintstudio.ro/ro/products/mobius-vase/opengraph-image-1xzzbh?7c6fc884e4263a2d",
+      "jsonLd": 10,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/en/products/mobius-vase",
+      "status": 200,
+      "ms": 125,
+      "bytes": 260272,
+      "lang": "en",
+      "title": "Möbius Vase — recycled ceramic by FORMA — 3D Print Studio",
+      "description": "A continuous fluted vase in recycled ceramic, with a removable glass insert.",
+      "canonical": "https://www.3dprintstudio.ro/en/products/mobius-vase",
+      "ogUrl": "https://www.3dprintstudio.ro/en/products/mobius-vase",
+      "ogImage": "https://www.3dprintstudio.ro/en/products/mobius-vase/opengraph-image-1xzzbh?7c6fc884e4263a2d",
+      "jsonLd": 10,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/ro/products/halo-lamp",
+      "status": 200,
+      "ms": 170,
+      "bytes": 264266,
+      "lang": "ro",
+      "title": "Halo Lamp — a warm, translucent table lamp — 3D Print Studio",
+      "description": "A hand-finished table lamp with a translucent shade and a warm 2700K bulb.",
+      "canonical": "https://www.3dprintstudio.ro/ro/products/halo-lamp",
+      "ogUrl": "https://www.3dprintstudio.ro/ro/products/halo-lamp",
+      "ogImage": "https://www.3dprintstudio.ro/ro/products/halo-lamp/opengraph-image-1xzzbh?7c6fc884e4263a2d",
+      "jsonLd": 10,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/en/products/halo-lamp",
+      "status": 200,
+      "ms": 124,
+      "bytes": 259358,
+      "lang": "en",
+      "title": "Halo Lamp — a warm, translucent table lamp — 3D Print Studio",
+      "description": "A hand-finished table lamp with a translucent shade and a warm 2700K bulb.",
+      "canonical": "https://www.3dprintstudio.ro/en/products/halo-lamp",
+      "ogUrl": "https://www.3dprintstudio.ro/en/products/halo-lamp",
+      "ogImage": "https://www.3dprintstudio.ro/en/products/halo-lamp/opengraph-image-1xzzbh?7c6fc884e4263a2d",
+      "jsonLd": 10,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/ro/products/pulse-drone-frame",
+      "status": 200,
+      "ms": 212,
+      "bytes": 263964,
+      "lang": "ro",
+      "title": "Pulse Drone Frame — carbon-fibre nylon by FORMA — 3D Print Studio",
+      "description": "A stiff, lightweight five-inch freestyle drone frame printed in carbon-fibre nylon.",
+      "canonical": "https://www.3dprintstudio.ro/ro/products/pulse-drone-frame",
+      "ogUrl": "https://www.3dprintstudio.ro/ro/products/pulse-drone-frame",
+      "ogImage": "https://www.3dprintstudio.ro/ro/products/pulse-drone-frame/opengraph-image-1xzzbh?7c6fc884e4263a2d",
+      "jsonLd": 10,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/en/products/pulse-drone-frame",
+      "status": 200,
+      "ms": 119,
+      "bytes": 258972,
+      "lang": "en",
+      "title": "Pulse Drone Frame — carbon-fibre nylon by FORMA — 3D Print Studio",
+      "description": "A stiff, lightweight five-inch freestyle drone frame printed in carbon-fibre nylon.",
+      "canonical": "https://www.3dprintstudio.ro/en/products/pulse-drone-frame",
+      "ogUrl": "https://www.3dprintstudio.ro/en/products/pulse-drone-frame",
+      "ogImage": "https://www.3dprintstudio.ro/en/products/pulse-drone-frame/opengraph-image-1xzzbh?7c6fc884e4263a2d",
+      "jsonLd": 10,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/ro/products/orbit-desk-system",
+      "status": 200,
+      "ms": 185,
+      "bytes": 264698,
+      "lang": "ro",
+      "title": "Orbit Desk System — a weighted desk tray by FORMA — 3D Print Studio",
+      "description": "A desk tray, magnetic phone dock, and pen well in one weighted piece.",
+      "canonical": "https://www.3dprintstudio.ro/ro/products/orbit-desk-system",
+      "ogUrl": "https://www.3dprintstudio.ro/ro/products/orbit-desk-system",
+      "ogImage": "https://www.3dprintstudio.ro/ro/products/orbit-desk-system/opengraph-image-1xzzbh?7c6fc884e4263a2d",
+      "jsonLd": 10,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/en/products/orbit-desk-system",
+      "status": 200,
+      "ms": 125,
+      "bytes": 259722,
+      "lang": "en",
+      "title": "Orbit Desk System — a weighted desk tray by FORMA — 3D Print Studio",
+      "description": "A desk tray, magnetic phone dock, and pen well in one weighted piece.",
+      "canonical": "https://www.3dprintstudio.ro/en/products/orbit-desk-system",
+      "ogUrl": "https://www.3dprintstudio.ro/en/products/orbit-desk-system",
+      "ogImage": "https://www.3dprintstudio.ro/en/products/orbit-desk-system/opengraph-image-1xzzbh?7c6fc884e4263a2d",
+      "jsonLd": 10,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/ro/products/terra-planter",
+      "status": 200,
+      "ms": 171,
+      "bytes": 265105,
+      "lang": "ro",
+      "title": "Terra Planter — a sculptural planter by FORMA — 3D Print Studio",
+      "description": "A tapered planter with a removable inner cup and hidden water reservoir.",
+      "canonical": "https://www.3dprintstudio.ro/ro/products/terra-planter",
+      "ogUrl": "https://www.3dprintstudio.ro/ro/products/terra-planter",
+      "ogImage": "https://www.3dprintstudio.ro/ro/products/terra-planter/opengraph-image-1xzzbh?7c6fc884e4263a2d",
+      "jsonLd": 10,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/en/products/terra-planter",
+      "status": 200,
+      "ms": 135,
+      "bytes": 260204,
+      "lang": "en",
+      "title": "Terra Planter — a sculptural planter by FORMA — 3D Print Studio",
+      "description": "A tapered planter with a removable inner cup and hidden water reservoir.",
+      "canonical": "https://www.3dprintstudio.ro/en/products/terra-planter",
+      "ogUrl": "https://www.3dprintstudio.ro/en/products/terra-planter",
+      "ogImage": "https://www.3dprintstudio.ro/en/products/terra-planter/opengraph-image-1xzzbh?7c6fc884e4263a2d",
+      "jsonLd": 10,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/ro/products/marlowe-shift-knob",
+      "status": 200,
+      "ms": 238,
+      "bytes": 263945,
+      "lang": "ro",
+      "title": "Marlowe Shift Knob — weighted and made to thread — 3D Print Studio",
+      "description": "A weighted shift knob in matte graphite with a brass core, made to your thread pitch.",
+      "canonical": "https://www.3dprintstudio.ro/ro/products/marlowe-shift-knob",
+      "ogUrl": "https://www.3dprintstudio.ro/ro/products/marlowe-shift-knob",
+      "ogImage": "https://www.3dprintstudio.ro/ro/products/marlowe-shift-knob/opengraph-image-1xzzbh?7c6fc884e4263a2d",
+      "jsonLd": 10,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/en/products/marlowe-shift-knob",
+      "status": 200,
+      "ms": 132,
+      "bytes": 259009,
+      "lang": "en",
+      "title": "Marlowe Shift Knob — weighted and made to thread — 3D Print Studio",
+      "description": "A weighted shift knob in matte graphite with a brass core, made to your thread pitch.",
+      "canonical": "https://www.3dprintstudio.ro/en/products/marlowe-shift-knob",
+      "ogUrl": "https://www.3dprintstudio.ro/en/products/marlowe-shift-knob",
+      "ogImage": "https://www.3dprintstudio.ro/en/products/marlowe-shift-knob/opengraph-image-1xzzbh?7c6fc884e4263a2d",
+      "jsonLd": 10,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/ro/products/kite-tabletop-set",
+      "status": 200,
+      "ms": 214,
+      "bytes": 264545,
+      "lang": "ro",
+      "title": "Kite Tabletop Set — modular terrain by FORMA — 3D Print Studio",
+      "description": "A nine-piece modular ruin for tabletop play, printed in durable resin.",
+      "canonical": "https://www.3dprintstudio.ro/ro/products/kite-tabletop-set",
+      "ogUrl": "https://www.3dprintstudio.ro/ro/products/kite-tabletop-set",
+      "ogImage": "https://www.3dprintstudio.ro/ro/products/kite-tabletop-set/opengraph-image-1xzzbh?7c6fc884e4263a2d",
+      "jsonLd": 10,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/en/products/kite-tabletop-set",
+      "status": 200,
+      "ms": 124,
+      "bytes": 259619,
+      "lang": "en",
+      "title": "Kite Tabletop Set — modular terrain by FORMA — 3D Print Studio",
+      "description": "A nine-piece modular ruin for tabletop play, printed in durable resin.",
+      "canonical": "https://www.3dprintstudio.ro/en/products/kite-tabletop-set",
+      "ogUrl": "https://www.3dprintstudio.ro/en/products/kite-tabletop-set",
+      "ogImage": "https://www.3dprintstudio.ro/en/products/kite-tabletop-set/opengraph-image-1xzzbh?7c6fc884e4263a2d",
+      "jsonLd": 10,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/ro/products/aster-ring",
+      "status": 200,
+      "ms": 218,
+      "bytes": 264273,
+      "lang": "ro",
+      "title": "Aster Ring — recycled silver by FORMA — 3D Print Studio",
+      "description": "A faceted band lost-cast in recycled sterling silver and finished by hand.",
+      "canonical": "https://www.3dprintstudio.ro/ro/products/aster-ring",
+      "ogUrl": "https://www.3dprintstudio.ro/ro/products/aster-ring",
+      "ogImage": "https://www.3dprintstudio.ro/ro/products/aster-ring/opengraph-image-1xzzbh?7c6fc884e4263a2d",
+      "jsonLd": 10,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/en/products/aster-ring",
+      "status": 200,
+      "ms": 127,
+      "bytes": 259399,
+      "lang": "en",
+      "title": "Aster Ring — recycled silver by FORMA — 3D Print Studio",
+      "description": "A faceted band lost-cast in recycled sterling silver and finished by hand.",
+      "canonical": "https://www.3dprintstudio.ro/en/products/aster-ring",
+      "ogUrl": "https://www.3dprintstudio.ro/en/products/aster-ring",
+      "ogImage": "https://www.3dprintstudio.ro/en/products/aster-ring/opengraph-image-1xzzbh?7c6fc884e4263a2d",
+      "jsonLd": 10,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/ro/products/atelier-phone-dock",
+      "status": 200,
+      "ms": 175,
+      "bytes": 264442,
+      "lang": "ro",
+      "title": "Atelier Phone Dock — a weighted desk dock by FORMA — 3D Print Studio",
+      "description": "A weighted phone dock with a felt-lined seat and a 68-degree viewing angle.",
+      "canonical": "https://www.3dprintstudio.ro/ro/products/atelier-phone-dock",
+      "ogUrl": "https://www.3dprintstudio.ro/ro/products/atelier-phone-dock",
+      "ogImage": "https://www.3dprintstudio.ro/ro/products/atelier-phone-dock/opengraph-image-1xzzbh?7c6fc884e4263a2d",
+      "jsonLd": 10,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/en/products/atelier-phone-dock",
+      "status": 200,
+      "ms": 122,
+      "bytes": 259466,
+      "lang": "en",
+      "title": "Atelier Phone Dock — a weighted desk dock by FORMA — 3D Print Studio",
+      "description": "A weighted phone dock with a felt-lined seat and a 68-degree viewing angle.",
+      "canonical": "https://www.3dprintstudio.ro/en/products/atelier-phone-dock",
+      "ogUrl": "https://www.3dprintstudio.ro/en/products/atelier-phone-dock",
+      "ogImage": "https://www.3dprintstudio.ro/en/products/atelier-phone-dock/opengraph-image-1xzzbh?7c6fc884e4263a2d",
+      "jsonLd": 10,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/ro/products/echo-architectural-model",
+      "status": 200,
+      "ms": 229,
+      "bytes": 265650,
+      "lang": "ro",
+      "title": "Echo Architectural Model — presentation models by FORMA — 3D Print Studio",
+      "description": "A presentation-grade architectural model printed at fine layers and finished by hand.",
+      "canonical": "https://www.3dprintstudio.ro/ro/products/echo-architectural-model",
+      "ogUrl": "https://www.3dprintstudio.ro/ro/products/echo-architectural-model",
+      "ogImage": "https://www.3dprintstudio.ro/ro/products/echo-architectural-model/opengraph-image-1xzzbh?7c6fc884e4263a2d",
+      "jsonLd": 10,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/en/products/echo-architectural-model",
+      "status": 200,
+      "ms": 120,
+      "bytes": 260672,
+      "lang": "en",
+      "title": "Echo Architectural Model — presentation models by FORMA — 3D Print Studio",
+      "description": "A presentation-grade architectural model printed at fine layers and finished by hand.",
+      "canonical": "https://www.3dprintstudio.ro/en/products/echo-architectural-model",
+      "ogUrl": "https://www.3dprintstudio.ro/en/products/echo-architectural-model",
+      "ogImage": "https://www.3dprintstudio.ro/en/products/echo-architectural-model/opengraph-image-1xzzbh?7c6fc884e4263a2d",
+      "jsonLd": 10,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/ro/products/companion-no-4",
+      "status": 200,
+      "ms": 216,
+      "bytes": 265338,
+      "lang": "ro",
+      "title": "Companion No. 4 — a numbered edition by FORMA — 3D Print Studio",
+      "description": "A numbered sculptural figure in soft-touch resin with a hand-brushed metal visor.",
+      "canonical": "https://www.3dprintstudio.ro/ro/products/companion-no-4",
+      "ogUrl": "https://www.3dprintstudio.ro/ro/products/companion-no-4",
+      "ogImage": "https://www.3dprintstudio.ro/ro/products/companion-no-4/opengraph-image-1xzzbh?7c6fc884e4263a2d",
+      "jsonLd": 10,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/en/products/companion-no-4",
+      "status": 200,
+      "ms": 134,
+      "bytes": 260402,
+      "lang": "en",
+      "title": "Companion No. 4 — a numbered edition by FORMA — 3D Print Studio",
+      "description": "A numbered sculptural figure in soft-touch resin with a hand-brushed metal visor.",
+      "canonical": "https://www.3dprintstudio.ro/en/products/companion-no-4",
+      "ogUrl": "https://www.3dprintstudio.ro/en/products/companion-no-4",
+      "ogImage": "https://www.3dprintstudio.ro/en/products/companion-no-4/opengraph-image-1xzzbh?7c6fc884e4263a2d",
+      "jsonLd": 10,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/ro/products/arc-topper",
+      "status": 200,
+      "ms": 213,
+      "bytes": 263593,
+      "lang": "ro",
+      "title": "Arc Topper — a personalised keepsake by FORMA — 3D Print Studio",
+      "description": "A minimal celebration arch in a food-safe finish, engraved with names and a date.",
+      "canonical": "https://www.3dprintstudio.ro/ro/products/arc-topper",
+      "ogUrl": "https://www.3dprintstudio.ro/ro/products/arc-topper",
+      "ogImage": "https://www.3dprintstudio.ro/ro/products/arc-topper/opengraph-image-1xzzbh?7c6fc884e4263a2d",
+      "jsonLd": 10,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/en/products/arc-topper",
+      "status": 200,
+      "ms": 120,
+      "bytes": 258617,
+      "lang": "en",
+      "title": "Arc Topper — a personalised keepsake by FORMA — 3D Print Studio",
+      "description": "A minimal celebration arch in a food-safe finish, engraved with names and a date.",
+      "canonical": "https://www.3dprintstudio.ro/en/products/arc-topper",
+      "ogUrl": "https://www.3dprintstudio.ro/en/products/arc-topper",
+      "ogImage": "https://www.3dprintstudio.ro/en/products/arc-topper/opengraph-image-1xzzbh?7c6fc884e4263a2d",
+      "jsonLd": 10,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/ro/products/arch-dental-study",
+      "status": 200,
+      "ms": 202,
+      "bytes": 263789,
+      "lang": "ro",
+      "title": "Arch Dental Study — a dimensional reference model — 3D Print Studio",
+      "description": "A dental reference arch printed in matte plaster, from standard anatomy or your scan.",
+      "canonical": "https://www.3dprintstudio.ro/ro/products/arch-dental-study",
+      "ogUrl": "https://www.3dprintstudio.ro/ro/products/arch-dental-study",
+      "ogImage": "https://www.3dprintstudio.ro/ro/products/arch-dental-study/opengraph-image-1xzzbh?7c6fc884e4263a2d",
+      "jsonLd": 10,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    },
+    {
+      "url": "https://www.3dprintstudio.ro/en/products/arch-dental-study",
+      "status": 200,
+      "ms": 116,
+      "bytes": 258857,
+      "lang": "en",
+      "title": "Arch Dental Study — a dimensional reference model — 3D Print Studio",
+      "description": "A dental reference arch printed in matte plaster, from standard anatomy or your scan.",
+      "canonical": "https://www.3dprintstudio.ro/en/products/arch-dental-study",
+      "ogUrl": "https://www.3dprintstudio.ro/en/products/arch-dental-study",
+      "ogImage": "https://www.3dprintstudio.ro/en/products/arch-dental-study/opengraph-image-1xzzbh?7c6fc884e4263a2d",
+      "jsonLd": 10,
+      "noindex": true,
+      "hreflangs": [
+        "ro",
+        "en"
+      ]
+    }
+  ],
+  "problemList": []
+}

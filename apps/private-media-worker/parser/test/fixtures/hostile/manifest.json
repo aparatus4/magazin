@@ -1,0 +1,375 @@
+{
+  "schema_version": 1,
+  "generator": "generate.py",
+  "protocol": "../../../PROTOCOL.md",
+  "description": "Hostile mesh inputs run through the gVisor runner by scripts/verify-hostile-meshes.mjs. Regenerate with `python3 generate.py`; verify the committed bytes and codes with `python3 generate.py --check`.",
+  "fixtures": [
+    {
+      "name": "valid-tetrahedron",
+      "file": "valid-tetrahedron.stl",
+      "extension": "stl",
+      "kind": "mesh",
+      "attacks": "control: a well-formed mesh must still be accepted, so a suite that only proves rejections cannot pass",
+      "expect": {
+        "result": "valid"
+      },
+      "bytes": 284,
+      "sha256": "c48379e322a680d6e35df5ca39a00bb597360e9584d00b51b1c52f1f7aee5714"
+    },
+    {
+      "name": "nan-coordinate",
+      "file": "nan-coordinate.stl",
+      "extension": "stl",
+      "kind": "mesh",
+      "attacks": "a binary STL whose fourth vertex is NaN; the loader must not turn it into geometry or a crash",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_GEOMETRY"
+      },
+      "bytes": 284,
+      "sha256": "eb5a959c535d9f6af744c24b4099e0ec7d272cecd4c335bdb05f4d8d4fcdcb12"
+    },
+    {
+      "name": "magnitude-over-cap",
+      "file": "magnitude-over-cap.stl",
+      "extension": "stl",
+      "kind": "mesh",
+      "attacks": "a coordinate at 150,000 mm, over the 100,000 mm magnitude cap",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_GEOMETRY"
+      },
+      "bytes": 284,
+      "sha256": "a360fdcf666c03992a91b207eae5017839805b406f9d04387fec5011017c1123"
+    },
+    {
+      "name": "truncated-stl",
+      "file": "truncated.stl",
+      "extension": "stl",
+      "kind": "mesh",
+      "attacks": "a binary STL cut seven bytes short: the declared triangle count disagrees with the bytes",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_MAGIC"
+      },
+      "bytes": 277,
+      "sha256": "2be8dd7be3455c609f907cdaa27fac3ccda49025023ea28d738d6e71a76c2293"
+    },
+    {
+      "name": "triangle-count-over-cap",
+      "file": "triangle-count-over-cap.stl",
+      "extension": "stl",
+      "kind": "mesh",
+      "attacks": "an 84-byte binary STL header claiming 2,000,000 triangles; preflight must refuse before trimesh allocates",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_COMPLEXITY"
+      },
+      "bytes": 84,
+      "sha256": "330ba67d9954a53c2598bb3bbe706301ae52053a82bc43853ce1d67eab2f4aa1"
+    },
+    {
+      "name": "png-named-stl",
+      "file": "png-named-stl.stl",
+      "extension": "stl",
+      "kind": "mesh",
+      "attacks": "a PNG under an .stl name: extension and magic bytes disagree",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_MAGIC"
+      },
+      "bytes": 520,
+      "sha256": "b5904d4003240196b5bc722de48b3a1d29b4e2ab9587e4b8c31cf1f5b948aeea"
+    },
+    {
+      "name": "ascii-lie",
+      "file": "ascii-lie.stl",
+      "extension": "stl",
+      "kind": "mesh",
+      "attacks": "a file that says 'solid' but is not an ASCII STL",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_MAGIC"
+      },
+      "bytes": 36,
+      "sha256": "bc8ae363b71783c4859b4975475866d653364d92e0d6d35c41a3c4ab587f40f7"
+    },
+    {
+      "name": "remote-texture-obj",
+      "file": "remote-texture.obj",
+      "extension": "obj",
+      "kind": "mesh",
+      "attacks": "an OBJ whose mtllib is an http:// URL: a remote material or texture reference must never be resolved",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_REF"
+      },
+      "bytes": 89,
+      "sha256": "a3f8011ad8f0ef4dccaeab2d021970ab378a857fdcefe5bef9426a56f9c93a4f"
+    },
+    {
+      "name": "mtllib-local-obj",
+      "file": "mtllib-local.obj",
+      "extension": "obj",
+      "kind": "mesh",
+      "attacks": "an OBJ naming an adjacent material file; no resolver runs inside the sandbox",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_REF"
+      },
+      "bytes": 237,
+      "sha256": "bac3cc2a92518c1ab43fe210fd2d967f1971c314b255bd1bc8f7358f3fffcff4"
+    },
+    {
+      "name": "nan-vertex-obj",
+      "file": "nan-vertex.obj",
+      "extension": "obj",
+      "kind": "mesh",
+      "attacks": "an OBJ vertex written as 'nan', which float() happily parses",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_GEOMETRY"
+      },
+      "bytes": 218,
+      "sha256": "681a746beb1021d7d58547084d81218e127e8d1449de35dcddd66fff340da7c6"
+    },
+    {
+      "name": "face-index-out-of-range",
+      "file": "face-index-out-of-range.obj",
+      "extension": "obj",
+      "kind": "mesh",
+      "attacks": "an OBJ face index past the vertex list: a malformed index must not index a numpy array",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_GEOMETRY"
+      },
+      "bytes": 217,
+      "sha256": "8cd5c909a9780380f5f08dd95c5ca17417736b7279b71ce86ec61d7e68b359ff"
+    },
+    {
+      "name": "line-over-8k",
+      "file": "line-over-8k.obj",
+      "extension": "obj",
+      "kind": "mesh",
+      "attacks": "a 9 KB OBJ line, over the per-line cap",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_MAGIC"
+      },
+      "bytes": 9007,
+      "sha256": "c387aad9b96a58fcb96212b8b2ad85a8af7e144ca2da57a6fa0e0be9049e94e4"
+    },
+    {
+      "name": "unknown-unit-3mf",
+      "file": "unknown-unit.3mf",
+      "extension": "3mf",
+      "kind": "mesh",
+      "attacks": "a valid 3MF with no unit attribute: a review verdict, not a rejection",
+      "expect": {
+        "result": "review_required",
+        "reasons": [
+          "unknown_unit"
+        ]
+      },
+      "bytes": 751,
+      "sha256": "7890a1bc46ef6cd7b1a4a1be423661eac2502236704bc5dae741424d1136fa2a"
+    },
+    {
+      "name": "doctype-3mf",
+      "file": "doctype.3mf",
+      "extension": "3mf",
+      "kind": "mesh",
+      "attacks": "a 3MF model part carrying a DOCTYPE (the door to entity expansion)",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_XML"
+      },
+      "bytes": 584,
+      "sha256": "c032ce8afb03a86e556bfdb43b10e9bbfe0bc2d1981943939518765d229cc89a"
+    },
+    {
+      "name": "entity-expansion-3mf",
+      "file": "entity-expansion.3mf",
+      "extension": "3mf",
+      "kind": "mesh",
+      "attacks": "a nested entity declaration: defusedxml must refuse before expansion",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_XML"
+      },
+      "bytes": 620,
+      "sha256": "754787cd411e0d6a9d83b48df8c7bb6fe1f6ed71f04d3a7642ea58418093e9af"
+    },
+    {
+      "name": "deep-xml-3mf",
+      "file": "deep-xml.3mf",
+      "extension": "3mf",
+      "kind": "mesh",
+      "attacks": "200 nested elements, over the depth cap of 64",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_XML"
+      },
+      "bytes": 587,
+      "sha256": "0f51b150fb2fd881810e59016416536844c5f8458846a97c1d0ba7def44fc59a"
+    },
+    {
+      "name": "attribute-flood-3mf",
+      "file": "attribute-flood.3mf",
+      "extension": "3mf",
+      "kind": "mesh",
+      "attacks": "40 attributes on one element, over the 32-attribute cap",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_XML"
+      },
+      "bytes": 741,
+      "sha256": "acf5b4b5a93749742d391468a0a5b28225321618d63492c35b8e411e0ca87464"
+    },
+    {
+      "name": "path-traversal-3mf",
+      "file": "path-traversal.3mf",
+      "extension": "3mf",
+      "kind": "mesh",
+      "attacks": "a ZIP entry named ../../escape.model: an extraction path that leaves the archive root",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_ARCHIVE"
+      },
+      "bytes": 885,
+      "sha256": "e4ae7648fa9c6ae84d8ddcb68e423a39914cf8ad3d0b7ceb76794f67ec76c8dc"
+    },
+    {
+      "name": "absolute-path-3mf",
+      "file": "absolute-path.3mf",
+      "extension": "3mf",
+      "kind": "mesh",
+      "attacks": "a ZIP entry with an absolute path (/etc/3dmodel.model)",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_ARCHIVE"
+      },
+      "bytes": 885,
+      "sha256": "07fb3d9788df58df98eeab74ddf4317ec125bcd8a82326abdf0c296a28b03328"
+    },
+    {
+      "name": "duplicate-path-3mf",
+      "file": "duplicate-path.3mf",
+      "extension": "3mf",
+      "kind": "mesh",
+      "attacks": "two entries whose normalized paths collide (3D/3dmodel.model and 3D/./3dmodel.model)",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_ARCHIVE"
+      },
+      "bytes": 885,
+      "sha256": "aabd07e76060ff2bb07321323e934225c65a7c494f55ce450ff4aff57a616397"
+    },
+    {
+      "name": "symlink-3mf",
+      "file": "symlink.3mf",
+      "extension": "3mf",
+      "kind": "mesh",
+      "attacks": "a ZIP entry whose external attributes mark it a symlink",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_ARCHIVE"
+      },
+      "bytes": 655,
+      "sha256": "981a378919bbc74ef73aca5a5348b34a239d4b42ff501dcf1a6e1412243ae0ad"
+    },
+    {
+      "name": "compression-bomb-3mf",
+      "file": "compression-bomb.3mf",
+      "extension": "3mf",
+      "kind": "mesh",
+      "attacks": "4 MiB of zeros deflated into a few KiB: an expansion ratio far over 20:1",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_BOMB"
+      },
+      "bytes": 4941,
+      "sha256": "04ca88151889ae8b31ec2b5b33ecf2c5ae129671dec3bc3a1245d79c946e5ac0"
+    },
+    {
+      "name": "encrypted-zip-3mf",
+      "file": "encrypted-zip.3mf",
+      "extension": "3mf",
+      "kind": "mesh",
+      "attacks": "a 3MF whose model part is ZipCrypto-encrypted under a password: the archive flag must be refused before any entry is read, so the parser never asks for a password and never blocks",
+      "expect": {
+        "result": "rejected",
+        "reason": "E_ARCHIVE"
+      },
+      "bytes": 1527,
+      "sha256": "590c1f8226b1074f012834f48b0111666da694ccaeb8f714610d88b3fde7fd67"
+    },
+    {
+      "name": "thin-shell-3mf",
+      "file": "thin-shell.3mf",
+      "extension": "3mf",
+      "kind": "mesh",
+      "attacks": "a paper-thin closed shell (a 10 mm cube with an inverted 9.9999999 mm shell inside): the signed volume cancels to ~3e-5 mm3 in a 1000 mm3 box, so review_reasons must carry volume_ratio_low \u2014 a review verdict, never a rejection",
+      "expect": {
+        "result": "review_required",
+        "reasons": [
+          "multi_shell",
+          "volume_ratio_low"
+        ]
+      },
+      "bytes": 880,
+      "sha256": "98972aba1cea70e4a2b2bfb1a8d7486a98f099c0d4f3bcbcc0c21935e76df002"
+    },
+    {
+      "name": "self-intersecting-volume-3mf",
+      "file": "self-intersecting-volume.3mf",
+      "extension": "3mf",
+      "kind": "mesh",
+      "attacks": "19 concentric closed shells: ~5512 mm3 of signed volume inside a 1000 mm3 box, which no single solid can enclose, so review_reasons must carry volume_ratio_high beside multi_shell",
+      "expect": {
+        "result": "review_required",
+        "reasons": [
+          "multi_shell",
+          "volume_ratio_high"
+        ]
+      },
+      "bytes": 2488,
+      "sha256": "1c0c67326d62c545f00b54989d3f5d5452fea92b92f8818cf61ac25f547ee853"
+    },
+    {
+      "name": "wall-clock-kill",
+      "file": null,
+      "extension": "stl",
+      "kind": "timeout",
+      "attacks": "a legal 500k-triangle STL whose full parse takes seconds; the supervisor is given a sub-runtime budget and must kill it",
+      "expect": {
+        "supervisor": "timeout"
+      },
+      "generate": "large-stl"
+    },
+    {
+      "name": "resource-allocator",
+      "file": "resource-allocator.py",
+      "extension": null,
+      "kind": "allocator",
+      "attacks": "a 2 GiB allocator inside the same OCI spec: the cgroup's OOM kill must map to resource_limit, not to a parser verdict",
+      "expect": {
+        "supervisor": "resource_limit"
+      },
+      "bytes": 499,
+      "sha256": "571fe7fe7306945376ee77b0479fa884f338459c5724f0fdd3b5e90aa063ef77"
+    },
+    {
+      "name": "sandbox-boundary",
+      "file": "boundary.py",
+      "extension": null,
+      "kind": "boundary",
+      "attacks": "a program that tries to leave the sandbox \u2014 TCP to a host, a DNS lookup, the runner's secret in the environment and in /proc/self/environ, and the host's parser paths \u2014 run under the same OCI spec the parser gets: every attempt must be refused inside, and the case asserts the refusals rather than the absence of a crash",
+      "expect": {
+        "boundary": "denied"
+      },
+      "bytes": 3475,
+      "sha256": "68e6d92cb1dcb024876236f10afe7a8ba42d7a17ebe77637c4e62ca205984735"
+    }
+  ]
+}

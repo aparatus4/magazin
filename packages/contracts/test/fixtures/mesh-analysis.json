@@ -1,0 +1,48 @@
+{
+  "valid": {
+    "schema_version": 1,
+    "job_id": "6f1a1c0e-5c3b-4b8f-9a6f-2f6a1b0c9d8e",
+    "asset_id": "qasset_01M8SZEM0000000000000000",
+    "spec_revision": 1,
+    "input_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+    "parser_version": "1.0.0",
+    "result": "valid",
+    "unit": "mm",
+    "bounds_mm": { "x": 20, "y": 20, "z": 20 },
+    "volume_mm3": 8000,
+    "vertex_count": 8,
+    "triangle_count": 12,
+    "component_count": 1,
+    "watertight": true,
+    "manifold": true,
+    "reasons": []
+  },
+  "review_required": {
+    "schema_version": 1,
+    "job_id": "6f1a1c0e-5c3b-4b8f-9a6f-2f6a1b0c9d8e",
+    "asset_id": "qasset_01M8SZEM0000000000000000",
+    "spec_revision": 1,
+    "input_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+    "parser_version": "1.0.0",
+    "result": "review_required",
+    "unit": "unknown",
+    "bounds_mm": { "x": 20, "y": 20, "z": 20 },
+    "volume_mm3": 0,
+    "vertex_count": 8,
+    "triangle_count": 12,
+    "component_count": 2,
+    "watertight": false,
+    "manifold": true,
+    "reasons": ["unknown_unit", "open_shell", "multi_shell"]
+  },
+  "rejected": {
+    "schema_version": 1,
+    "job_id": "6f1a1c0e-5c3b-4b8f-9a6f-2f6a1b0c9d8e",
+    "asset_id": "qasset_01M8SZEM0000000000000000",
+    "spec_revision": 1,
+    "input_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+    "parser_version": "1.0.0",
+    "result": "rejected",
+    "reason": "E_MAGIC"
+  }
+}

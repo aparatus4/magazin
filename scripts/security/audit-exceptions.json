@@ -1,0 +1,12 @@
+{
+  "$comment": "Approved production-audit exceptions. Each entry needs a reason and an expiry date; expired entries fail the gate in scripts/security/audit-gate.mjs. Record the decision in PLAN.md §11 before adding one.",
+  "advisories": [
+    {
+      "id": "GHSA-67mh-4wv8-2f99",
+      "module": "esbuild",
+      "severity": "moderate",
+      "reason": "Reached only via @payloadcms/db-postgres -> drizzle-kit -> @esbuild-kit/esm-loader -> @esbuild-kit/core-utils (deprecated CLI config loader). The advisory requires esbuild's HTTP dev server, which this path never starts. See PLAN.md D-15c.",
+      "expires": "2027-05-31"
+    }
+  ]
+}

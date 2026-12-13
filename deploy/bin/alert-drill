@@ -1,0 +1,315 @@
+#!/usr/bin/env bash
+# alert-drill — exercise the alert paths one fault at a time.
+#
+#   deploy/bin/alert-drill storefront          stop it, run doctor, restore, verify
+#   deploy/bin/alert-drill medusa              same, and feed the catalogue check an empty page
+#   deploy/bin/alert-drill clamd               stop the scanner (rc 2 and one mail)
+#   deploy/bin/alert-drill clamd-signatures    fake a 72 h-old signature mtime, restore it
+#   deploy/bin/alert-drill backup              run the doctor against a stale dump (copied tree)
+#   deploy/bin/alert-drill flood               send 50 identical alerts; exactly 1 is delivered
+#
+# Why this exists: `forma doctor` is the only thing on this box that turns a fault
+# into an email, and until the drill on 2026-12-13 only its transport had ever been
+# seen. Each container subcommand keeps the outage to seconds, prints when the
+# fault started and when the alert reached the mail provider, restores the
+# service before it exits, and ASSERTS the outcome — an unexpected doctor exit
+# code, a missing mail, or a mail that should not exist exits 1. The doctor runs
+# twice, once into the fault and once after it, so "is it green again" is answered
+# by the same command.
+#
+# `medusa` also serves a page with no product links from inside the storefront
+# container (node, gone by itself in two minutes) and points the doctor at it.
+# That is the exact wget|grep pipeline that killed the doctor with rc 1 and no
+# mail when the shop had nothing to serve; the drill must see rc 2 and the mail.
+#
+# It never deletes production data: the backup drill copies `deploy/` to a scratch
+# directory and puts a 40 h-old file in that copy's `backups/`; the signature
+# drill changes one mtime inside the clamd container and puts the original back.
+# Every run gets a throwaway alert-state directory, so a drill is never suppressed
+# by the cooldown its own previous run recorded. No alert variable is printed.
+#
+# Exit: 0 the drill ran and the expected state was reached; 1 the expectation or
+# a restore failed.
+
+set -uo pipefail
+
+DEPLOY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+REPO_DIR="$(cd "$DEPLOY_DIR/.." && pwd)"
+ENV_FILE="${FORMA_ENV_FILE:-$DEPLOY_DIR/.env}"
+COMPOSE=(docker compose --project-name forma-app --env-file "$ENV_FILE" -f "$DEPLOY_DIR/docker-compose.yml")
+DOCTOR="$DEPLOY_DIR/bin/forma"
+ALERT_STATE=""
+
+ts() { date -u +%FT%T.%3NZ; }
+say() { printf '%s\n' "$*"; }
+
+need_box() {
+  [[ -f "$ENV_FILE" ]] || { say "no $ENV_FILE — run this on the app box" >&2; exit 1; }
+  # The mail-provider query below needs RESEND_API_KEY and ALERT_EMAIL, and the
+  # service names need SITE_HOST — the same source `forma` itself does.
+  # shellcheck disable=SC1090
+  set -a; . "$ENV_FILE"; set +a
+  command -v docker >/dev/null || { say "docker is not installed" >&2; exit 1; }
+  docker info >/dev/null 2>&1 || { say "cannot talk to the Docker daemon" >&2; exit 1; }
+  # A drill must observe the send. notify.sh remembers the last alert per fault
+  # for six hours, so drilling the same fault twice in one session would suppress
+  # the second mail and look like a regression. Give each run its own state.
+  ALERT_STATE="$(mktemp -d "$HOME/alert-drill-state.XXXXXX")"
+  export FORMA_ALERT_STATE_DIR="$ALERT_STATE"
+  case "$ALERT_STATE" in
+    "$HOME"/alert-drill-state.*) trap 'rm -rf "$ALERT_STATE" 2>/dev/null || true' EXIT ;;
+    *) trap 'rmdir "$ALERT_STATE" 2>/dev/null || true' EXIT ;;
+  esac
+}
+
+# The alert's own timestamp, straight from the mail provider. Filtered to ALERT_EMAIL
+# so a probe address cannot be mistaken for the alert; the address itself is not printed.
+mail_since() {
+  local since_epoch="$1" tmp
+  [[ -n "${RESEND_API_KEY:-}" && -n "${ALERT_EMAIL:-}" ]] || { say "  MAIL| (no Resend key; check the mailbox by hand)"; return 0; }
+  tmp="$(mktemp)"
+  if curl -sS -m 20 -H "authorization: Bearer $RESEND_API_KEY" \
+      "https://api.resend.com/emails?limit=10" -o "$tmp" 2>/dev/null; then
+    python3 - "$since_epoch" "$ALERT_EMAIL" "$tmp" <<'PY'
+import json, sys, datetime
+since, addr, path = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+try:
+    data = json.load(open(path)).get("data", [])
+except Exception as exc:                      # a provider error must not hide the drill
+    print(f"  MAIL| could not read the listing ({exc})")
+    raise SystemExit(0)
+found = False
+for m in data:
+    if addr not in m.get("to", []):
+        continue
+    at = int(datetime.datetime.fromisoformat(m["created_at"]).timestamp())
+    if at >= since:
+        found = True
+        print(f"  MAIL| {m['created_at']} {m['last_event']} subject={m['subject']!r}")
+if not found:
+    print("  MAIL| (none)")
+PY
+  else
+    say "  MAIL| listing request failed"
+  fi
+  rm -f "$tmp"
+}
+
+# How many alert mails arrived since an epoch, from the listing mail_since prints.
+# Anything that is not a provider receipt counts as zero: the assertion must not
+# pass on "" or on "(none)".
+mail_count() {
+  printf '%s\n' "$1" | grep -c '^  MAIL| [0-9]' || true
+}
+
+wait_healthy() {
+  local name="$1" st="" i
+  for i in $(seq 1 40); do
+    st="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$name" 2>/dev/null || echo missing)"
+    [[ "$st" == "healthy" ]] && break
+    sleep 3
+  done
+  printf '%s' "$st"
+}
+
+# A shop page with no product links, served from inside the storefront container
+# so the catalogue check runs its real wget|grep pipeline against a real HTTP
+# response. The server exits by itself after two minutes; nothing is left behind.
+empty_shop_start() {
+  local cname="forma-app-storefront-1" i
+  docker exec -d "$cname" node -e '
+const http = require("http");
+http.createServer((_q, s) => {
+  s.writeHead(200, {"content-type": "text/html"});
+  s.end("<html><body>alert-drill: no products</body></html>");
+}).listen(3999, "127.0.0.1");
+setTimeout(() => process.exit(0), 120000);
+' || return 1
+  for i in $(seq 1 20); do
+    docker exec "$cname" wget -qO- http://127.0.0.1:3999/ >/dev/null 2>&1 && return 0
+    sleep 0.3
+  done
+  return 1
+}
+
+# drill_container <service> <expected doctor rc> <expected mails: 1|0>
+drill_container() {
+  local svc="$1" want_rc="$2" want_mail="$3" empty_shop="${4:-no}"
+  local cname="forma-app-$svc-1" t0 t0e rc st mailout mails ok=1 shop_url=""
+  t0="$(ts)"; t0e="$(date +%s)"
+  say "fault=$svc start=$t0"
+  if [[ "$empty_shop" == "empty" ]]; then
+    empty_shop_start || { say "FAIL: could not serve an empty shop page from forma-app-storefront-1" >&2; exit 1; }
+    shop_url="http://127.0.0.1:3999/ro/shop"
+    say "empty_catalogue=on (no product links, served inside forma-app-storefront-1 on :3999)"
+  fi
+  "${COMPOSE[@]}" stop "$svc" </dev/null >/dev/null 2>&1
+  say "stopped=$(ts) public_health=$(curl -s -o /dev/null -w '%{http_code}' -m 10 "https://${SITE_HOST:-www.3dprintstudio.ro}/api/health" || true)"
+  # Defect 4: `compose exec` on a stopped service answers from a *running one-off*
+  # that carries the service's labels (forma-probe-0b8267d, 2026-12-13). Print
+  # what the old path would have said; the doctor's own output must show it
+  # refused to use it (asserted below).
+  local probe=""
+  probe="$(docker ps --filter "label=com.docker.compose.service=$svc" \
+             --filter 'label=com.docker.compose.oneoff=True' --format '{{.Names}}' 2>/dev/null | head -1)"
+  if [[ -n "$probe" ]]; then
+    say "one_off_present=$probe old_compose_exec_would_answer=$(docker compose --project-name forma-app --env-file "$ENV_FILE" -f "$DEPLOY_DIR/docker-compose.yml" exec -T "$svc" hostname 2>/dev/null || true)"
+  fi
+  sleep 4
+  say "doctor_start=$(ts)"
+  FORMA_SHOP_URL="$shop_url" "$DOCTOR" doctor </dev/null >/tmp/alert-drill-doctor.txt 2>&1; rc=$?
+  say "doctor_end=$(ts) rc=$rc"
+  sed 's/^/  DOCTOR| /' /tmp/alert-drill-doctor.txt | sed 's/\x1b\[[0-9;]*m//g' | grep -E 'DOCTOR\| (!|✗|    [a-z])' || true
+  mailout="$(mail_since "$t0e")"
+  printf '%s\n' "$mailout"
+  mails="$(mail_count "$mailout")"
+  say "restore_start=$(ts)"
+  "${COMPOSE[@]}" start "$svc" </dev/null >/dev/null 2>&1
+  st="$(wait_healthy "$cname")"
+  say "restored=$(ts) state=$st"
+  "$DOCTOR" doctor </dev/null >/tmp/alert-drill-after.txt 2>&1
+  say "doctor_after_rc=$? $(tail -1 /tmp/alert-drill-after.txt | sed 's/\x1b\[[0-9;]*m//g')"
+  say "expect=rc $want_rc, $want_mail mail(s)"
+  (( rc == want_rc )) || { say "FAIL: doctor rc=$rc, wanted $want_rc" >&2; ok=0; }
+  if [[ "$want_mail" == "1" ]]; then
+    (( mails == 1 )) || { say "FAIL: $mails alert mail(s), wanted exactly 1" >&2; ok=0; }
+  else
+    (( mails == 0 )) || { say "FAIL: $mails unexpected alert mail(s), wanted none" >&2; ok=0; }
+  fi
+  if [[ "$empty_shop" == "empty" ]]; then
+    # The defect was dying silently at ▸ shop catalogue. The verdict line proves
+    # the doctor reached the end of its checks with a page it could not count.
+    grep -q 'doctor found' /tmp/alert-drill-doctor.txt \
+      || { say "FAIL: the doctor died mid-check (no 'doctor found' line)" >&2; ok=0; }
+  fi
+  if [[ "$svc" == "storefront" ]]; then
+    # Defect 4's acceptance: with the storefront stopped, the exec-based checks
+    # must report that they cannot run, never answer from a one-off.
+    grep -q 'skipped: the storefront container is not running' /tmp/alert-drill-doctor.txt \
+      || { say "FAIL: the doctor did not skip the stopped storefront's checks" >&2; ok=0; }
+    if grep -q 'storefront env gate passes' /tmp/alert-drill-doctor.txt; then
+      say "FAIL: the env gate answered while the storefront was stopped (a one-off answered it)" >&2; ok=0
+    fi
+    if grep -q 'product links' /tmp/alert-drill-doctor.txt; then
+      say "FAIL: the catalogue check answered while the storefront was stopped (a one-off answered it)" >&2; ok=0
+    fi
+  fi
+  [[ "$st" == "healthy" ]] || { say "FAIL: $cname did not come back healthy (state=$st)" >&2; ok=0; }
+  (( ok )) || exit 1
+  say "PASS"
+}
+
+drill_clamd_signatures() {
+  local orig faked rc mailout mails ok=1 t0e
+  orig="$(docker exec forma-app-clamd-1 stat -c %Y /var/lib/clamav/daily.cld)" || {
+    say "cannot read the signature mtime (is clamd running?)" >&2; exit 1; }
+  faked="$(date -u -d '72 hours ago' +%Y%m%d%H%M.%S)"
+  docker exec -u 0 forma-app-clamd-1 touch -t "$faked" /var/lib/clamav/daily.cld || exit 1
+  say "fault=clamd-signatures faked_mtime=$faked (container UTC)"
+  # The window starts at this doctor's own start: a fixed "last 30 s" also caught
+  # the previous drill's mail when two drills ran a few seconds apart.
+  t0e="$(date +%s)"
+  "$DOCTOR" doctor </dev/null >/tmp/alert-drill-sig.txt 2>&1; rc=$?
+  say "doctor_rc=$rc"
+  sed 's/^/  DOCTOR| /' /tmp/alert-drill-sig.txt | sed 's/\x1b\[[0-9;]*m//g' | grep -E 'DOCTOR\| (!|✗)' || true
+  mailout="$(mail_since "$t0e")"
+  printf '%s\n' "$mailout"
+  mails="$(mail_count "$mailout")"
+  # put the original mtime back, content untouched
+  docker exec -u 0 forma-app-clamd-1 touch -t "$(date -u -d "@$orig" +%Y%m%d%H%M.%S)" /var/lib/clamav/daily.cld
+  say "restored_mtime=$(docker exec forma-app-clamd-1 stat -c %y /var/lib/clamav/daily.cld)"
+  say "expect=rc 2, 1 mail"
+  (( rc == 2 )) || { say "FAIL: doctor rc=$rc, wanted 2" >&2; ok=0; }
+  (( mails == 1 )) || { say "FAIL: $mails alert mail(s), wanted exactly 1" >&2; ok=0; }
+  (( ok )) || exit 1
+  say "PASS"
+}
+
+drill_backup() {
+  local d rc real mailout mails ok=1 t0e
+  d="$(mktemp -d "$HOME/alert-drill.XXXXXX")"
+  mkdir -p "$d/backups"
+  rsync -a --exclude '.env' --exclude 'backups/' --exclude '.alert-state/' --exclude '*.key' "$DEPLOY_DIR/" "$d/"
+  : > "$d/backups/forma-20000101T000000Z.dump"
+  touch -d '40 hours ago' "$d/backups/forma-20000101T000000Z.dump"
+  real="$(ls -t "$DEPLOY_DIR"/backups/forma-*.dump 2>/dev/null | head -1)"
+  say "fault=backup-overdue fake_dump=$d/backups/forma-20000101T000000Z.dump"
+  say "real_newest_before=${real:-none} mtime=$(stat -c %y "${real:-/dev/null}" 2>/dev/null || echo none)"
+  t0e="$(date +%s)"
+  FORMA_ENV_FILE="$ENV_FILE" "$d/bin/forma" doctor </dev/null >"$d/doctor.out" 2>&1; rc=$?
+  say "doctor_rc=$rc"
+  sed 's/^/  DOCTOR| /' "$d/doctor.out" | sed 's/\x1b\[[0-9;]*m//g' | grep -E 'DOCTOR\| (!|✗)' || true
+  mailout="$(mail_since "$t0e")"
+  printf '%s\n' "$mailout"
+  mails="$(mail_count "$mailout")"
+  say "real_newest_after=${real:-none} mtime=$(stat -c %y "${real:-/dev/null}" 2>/dev/null || echo none)"
+  say "expect=rc 2, 1 mail"
+  (( rc == 2 )) || { say "FAIL: doctor rc=$rc, wanted 2" >&2; ok=0; }
+  (( mails == 1 )) || { say "FAIL: $mails alert mail(s), wanted exactly 1" >&2; ok=0; }
+  case "$d" in "$HOME"/alert-drill.*) rm -rf "$d" ;; esac
+  (( ok )) || exit 1
+  say "PASS"
+}
+
+drill_flood() {
+  local count_log="$HOME/alert-drill-flood.log" err="$HOME/alert-drill-flood.err"
+  local env="$HOME/alert-drill-flood.env" state srv i t0 t1 delivered suppressed ok=1
+  state="$(mktemp -d "$HOME/alert-drill-state.XXXXXX")"
+  : > "$count_log"; : > "$err"
+  cat > "$env" <<EOF
+ALERT_WEBHOOK_URL=http://127.0.0.1:8799/hook
+ALERT_NAME=alert-drill
+FORMA_ALERT_STATE_DIR=$state
+EOF
+  python3 -c '
+import http.server, sys
+LOG = sys.argv[1]
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        n = int(self.headers.get("content-length", 0))
+        body = self.rfile.read(n).decode("utf-8", "replace")
+        open(LOG, "a").write(body + "\n")
+        self.send_response(200); self.end_headers(); self.wfile.write(b"{}")
+    def log_message(self, *a):
+        pass
+http.server.HTTPServer(("127.0.0.1", 8799), H).serve_forever()
+' "$count_log" >/dev/null 2>&1 &
+  srv=$!
+  sleep 0.7
+  t0=$(date +%s%3N)
+  for i in $(seq 1 50); do
+    FORMA_ENV_FILE="$env" "$DEPLOY_DIR/bin/notify.sh" "doctor: 1 problem(s) on $(hostname -s): disk 87%" >/dev/null 2>>"$err" || true
+  done
+  t1=$(date +%s%3N)
+  delivered="$(wc -l < "$count_log")"
+  suppressed="$(grep -c '^notify: suppressed' "$err" || true)"
+  say "fault=flood calls=50 same_body=1"
+  say "delivered=$delivered suppressed=$suppressed elapsed_ms=$((t1 - t0))"
+  say "stderr_first=$(sed -n '1p' "$err")"
+  say "expect=1 delivered, 49 suppressed"
+  (( delivered == 1 )) || { say "FAIL: $delivered deliveries, wanted 1" >&2; ok=0; }
+  (( suppressed == 49 )) || { say "FAIL: $suppressed suppressions, wanted 49" >&2; ok=0; }
+  # The key strips digits, so a changed percentage is the same fault and stays
+  # quiet; a different fault must still get through.
+  FORMA_ENV_FILE="$env" "$DEPLOY_DIR/bin/notify.sh" "doctor: 1 problem(s) on $(hostname -s): disk 91%" >/dev/null 2>>"$err" || true
+  say "after_disk_91pct_delivered=$(wc -l < "$count_log") expected=1"
+  (( $(wc -l < "$count_log") == 1 )) || { say "FAIL: a different percentage was delivered as a new fault" >&2; ok=0; }
+  FORMA_ENV_FILE="$env" "$DEPLOY_DIR/bin/notify.sh" "doctor: 1 problem(s) on $(hostname -s): clamd down" >/dev/null 2>>"$err" || true
+  say "after_other_fault_delivered=$(wc -l < "$count_log") expected=2"
+  (( $(wc -l < "$count_log") == 2 )) || { say "FAIL: a different fault was suppressed" >&2; ok=0; }
+  kill "$srv" 2>/dev/null; wait "$srv" 2>/dev/null
+  rm -f "$env"; rm -rf "$state" 2>/dev/null || true
+  (( ok )) || exit 1
+  say "PASS"
+}
+
+need_box
+case "${1:-}" in
+  storefront)       drill_container storefront 2 1 ;;
+  medusa)           drill_container medusa 2 1 empty ;;
+  clamd)            drill_container clamd 2 1 ;;
+  clamd-signatures) drill_clamd_signatures ;;
+  backup)           drill_backup ;;
+  flood)            drill_flood ;;
+  *) awk 'NR>1 && /^#/ {sub(/^# ?/,""); print; next} NR>1 {exit}' "${BASH_SOURCE[0]}"; exit 2 ;;
+esac
