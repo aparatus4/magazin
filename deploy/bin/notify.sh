@@ -77,30 +77,40 @@ sent() {
   printf '%s\n' "$now" >"$stamp" 2>/dev/null || true
 }
 
+# Both sinks, deliberately. A webhook reaching Discord and an email reaching the
+# owner's phone answer different questions ("did the team see it" vs "did I"), and
+# the old either/or meant adding the webhook silently stopped the email. `sent`
+# is idempotent: the cooldown stamp is written once either way, and a transport
+# that fails is reported without preventing the other from trying.
+delivered=0
+
 if [[ -n "${ALERT_WEBHOOK_URL:-}" ]]; then
   body="$(printf '{"text":"%s","source":"%s","host":"%s"}' "$(escape "$text")" "$(escape "$alert_name")" "$(escape "$host")")"
-  if ! curl -fsS -m 10 -H 'content-type: application/json' --data "$body" "$ALERT_WEBHOOK_URL" >/dev/null; then
+  if curl -fsS -m 10 -H 'content-type: application/json' --data "$body" "$ALERT_WEBHOOK_URL" >/dev/null; then
+    delivered=1
+  else
     printf 'notify: webhook did not accept the alert\n' >&2
-    exit 1
   fi
-  sent
-  exit 0
 fi
 
 if [[ -n "${ALERT_EMAIL:-}" && -n "${RESEND_API_KEY:-}" && -n "${RESEND_FROM:-}" ]]; then
   body="$(printf '{"from":"%s","to":["%s"],"subject":"%s %s: %s","text":"%s"}' \
     "$(escape "$RESEND_FROM")" "$(escape "$ALERT_EMAIL")" "$(escape "$alert_name")" \
     "$(escape "$host")" "$(escape "${text:0:80}")" "$(escape "$text")")"
-  if ! curl -fsS -m 15 \
+  if curl -fsS -m 15 \
     -H "authorization: Bearer $RESEND_API_KEY" \
     -H 'content-type: application/json' \
     --data "$body" https://api.resend.com/emails >/dev/null; then
+    delivered=1
+  else
     printf 'notify: the mail provider did not accept the alert\n' >&2
-    exit 1
   fi
+fi
+
+if (( delivered )); then
   sent
   exit 0
 fi
 
-printf 'notify: ALERT_EMAIL is set but RESEND_API_KEY/RESEND_FROM are not, so nothing was sent\n' >&2
+printf 'notify: no transport accepted the alert (webhook and email both unset or failing)\n' >&2
 exit 1
