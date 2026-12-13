@@ -609,7 +609,7 @@ cmd_doctor() {
       fi
     else
       warn "the runner answered without a disk report — the sandbox filesystem is unwatched"
-      fail "sandbox runner does not report its disk — reinstall it: sudo deploy/parser-runner/install.sh <release>"
+      fail "sandbox runner does not report its disk — reinstall it: deploy/parser-runner/install.sh (see that README's three steps)"
     fi
   fi
 
