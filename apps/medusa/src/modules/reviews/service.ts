@@ -546,6 +546,7 @@ class ReviewsModuleService extends MedusaService({
 
     const now = new Date()
     const manager = context.transactionManager as EntityManager
+    // @transition: status CAS
     const affected: number = await manager.nativeUpdate(
       "review",
       { id: input.id, status: "pending" },

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Admin route-guard coverage (PLAN.md §8.7.4 V4 "admin routes role-checked",
- * §8.7.5 route-authentication sweep, §8.7.3 G).
+ * Route-guard coverage (PLAN.md §8.7.4 V4 "admin routes role-checked",
+ * §8.7.5 route-authentication sweep, §8.7.3 G, §8.7.2 I2/I12).
  *
  * Medusa does not authenticate a custom route for you: a file under
  * `src/api/admin/**` reaches its handler unless `src/api/middlewares.ts` puts a
@@ -11,24 +11,32 @@
  * remembered to add a matcher for it. Nothing about the route file itself makes
  * its absence visible.
  *
- * This gate derives every URL from the route files on disk and requires, for
- * each one:
- *   1. a matcher from an entry that carries `authenticate("user")`;
- *   2. the same entry carries `adminOriginGuard` (the CSRF shape);
- *   3. for a route that exports a write method (POST/PUT/PATCH/DELETE), a
- *      matcher from a `requireRole(...)` entry covering it.
+ * This gate derives every URL from the route files on disk and holds three
+ * families to the rule each one actually has:
+ *
+ *   admin/custom — an authenticated matcher with `adminOriginGuard` (the CSRF
+ *     shape), and a `requireRole(...)` matcher for every write method;
+ *   store/custom — every method covered by *some* matcher (an unmatched route
+ *     has no rate limit either), and every write method covered by an
+ *     authenticating one. Anonymous reads are legal here by design — the
+ *     consented gallery, the published review summaries — so the rule is about
+ *     writes and coverage, not about authentication on every path;
+ *   internal — the route calls its own signed-request verifier and claims a
+ *     replay nonce. These are the worker's endpoints: they carry no session, and
+ *     a forged result is the highest-consequence request in the app (I8).
  *
  * The matching is done on the matcher RegExp literals themselves (and the named
  * constants they are assigned to), so a family matcher that grows a prefix —
  * `^\/admin\/custom\/quotes(?:\/.*)?$` — is credited for a new nested route,
  * which is the behaviour the middleware really has.
  *
- * Exit codes: 0 every admin/custom route is guarded, 1 an unguarded route, 2 the
- * tree could not be read.
+ * Exit codes: 0 every custom route is guarded, 1 an unguarded route, 2 the tree
+ * could not be read.
  *
  * Usage:
- *   node scripts/security/check-admin-route-guards.mjs
- *   node scripts/security/check-admin-route-guards.mjs --root <repo-root>
+ *   node scripts/security/check-route-guards.mjs
+ *   node scripts/security/check-route-guards.mjs --root <repo-root>
+ *   node scripts/security/check-route-guards.mjs --explain all
  */
 
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -254,18 +262,23 @@ function collectMatcherConstants(source) {
   const pattern = /(?:export\s+)?const\s+([A-Z][A-Z0-9_]*)\s*=\s*(?=\/)/g;
   for (const match of source.matchAll(pattern)) {
     const rest = source.slice(match.index + match[0].length);
-    const regex = parseRegexLiteral(rest);
-    if (regex) constants.set(match[1], regex);
+    // `rest` is the whole remainder of the file, not the value alone: a constant
+    // is followed by its own docstring, the next declaration and the routes
+    // array. Read the literal at its start and ignore what follows — passing
+    // `rest` to the strict field parser read the flags as `i\n\n/**…` and every
+    // constant resolved to null, which made this gate fail on correct code.
+    const parsed = readRegexLiteral(rest.trimStart());
+    if (parsed) constants.set(match[1], parsed.regex);
   }
   return constants;
 }
 
-/** A matcher value as written: a literal, or a name resolved from the constants.
+/** Scan one regex literal starting at `text[0]`. Returns the RegExp and the
+ *  index just past its flags; anything after that is the caller's to judge.
  *  The literal is scanned, not regex-matched: `[^/]` inside a character class is
  *  a legal unescaped slash that would end a naive parse. */
-function parseRegexLiteral(value) {
-  const text = value.trim();
-  if (!text.startsWith("/")) return null;
+function readRegexLiteral(text) {
+  if (text[0] !== "/") return null;
   let i = 1;
   let inClass = false;
   for (; i < text.length; i += 1) {
@@ -287,13 +300,24 @@ function parseRegexLiteral(value) {
   }
   if (i >= text.length) return null;
   const body = text.slice(1, i);
-  const flags = text.slice(i + 1).trim();
-  if (!/^[a-z]*$/.test(flags)) return null;
+  let end = i + 1;
+  while (end < text.length && /[a-z]/.test(text[end])) end += 1;
+  const flags = text.slice(i + 1, end);
   try {
-    return new RegExp(body, flags);
+    return { regex: new RegExp(body, flags), end };
   } catch {
     return null;
   }
+}
+
+/** A matcher value as written: a literal, or a name resolved from the constants.
+ *  A field value must be the literal and nothing else, so trailing text is a
+ *  refusal here even though `readRegexLiteral` tolerates it. */
+function parseRegexLiteral(value) {
+  const text = (value ?? "").trim();
+  const parsed = readRegexLiteral(text);
+  if (!parsed || parsed.end !== text.length) return null;
+  return parsed.regex;
 }
 
 function resolveMatcher(value, constants) {
@@ -324,6 +348,18 @@ const coversMethod = (entry, method) =>
   !entry.methods || entry.methods.includes(method) || entry.methods.includes("ALL");
 
 const HTTP_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
+
+/** Store routes that are deliberately public *and* deliberately matcher-free.
+ *  Exactly one shape qualifies: a bare probe that answers a status code and
+ *  reads nothing. Every other anonymous read in this family — the consented
+ *  gallery, the published review summaries — still sits behind a rate-limited
+ *  matcher, so it is covered by `allMatchers` like any other route.
+ *
+ *  Empty is the goal; an entry here is a debt someone chose to take, and the
+ *  gate refuses any entry that grows a write method. */
+const PUBLIC_STORE_ROUTE_PATHS = new Map([
+  ["/store/custom", "bare GET 200 probe: no data, no method other than GET"],
+]);
 
 function routePath(root, file) {
   const relativePath = fromRoot(root, file);
@@ -417,9 +453,28 @@ function main() {
     }
   }
 
+  // Every entry that carries a resolvable matcher, authenticated or not: the
+  // store family needs this to tell "public by design" from "unmatched", and an
+  // unmatched route has no rate limit either.
+  const allMatchers = [];
+  for (const chunk of entries) {
+    const matcher = fieldOf(chunk, "matcher");
+    const regex = matcher ? resolveMatcher(matcher, constants) : null;
+    if (!regex) continue;
+    allMatchers.push({
+      regex,
+      methods: methodsOf(chunk),
+      authenticated: chunk.includes("authenticate("),
+      text: chunk.replace(/\s+/g, " ").slice(0, 80),
+    });
+  }
+
+  const isRouteFile = (file) =>
+    file.endsWith("/route.ts") || file.endsWith("\\route.ts");
+
   const routeFiles = walk(
     join(root, "apps/medusa/src/api/admin/custom"),
-    (file) => file.endsWith("/route.ts") || file.endsWith("\\route.ts"),
+    isRouteFile,
   );
 
   if (routeFiles.length === 0) {
@@ -447,6 +502,10 @@ function main() {
       if (!dumpAll && !entry.regex.test(explain)) continue;
       console.log(`  auth: ${entry.regex} origin=${entry.hasOriginGuard} role=${entry.hasRole}`);
     }
+    for (const entry of allMatchers) {
+      if (!dumpAll && !entry.regex.test(explain)) continue;
+      console.log(`  any:  ${entry.regex} auth=${entry.authenticated} methods=${entry.methods}`);
+    }
     for (const entry of roleMatchers) {
       if (!dumpAll && !entry.regex.test(explain)) continue;
       console.log(`  role: ${entry.regex} methods=${entry.methods} (${entry.source})`);
@@ -455,12 +514,19 @@ function main() {
   }
 
   const problems = [];
-  let checked = 0;
+  const counts = { admin: 0, store: 0, internal: 0 };
+
   for (const file of routeFiles.sort()) {
     const path = routePath(root, file);
     const methods = exportedMethods(readFileSync(file, "utf8"));
+    counts.admin += 1;
+    if (methods.size === 0) {
+      problems.push(
+        `${fromRoot(root, file)}: ${path} exports no HTTP method this gate recognises — the route would be certified unguarded by omission (export function GET / export const GET are the forms it reads)`,
+      );
+      continue;
+    }
     const auth = authMatchers.filter((entry) => entry.regex.test(path));
-    checked += 1;
     if (auth.length === 0) {
       problems.push(
         `${fromRoot(root, file)}: ${path} matches no matcher that authenticates a user — a custom admin route is unauthenticated by default`,
@@ -485,17 +551,93 @@ function main() {
     }
   }
 
+  // Store family: public reads are legal here (the consented gallery, the
+  // published review summaries), so the rule is coverage for every method and
+  // authentication for every write. A route nobody matched has no rate limit
+  // either, which is why coverage is checked even where auth is not required.
+  const storeFiles = walk(
+    join(root, "apps/medusa/src/api/store/custom"),
+    isRouteFile,
+  );
+  if (storeFiles.length === 0) {
+    problems.push(
+      "no store/custom route files found — the gate would certify nothing",
+    );
+  }
+  for (const file of storeFiles.sort()) {
+    const path = routePath(root, file);
+    const methods = exportedMethods(readFileSync(file, "utf8"));
+    counts.store += 1;
+    if (methods.size === 0) {
+      problems.push(
+        `${fromRoot(root, file)}: ${path} exports no HTTP method this gate recognises — the route would be certified unguarded by omission (export function GET / export const GET are the forms it reads)`,
+      );
+      continue;
+    }
+    if (PUBLIC_STORE_ROUTE_PATHS.has(path)) {
+      const extra = [...methods].filter((method) => method !== "GET");
+      if (extra.length > 0) {
+        problems.push(
+          `${fromRoot(root, file)}: ${path} is declared public but exports ${extra.join(", ")}`,
+        );
+      }
+      continue;
+    }
+    for (const method of methods) {
+      const covering = allMatchers.filter(
+        (entry) => entry.regex.test(path) && coversMethod(entry, method),
+      );
+      if (covering.length === 0) {
+        problems.push(
+          `${fromRoot(root, file)}: ${method} ${path} matches no middleware entry — an unmatched custom store route has no guard and no rate limit`,
+        );
+      } else if (method !== "GET" && !covering.some((entry) => entry.authenticated)) {
+        problems.push(
+          `${fromRoot(root, file)}: ${method} ${path} is covered only by unauthenticated middleware — a custom store write must require a customer`,
+        );
+      }
+    }
+  }
+
+  // Internal family: no session, so the signed request *is* the authentication
+  // (§8.7.4 I8 — a forged worker result is the highest-consequence request here).
+  const internalFiles = walk(
+    join(root, "apps/medusa/src/api/internal"),
+    isRouteFile,
+  );
+  for (const file of internalFiles.sort()) {
+    const internalSource = readFileSync(file, "utf8");
+    const path = routePath(root, file);
+    counts.internal += 1;
+    if (!/verify[A-Za-z]*Signature\s*\(/.test(internalSource)) {
+      problems.push(
+        `${fromRoot(root, file)}: ${path} never calls a signed-request verifier — an internal route carries no session, so the signature is its only authentication`,
+      );
+    }
+    if (!/claimReplayNonce\s*\(/.test(internalSource)) {
+      problems.push(
+        `${fromRoot(root, file)}: ${path} never claims a replay nonce — a captured signed body would replay`,
+      );
+    }
+  }
+
   if (problems.length > 0) {
     for (const problem of problems) console.error(`FAIL ${problem}`);
-    console.error(`\n${problems.length} unguarded admin route(s).`);
+    console.error(`\n${problems.length} unguarded route problem(s).`);
     console.error(
-      "Add a family matcher (authenticate + adminOriginGuard) and one requireRole entry per action in apps/medusa/src/api/middlewares.ts.",
+      "Admin: one family matcher (authenticate + adminOriginGuard) and one requireRole entry per action in apps/medusa/src/api/middlewares.ts. Store writes: authenticate(\"customer\"). Internal: the shared signed verifier plus claimReplayNonce.",
     );
     process.exit(1);
   }
 
   console.log(
-    `ok   every admin/custom route is authenticated, origin-guarded and role-gated for writes (${checked} routes)`,
+    `ok   admin/custom: authenticated, origin-guarded and role-gated for writes (${counts.admin} routes)`,
+  );
+  console.log(
+    `ok   store/custom: every method matched, every write authenticated (${counts.store} routes)`,
+  );
+  console.log(
+    `ok   internal: signature verified and replay nonce claimed (${counts.internal} routes)`,
   );
 }
 

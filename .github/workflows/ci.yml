@@ -51,6 +51,14 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # §8.7.5: CI must fail on the security invariants and on migration drift.
+      # One command surface over three source-reading checks (no database, no
+      # server, no network): the §8.7.2 invariants, the route-guard coverage of
+      # every custom route family, and each custom module's model/snapshot/
+      # migration/index agreement. `pnpm security:invariants` is the same gate.
+      - name: Security invariants and migration drift
+        run: pnpm security:invariants
+
       # Fails on critical/high production advisories unless the advisory is
       # listed with a reason and expiry in scripts/security/audit-exceptions.json.
       # Moderate and low findings are reported, not blocking.
@@ -125,6 +133,7 @@ jobs:
           fi
           exit "$status"
 
-      # TODO(Phase 0/8.7.5): add scripts/security/check-invariants.sh and
-      # migration drift checks once those scripts exist. The hostile-fixture
-      # suite is above.
+      # The hostile-fixture suite is above. The invariants and migration-drift
+      # gate runs earlier ("Security invariants and migration drift"), before the
+      # build, because it reads source only and a red guard there is cheaper to
+      # act on than a red build.

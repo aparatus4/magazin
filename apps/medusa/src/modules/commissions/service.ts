@@ -1391,6 +1391,7 @@ class CommissionsModuleService extends MedusaService({
     const nextVersion = input.expected_aggregate_version + 1
 
     const manager = context.transactionManager as EntityManager
+    // @transition: status CAS
     const affected: number = await manager.nativeUpdate(
       "commission",
       {
@@ -1666,6 +1667,7 @@ class CommissionsModuleService extends MedusaService({
     if (charge.currency_code !== input.currency_code) conflict("CURRENCY_MISMATCH")
 
     const manager = context.transactionManager as EntityManager
+    // @transition: status CAS
     const affected: number = await manager.nativeUpdate(
       "commission_charge",
       {
@@ -1804,6 +1806,7 @@ class CommissionsModuleService extends MedusaService({
     }
 
     const manager = context.transactionManager as EntityManager
+    // @transition: status CAS
     const affected: number = await manager.nativeUpdate(
       "commission_charge",
       { id: charge.id, status: charge.status },
@@ -1904,6 +1907,7 @@ class CommissionsModuleService extends MedusaService({
     }
 
     const manager = context.transactionManager as EntityManager
+    // @transition: status CAS
     const affected: number = await manager.nativeUpdate(
       "commission_charge",
       { id: charge.id, status: charge.status },
@@ -1992,6 +1996,7 @@ class CommissionsModuleService extends MedusaService({
     // A nested `$in` operator is not supportable here: `nativeUpdate` goes
     // through MikroORM's ObjectCriteriaNode, which dereferences entity
     // metadata for an operator object and throws on a raw table name.
+    // @transition: status CAS
     const affected: number = await manager.nativeUpdate(
       "commission_charge",
       { id: charge.id, status: charge.status },
@@ -2158,6 +2163,7 @@ class CommissionsModuleService extends MedusaService({
     if (charge.status !== "mismatch") conflict("NOT_MISMATCH")
 
     const manager = context.transactionManager as EntityManager
+    // @transition: status CAS
     const affected: number = await manager.nativeUpdate(
       "commission_charge",
       { id: charge.id, status: "mismatch" },

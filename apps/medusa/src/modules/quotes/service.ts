@@ -898,6 +898,7 @@ class QuotesModuleService extends MedusaService({
   ): Promise<QuoteEventRow> {
     const manager = context.transactionManager as EntityManager
     const nextVersion = input.expectedVersion + 1
+    // @transition: status CAS
     const affected: number = await manager.nativeUpdate(
       "quote",
       {
@@ -1720,6 +1721,7 @@ class QuotesModuleService extends MedusaService({
     const nextVersion = quote.aggregate_version + 1
 
     const manager = context.transactionManager as EntityManager
+    // @transition: status CAS
     const affected: number = await manager.nativeUpdate(
       "quote",
       {
@@ -1817,6 +1819,7 @@ class QuotesModuleService extends MedusaService({
     const nextVersion = quote.aggregate_version + 1
 
     const manager = context.transactionManager as EntityManager
+    // @transition: status CAS
     const affected: number = await manager.nativeUpdate(
       "quote",
       {
