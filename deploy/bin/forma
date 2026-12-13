@@ -842,7 +842,7 @@ main() {
     up) cmd_up "$@" ;;
     down) cmd_down "$@" ;;
     deploy) cmd_deploy "$@" ;;
-    cms) cmd_cms "${@:2}" ;;
+    cms) cmd_cms "$@" ;;
     status) cmd_status "$@" ;;
     logs) cmd_logs "$@" ;;
     psql) cmd_psql "$@" ;;
