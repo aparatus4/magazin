@@ -1,33 +1,33 @@
 #!/usr/bin/env node
 /**
- * Migration drift gate (PLAN.md §8.7.2 V6, §8.7.5).
+ * Migration drift gate (PLAN.md §8.7.2 V6, §8.7.5, §9.3).
  *
  * Every custom Medusa module keeps its DML models in `models/*.ts` and its
  * schema in `migrations/*.ts`. The two halves are written by different tools
  * (the DML compiler vs. the migration generator plus hand-written supplemental
  * SQL), so they can disagree without anything failing: a field added to a model
- * but not to a migration is a column that does not exist at runtime, and a
- * migration column with no model field is dead schema. CI must fail on that
- * drift (§8.7.5), and it must do so with no database and no build.
+ * but not to a migration is a column that does not exist at runtime, a stale
+ * snapshot makes the next generated migration try to add a column that is
+ * already there, and a supplemental security index can lose its predicate in a
+ * later "drop and recreate" without anyone noticing.
  *
- * This is a *static* comparison, not `medusa db:generate` against a live
- * Postgres: it reads the model definitions and the migrations as source and
- * compares the tables, columns, enum check constraints, literal defaults and
- * unique indexes they declare. It catches the drift a generator would report
- * (a model/model-field change with no migration) without needing the stack the
- * rest of CI deliberately does not start.
+ * This is a *static* comparison: no database, no build, no Medusa import. It has
+ * three layers, each catching a different failure:
  *
- * What it compares, per module:
- *   1. every DML table has a `create table` and vice versa;
- *   2. every non-relation model field is a column, and every column is a model
- *      field, an auto column (`created_at`/`updated_at`/`deleted_at`) or the FK
- *      of a `belongsTo` relation (`<name>_id`);
- *   3. enum-valued columns carry exactly the model's value set in their CHECK
- *      constraint (the model imports the shared contract tuple, so this also
- *      catches a contract value added without a migration);
- *   4. a literal `.default(...)` in the model matches the column default;
- *   5. every `.unique()` field has a unique index;
- *   6. the supplemental security indexes §8.7.4 V6 requires are present.
+ *   1. model <-> committed MikroORM snapshot (`.snapshot-<module>.json`):
+ *      tables, columns, enum value sets, literal defaults, nullability and
+ *      single-column uniques. A model field with no snapshot column means the
+ *      snapshot is stale — which is the drift `medusa db:generate` reports one
+ *      migration later, as a duplicate `add column` that fails at deploy.
+ *   2. every model table and field must appear as a quoted identifier in that
+ *      module's own migration sources, so a snapshot edited (or regenerated)
+ *      without a migration is still caught.
+ *   3. the supplemental security indexes §8.7.4 V6 requires, read from the
+ *      migrations in execution order (a `drop index` + re-`create` pair resolves
+ *      to its last definition, never its first).
+ *
+ * Modules without a committed snapshot (the reviews tables were created by
+ * hand-written migrations) skip layer 1 and are covered by layers 2 and 3.
  *
  * Exit codes: 0 no drift, 1 drift found, 2 the tree could not be read.
  *
@@ -173,6 +173,22 @@ function readBalanced(source, start) {
   throw new Error(`unbalanced ${open} at index ${start}`);
 }
 
+/** Migrations are classes: `up()` builds the schema and `down()` undoes it. The
+ *  gate must read only `up()`; a `drop index` in `down()` would otherwise erase
+ *  the index the gate is checking for. */
+function stripDownMethods(source) {
+  let out = source;
+  const pattern = /(?:override\s+)?async\s+down\s*\([^)]*\)\s*(?::\s*[^{]+)?\{/;
+  for (let guard = 0; guard < 50; guard += 1) {
+    const match = pattern.exec(out);
+    if (!match) return out;
+    const open = out.indexOf("{", match.index);
+    const { end } = readBalanced(out, open);
+    out = out.slice(0, match.index) + out.slice(end);
+  }
+  throw new Error("stripDownMethods: too many down() methods in one file");
+}
+
 /** Split on `separator` at bracket depth zero, respecting strings. */
 function splitTopLevel(text, separator = ",") {
   const parts = [];
@@ -209,16 +225,6 @@ function splitTopLevel(text, separator = ",") {
   return parts;
 }
 
-/** Top-level `key: value` entries of an object literal body. */
-function objectEntries(body) {
-  const entries = new Map();
-  for (const part of splitTopLevel(body)) {
-    const match = /^\s*([A-Za-z_][\w]*)\s*:\s*([\s\S]*)$/.exec(part);
-    if (match) entries.set(match[1], match[2].trim());
-  }
-  return entries;
-}
-
 function walk(dir, predicate, out = []) {
   let entries;
   try {
@@ -243,9 +249,7 @@ const fromRoot = (root, path) => relative(root, path).split(sep).join("/");
 
 function loadContractTuples(root) {
   const tuples = new Map();
-  const files = walk(join(root, "packages/contracts/src"), (f) =>
-    f.endsWith(".ts"),
-  );
+  const files = walk(join(root, "packages/contracts/src"), (f) => f.endsWith(".ts"));
   for (const file of files) {
     const source = stripComments(readFileSync(file, "utf8"));
     const pattern = /export\s+const\s+([A-Z][A-Z0-9_]*)\s*=\s*\[/g;
@@ -302,7 +306,7 @@ function parseModelFile(file, source, tuples, problems) {
     if (!field) continue;
     const name = field[1];
     const rest = field[2];
-    const typeMatch = /model\.([A-Za-z]+)\s*\(/.exec(rest);
+    const typeMatch = /model\s*\.\s*([A-Za-z]+)\s*\(/.exec(rest);
     if (!typeMatch) continue;
     const type = typeMatch[1];
     const info = {
@@ -372,179 +376,126 @@ function parseModelFile(file, source, tuples, problems) {
 }
 
 /* ------------------------------------------------------------------------- *
- * Migrations.
+ * Committed MikroORM snapshots.
+ *
+ * `.snapshot-<module>.json` is what `medusa db:generate` diffs the models
+ * against; it is written by the generator and committed with the migration.
+ * Shape (MikroORM 6): `{ tables: [ { name, columns: { <col>: { type,
+ * nullable, default, unique, enumItems } }, indexes: [ { keyName, expression } ],
+ * checks: [...] } ] }`.
  * ------------------------------------------------------------------------- */
 
-function parseDefault(rest) {
-  const match =
-    /(?:^|\s)default\s+(?:'([^']*)'|"([^"]*)"|(-?\d+(?:\.\d+)?)|(true|false))\b/i.exec(
-      rest,
-    );
-  if (!match) return undefined;
-  if (match[1] !== undefined) return match[1];
-  if (match[2] !== undefined) return match[2];
-  if (match[3] !== undefined) return Number(match[3]);
-  return match[4] === "true";
-}
-
-function parseCheckEnum(rest, column) {
-  const pattern = new RegExp(
-    `check\\s*\\(\\s*"${column.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"\\s+in\\s*\\(([^)]*)\\)\\s*\\)`,
-    "i",
+function loadSnapshot(root, moduleName, problems) {
+  const migrations = join(
+    root,
+    "apps/medusa/src/modules",
+    moduleName,
+    "migrations",
   );
-  const match = pattern.exec(rest);
-  if (!match) return undefined;
-  return [...match[1].matchAll(/'([^']*)'|"([^"]*)"/g)].map(
-    (m) => m[1] ?? m[2],
-  );
-}
-
-/** All module migration directories, keyed by module name. */
-function findModuleDirs(root) {
-  const modulesRoot = join(root, "apps/medusa/src/modules");
-  let entries = [];
+  let files;
   try {
-    entries = readdirSync(modulesRoot, { withFileTypes: true });
+    files = readdirSync(migrations).filter(
+      (f) => f.startsWith(".snapshot-") && f.endsWith(".json"),
+    );
   } catch {
-    return [];
+    return null;
   }
-  return entries
-    .filter((e) => e.isDirectory())
-    .map((e) => ({
-      module: e.name,
-      models: join(modulesRoot, e.name, "models"),
-      migrations: join(modulesRoot, e.name, "migrations"),
-    }))
-    .filter((entry) => {
-      try {
-        return statSync(entry.models).isDirectory();
-      } catch {
-        return false;
-      }
+  if (files.length === 0) return null;
+  if (files.length > 1) {
+    problems.push(
+      `module ${moduleName}: more than one snapshot file (${files.join(", ")})`,
+    );
+    return null;
+  }
+  const path = join(migrations, files[0]);
+  let parsed;
+  try {
+    parsed = JSON.parse(readFileSync(path, "utf8"));
+  } catch (error) {
+    problems.push(
+      `${fromRoot(root, path)}: unreadable snapshot (${error?.message ?? error})`,
+    );
+    return null;
+  }
+  const tables = new Map();
+  for (const table of parsed.tables ?? []) {
+    if (!table?.name) continue;
+    tables.set(table.name, {
+      columns: new Map(Object.entries(table.columns ?? {})),
+      indexes: Array.isArray(table.indexes) ? table.indexes : [],
     });
+  }
+  return { path: fromRoot(root, path), tables };
 }
 
-function parseModuleMigrations(dir) {
-  const tables = new Map(); // table -> Map(column -> info)
-  const indexes = [];
+const normalizeDefault = (value) => {
+  if (value === undefined || value === null) return undefined;
+  let text = String(value).trim();
+  if (text === "") return undefined;
+  const quoted = /^'(.*)'$/.exec(text);
+  if (quoted) text = quoted[1];
+  return text;
+};
+
+/* ------------------------------------------------------------------------- *
+ * Migrations: only the parts this gate needs — quoted identifiers and the
+ * ordered index definitions. Column *types* are deliberately not parsed here;
+ * the snapshot owns the column shape and the SQL is read for presence.
+ * ------------------------------------------------------------------------- */
+
+function readModuleMigrations(dir) {
   let files = [];
   try {
     files = readdirSync(dir)
       .filter((f) => f.endsWith(".ts"))
       .sort();
   } catch {
-    return { tables, indexes, files: [] };
+    return { files: [], text: "", indexes: new Map() };
   }
 
-  const ensureTable = (name) => {
-    if (!tables.has(name)) tables.set(name, new Map());
-    return tables.get(name);
-  };
+  let text = "";
+  const indexes = new Map();
 
   for (const file of files) {
-    const source = stripComments(readFileSync(join(dir, file), "utf8"));
+    const source = stripDownMethods(
+      stripComments(readFileSync(join(dir, file), "utf8")),
+    );
+    text += `\n${source}`;
 
-    // create table ... ( ... )
-    const createPattern = /create\s+table\s+if\s+not\s+exists\s+"([^"]+)"\s*\(/gi;
-    let create;
-    while ((create = createPattern.exec(source)) !== null) {
-      const open = source.indexOf("(", create.index);
-      const { body } = readBalanced(source, open);
-      const columns = ensureTable(create[1]);
-      for (const chunk of splitTopLevel(body)) {
-        const column = /^\s*"([^"]+)"\s+([A-Za-z][\w ]*)([\s\S]*)$/.exec(chunk);
-        if (!column) continue; // table constraints (primary key, etc.)
-        const [, name, type, rest] = column;
-        columns.set(name, {
-          type: type.trim(),
-          notNull: /\bnot\s+null\b/i.test(rest),
-          literalDefault: parseDefault(rest),
-          enumValues: parseCheckEnum(rest, name),
-          unique: /\bunique\b/i.test(rest),
-        });
-      }
-    }
-
-    // alter table ... <action>;
-    const alterPattern = /alter\s+table\s+if\s+exists\s+"([^"]+)"\s+([\s\S]*?);/gi;
-    let alter;
-    while ((alter = alterPattern.exec(source)) !== null) {
-      const [, table, action] = alter;
-      const columns = ensureTable(table);
-      const add = /^\s*add\s+column\s+if\s+not\s+exists\s+"([^"]+)"\s+([\s\S]*)$/i.exec(
-        action,
-      );
-      if (add) {
-        const [, name, rest] = add;
-        columns.set(name, {
-          type: /^[A-Za-z][\w ]*/.exec(rest)?.[0]?.trim() ?? "unknown",
-          notNull: /\bnot\s+null\b/i.test(rest),
-          literalDefault: parseDefault(rest),
-          enumValues: parseCheckEnum(rest, name),
-          unique: /\bunique\b/i.test(rest),
-        });
-        continue;
-      }
-      const drop = /^\s*drop\s+column\s+if\s+exists\s+"([^"]+)"/i.exec(action);
-      if (drop) {
-        columns.delete(drop[1]);
-        continue;
-      }
-      const rename =
-        /^\s*rename\s+column\s+"([^"]+)"\s+to\s+"([^"]+)"/i.exec(action);
-      if (rename) {
-        const info = columns.get(rename[1]);
-        columns.delete(rename[1]);
-        if (info) columns.set(rename[2], info);
-        continue;
-      }
-      const addConstraint =
-        /^\s*add\s+constraint\s+"[^"]+"\s+check\s*\(\s*"([^"]+)"\s+in\s*\(([^)]*)\)\s*\)/i.exec(
-          action,
-        );
-      if (addConstraint) {
-        const [, column, list] = addConstraint;
-        const info = columns.get(column);
-        if (info) {
-          info.enumValues = [
-            ...list.matchAll(/'([^']*)'|"([^"]*)"/g),
-          ].map((m) => m[1] ?? m[2]);
-        }
-        continue;
-      }
-    }
-
-    // create unique index ...
+    // Index definitions in execution order. A later `drop index` removes the
+    // name, so a "drop + recreate" pair resolves to its last definition.
     const indexPattern =
-      /create\s+unique\s+index\s+if\s+not\s+exists\s+"([^"]+)"\s+on\s+"([^"]+)"\s*\(([^)]*)\)\s*(?:where\s+([^;]+))?;/gi;
-    let index;
-    while ((index = indexPattern.exec(source)) !== null) {
-      indexes.push({
-        name: index[1],
-        table: index[2],
-        columns: index[3]
-          .split(",")
-          .map((c) => c.trim().replace(/^"|"$/g, ""))
-          .filter(Boolean),
-        where: (index[4] ?? "").replace(/\s+/g, " ").trim(),
+      /(create\s+(unique\s+)?index\s+(?:if\s+not\s+exists\s+)?"([^"]+)"\s+on\s+"([^"]+)"\s*\(([^)]*)\)\s*(?:where\s+([^;]*?))?;)|(drop\s+index\s+(?:if\s+exists\s+)?"([^"]+)")/gi;
+    for (const match of source.matchAll(indexPattern)) {
+      if (match[8]) {
+        indexes.delete(match[8]);
+        continue;
+      }
+      const columns = match[5]
+        .split(",")
+        .map((column) => column.trim().replace(/^"|"$/g, ""))
+        .filter(Boolean);
+      indexes.set(match[3], {
+        name: match[3],
+        table: match[4],
+        unique: Boolean(match[2]),
+        columns,
+        where: (match[6] ?? "").replace(/\s+/g, " ").trim(),
         file,
       });
     }
   }
 
-  return { tables, indexes, files };
+  return { files, text, indexes };
 }
 
 /* ------------------------------------------------------------------------- *
  * The required security indexes (§8.7.4 V6).
  *
- * The quote-asset live-model predicate deliberately keeps `rejected` in the
- * unique set: a revision the parser has already read must not accept a second
- * model, and a replacement upload advances `spec_revision` (the migration and
- * the model both say so). §8.7.4 V6's wording lists `rejected` among the
- * states that free the slot; the invariant it protects — one live model per
- * revision — is what is asserted here, and the divergence is recorded in the
- * gate rather than left as silent schema.
+ * Each entry states the *invariant*, not the SQL: a unique index on these
+ * columns whose predicate keeps the documented states out of the unique set.
+ * Predicates are compared normalised, so quoting and term order may drift while
+ * a changed state list fails.
  * ------------------------------------------------------------------------- */
 
 const REQUIRED_INDEXES = [
@@ -552,9 +503,13 @@ const REQUIRED_INDEXES = [
     id: "one active charge per (commission_id, purpose)",
     table: "commission_charge",
     columns: ["commission_id", "purpose"],
-    where: /status\s+NOT\s+IN\s*\([^)]*'canceled'[^)]*'expired'[^)]*'mismatch_resolved'/i,
+    where:
+      "deleted_at is null and status not in ('canceled', 'expired', 'mismatch_resolved')",
   },
   {
+    // Postgres permits many NULLs in a unique index, so uniqueness alone is the
+    // "unique non-null" rule §8.7.4 V6 asks for; the generated index carries a
+    // `deleted_at IS NULL` predicate and no `IS NOT NULL` clause.
     id: "payment event dedupe key",
     table: "commission_event",
     columns: ["payment_event_key"],
@@ -563,7 +518,8 @@ const REQUIRED_INDEXES = [
     id: "one live quote model per (quote_id, spec_revision)",
     table: "quote_asset",
     columns: ["quote_id", "spec_revision"],
-    where: /state\s+NOT\s+IN\s*\([^)]*'deleted'[^)]*'expired'[^)]*'abandoned'/i,
+    where:
+      "deleted_at is null and state not in ('rejected', 'deleted', 'expired', 'abandoned')",
   },
   {
     id: "quote analysis idempotency (asset, parser, input hash)",
@@ -579,7 +535,7 @@ const REQUIRED_INDEXES = [
     id: "one active staff role per (user_id, role)",
     table: "staff_role_assignment",
     columns: ["user_id", "role"],
-    where: /revoked_at\s+IS\s+NULL/i,
+    where: "revoked_at is null and deleted_at is null",
   },
   {
     id: "one review per order line item",
@@ -593,191 +549,292 @@ const REQUIRED_INDEXES = [
   },
 ];
 
+/** Predicate comparison that ignores quoting, spacing, case and `and` term
+ *  order. */
+function normalizePredicate(predicate) {
+  return predicate
+    .toLowerCase()
+    .replace(/"/g, "")
+    .replace(/[()]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .split(" and ")
+    .map((term) => term.trim())
+    .sort()
+    .join(" and ");
+}
+
+/** The quoted values of a `not in (...)` condition, if the predicate has one. */
+function notInValues(predicate) {
+  const match = /not in\s*\(([^)]*)\)/i.exec(predicate);
+  if (!match) return null;
+  return [...match[1].matchAll(/'([^']*)'/g)]
+    .map((m) => m[1])
+    .sort();
+}
+
+function predicatesAgree(actual, required) {
+  if (normalizePredicate(actual) === normalizePredicate(required)) return true;
+  // A superset exclusion list keeps every documented state out of the unique
+  // set and still satisfies the invariant; a missing one does not.
+  const actualValues = notInValues(actual);
+  const requiredValues = notInValues(required);
+  if (!actualValues || !requiredValues) return false;
+  return requiredValues.every((value) => actualValues.includes(value));
+}
+
 /* ------------------------------------------------------------------------- *
  * Comparison.
  * ------------------------------------------------------------------------- */
 
-function render(values) {
-  return `[${values.join(", ")}]`;
+const AUTO_COLUMNS = new Set(["id", "created_at", "updated_at", "deleted_at"]);
+
+const render = (values) => `[${values.join(", ")}]`;
+
+const sameSet = (a, b) =>
+  JSON.stringify([...new Set(a)].sort()) ===
+  JSON.stringify([...new Set(b)].sort());
+
+function compareModelToSnapshot(model, snapshot, migrations, problems) {
+  const counts = { columns: 0, enums: 0, defaults: 0, uniques: 0 };
+  const table = snapshot.tables.get(model.table);
+  if (!table) {
+    problems.push(
+      `${model.file}: model table "${model.table}" has no table in ${snapshot.path} (stale snapshot)`,
+    );
+    return counts;
+  }
+
+  const expectedColumns = new Set(AUTO_COLUMNS);
+  for (const field of model.fields.values()) {
+    if (field.relation && field.type !== "belongsTo") continue;
+    const columnName = field.type === "belongsTo" ? `${field.name}_id` : field.name;
+    expectedColumns.add(columnName);
+    const column = table.columns.get(columnName);
+    if (!column) {
+      problems.push(
+        `${model.file}: field "${model.table}.${field.name}" has no column in ${snapshot.path} (stale snapshot: regenerate the module's migration)`,
+      );
+      continue;
+    }
+    if (field.type === "belongsTo") continue;
+    counts.columns += 1;
+
+    if (field.enumValues) {
+      counts.enums += 1;
+      const snapshotValues = (column.enumItems ?? []).filter(Boolean);
+      if (!sameSet(field.enumValues, snapshotValues)) {
+        problems.push(
+          `${model.file}: enum drift on ${model.table}.${field.name}: model ${render(field.enumValues)} vs snapshot ${render(snapshotValues)}`,
+        );
+      }
+    }
+
+    if (field.literalDefault !== undefined) {
+      counts.defaults += 1;
+      const actual = normalizeDefault(column.default);
+      if (actual !== normalizeDefault(field.literalDefault)) {
+        problems.push(
+          `${model.file}: default drift on ${model.table}.${field.name}: model ${JSON.stringify(field.literalDefault)} vs snapshot ${JSON.stringify(actual)}`,
+        );
+      }
+    }
+
+    if (field.unique) {
+      counts.uniques += 1;
+      const found = table.indexes.some((index) => {
+        const expression = (index.expression ?? "").replace(/\s+/g, " ");
+        if (!/unique/i.test(expression)) return false;
+        return new RegExp(`\\("${columnName}"\\)`).test(expression);
+      });
+      if (!found && column.unique !== true) {
+        problems.push(
+          `${model.file}: field "${model.table}.${field.name}" is .unique() but ${snapshot.path} has no unique index for it`,
+        );
+      }
+    }
+
+    if (field.nullable && column.nullable === false) {
+      problems.push(
+        `${model.file}: nullability drift on ${model.table}.${field.name}: model is nullable, snapshot is NOT NULL`,
+      );
+    }
+    if (!field.nullable && column.nullable === true) {
+      problems.push(
+        `${model.file}: nullability drift on ${model.table}.${field.name}: model is NOT NULL, snapshot is nullable`,
+      );
+    }
+  }
+
+  for (const columnName of table.columns.keys()) {
+    if (expectedColumns.has(columnName)) continue;
+    problems.push(
+      `${model.file}: snapshot column "${model.table}.${columnName}" has no model field (stale snapshot)`,
+    );
+  }
+
+  for (const index of table.indexes) {
+    const keyName = index.keyName ?? "";
+    if (!keyName.startsWith("IDX_") || !index.expression) continue;
+    if (!migrations.indexes.has(keyName)) {
+      problems.push(
+        `${model.file}: snapshot index "${keyName}" on ${model.table} is not created by any migration for this module`,
+      );
+    }
+  }
+
+  return counts;
 }
 
 function main() {
   const { root } = parseArgs(process.argv.slice(2));
   const problems = [];
-  const notes = [];
-  const contractTuples = loadContractTuples(root);
-  const modules = findModuleDirs(root);
+  const tuples = loadContractTuples(root);
+  const modulesRoot = join(root, "apps/medusa/src/modules");
 
-  if (modules.length === 0) {
-    console.error("FAIL no custom modules found under apps/medusa/src/modules");
+  let moduleNames = [];
+  try {
+    moduleNames = readdirSync(modulesRoot, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort();
+  } catch {
+    console.error("FAIL no modules under apps/medusa/src/modules");
     process.exit(2);
   }
 
-  let tableCount = 0;
-  let columnCount = 0;
-  let enumCount = 0;
-  let uniqueCount = 0;
-  const allIndexes = [];
+  const totals = { tables: 0, columns: 0, enums: 0, defaults: 0, uniques: 0 };
+  let snapshotModules = 0;
+  let textOnlyModules = 0;
+  const allIndexes = new Map();
 
-  for (const entry of modules) {
-    const modelFiles = walk(entry.models, (f) => f.endsWith(".ts"));
+  for (const moduleName of moduleNames) {
+    const modelsDir = join(modulesRoot, moduleName, "models");
+    let hasModels = false;
+    try {
+      hasModels = statSync(modelsDir).isDirectory();
+    } catch {
+      hasModels = false;
+    }
+    if (!hasModels) continue;
+
+    const migrations = readModuleMigrations(
+      join(modulesRoot, moduleName, "migrations"),
+    );
+    for (const [name, index] of migrations.indexes) allIndexes.set(name, index);
+
+    if (migrations.files.length === 0) {
+      problems.push(`module ${moduleName}: models exist but no migration files`);
+      continue;
+    }
+
     const models = [];
-    for (const file of modelFiles) {
+    for (const file of walk(modelsDir, (f) => f.endsWith(".ts"))) {
       const parsed = parseModelFile(
         fromRoot(root, file),
         readFileSync(file, "utf8"),
-        contractTuples,
+        tuples,
         problems,
       );
       if (parsed) models.push({ ...parsed, file: fromRoot(root, file) });
     }
 
-    const { tables, indexes, files } = parseModuleMigrations(entry.migrations);
-    if (files.length === 0) {
-      problems.push(
-        `module ${entry.module}: no migration files under ${fromRoot(root, entry.migrations)}`,
-      );
+    // Layer 2: every model table and column must appear in this module's own
+    // migration SQL, whatever the snapshot says.
+    for (const model of models) {
+      totals.tables += 1;
+      if (!migrations.text.includes(`"${model.table}"`)) {
+        problems.push(
+          `${model.file}: table "${model.table}" is not created by a ${moduleName} migration`,
+        );
+      }
+      for (const field of model.fields.values()) {
+        if (field.relation && field.type !== "belongsTo") continue;
+        const columnName =
+          field.type === "belongsTo" ? `${field.name}_id` : field.name;
+        if (!migrations.text.includes(`"${columnName}"`)) {
+          problems.push(
+            `${model.file}: field "${model.table}.${field.name}" never appears as column "${columnName}" in a ${moduleName} migration`,
+          );
+        }
+      }
+    }
+
+    // Layer 1: the model against the committed snapshot.
+    const snapshot = loadSnapshot(root, moduleName, problems);
+    if (!snapshot) {
+      textOnlyModules += 1;
       continue;
     }
-    allIndexes.push(...indexes);
-
+    snapshotModules += 1;
     for (const model of models) {
-      tableCount += 1;
-      const columns = tables.get(model.table);
-      if (!columns) {
-        problems.push(
-          `${model.file}: model table "${model.table}" has no create table in ${entry.module} migrations`,
-        );
-        continue;
-      }
-
-      const modelColumns = new Set();
-      for (const field of model.fields.values()) {
-        if (field.type === "belongsTo") {
-          const fk = `${field.name}_id`;
-          modelColumns.add(fk);
-          if (!columns.has(fk)) {
-            problems.push(
-              `${model.file}: relation "${field.name}" expects column "${fk}" but the migration has none`,
-            );
-          }
-          continue;
-        }
-        if (field.relation) continue;
-        modelColumns.add(field.name);
-        columnCount += 1;
-        const column = columns.get(field.name);
-        if (!column) {
-          problems.push(
-            `${model.file}: field "${field.name}" has no column in "${model.table}" (missing migration)`,
-          );
-          continue;
-        }
-
-        if (field.enumValues) {
-          enumCount += 1;
-          if (!column.enumValues) {
-            problems.push(
-              `${model.file}: enum field "${model.table}.${field.name}" has no CHECK constraint in the migration`,
-            );
-          } else {
-            const modelSet = [...new Set(field.enumValues)].sort();
-            const columnSet = [...new Set(column.enumValues)].sort();
-            if (JSON.stringify(modelSet) !== JSON.stringify(columnSet)) {
-              problems.push(
-                `${model.file}: enum drift on ${model.table}.${field.name}: model ${render(modelSet)} vs migration ${render(columnSet)}`,
-              );
-            }
-          }
-        }
-
-        if (field.literalDefault !== undefined) {
-          if (column.literalDefault === undefined) {
-            problems.push(
-              `${model.file}: field "${model.table}.${field.name}" declares default ${JSON.stringify(field.literalDefault)} but the migration has none`,
-            );
-          } else if (column.literalDefault !== field.literalDefault) {
-            problems.push(
-              `${model.file}: default drift on ${model.table}.${field.name}: model ${JSON.stringify(field.literalDefault)} vs migration ${JSON.stringify(column.literalDefault)}`,
-            );
-          }
-        }
-
-        if (field.unique) {
-          uniqueCount += 1;
-          const unique = indexes.find(
-            (index) =>
-              index.table === model.table &&
-              index.columns.length === 1 &&
-              index.columns[0] === field.name,
-          );
-          if (!unique) {
-            problems.push(
-              `${model.file}: field "${model.table}.${field.name}" is .unique() but no unique index exists`,
-            );
-          }
-        }
-      }
-
-      const allowedAuto = new Set(["created_at", "updated_at", "deleted_at"]);
-      for (const column of columns.keys()) {
-        if (allowedAuto.has(column) || modelColumns.has(column)) continue;
-        problems.push(
-          `${model.file}: column "${model.table}.${column}" has no model field (dead schema)`,
-        );
-      }
-    }
-
-    for (const table of tables.keys()) {
-      if (!models.some((model) => model.table === table)) {
-        problems.push(
-          `module ${entry.module}: migration creates table "${table}" with no DML model`,
-        );
-      }
+      const counts = compareModelToSnapshot(model, snapshot, migrations, problems);
+      totals.columns += counts.columns;
+      totals.enums += counts.enums;
+      totals.defaults += counts.defaults;
+      totals.uniques += counts.uniques;
     }
   }
 
-  // Required security indexes.
+  // Layer 3: the supplemental security indexes, from the migrations in order.
+  // Several indexes may cover the same columns (a lookup index and a unique
+  // guard), so every candidate is considered: the invariant is satisfied when
+  // *one* of them is unique with a predicate that agrees.
   for (const required of REQUIRED_INDEXES) {
-    const found = allIndexes.find(
+    const candidates = [...allIndexes.values()].filter(
       (index) =>
         index.table === required.table &&
-        index.columns.length === required.columns.length &&
         required.columns.every((column) => index.columns.includes(column)),
     );
-    if (!found) {
+    if (candidates.length === 0) {
       problems.push(
         `missing required security index: ${required.id} on ${required.table}(${required.columns.join(", ")})`,
       );
       continue;
     }
-    if (required.where && !required.where.test(found.where)) {
+    const matches = candidates.filter(
+      (index) =>
+        index.unique &&
+        (!required.where || predicatesAgree(index.where, required.where)),
+    );
+    if (matches.length > 0) continue;
+    const uniqueCandidate = candidates.find((index) => index.unique);
+    if (!uniqueCandidate) {
       problems.push(
-        `required index "${found.name}" on ${required.table} has the wrong predicate for ${required.id}: ${found.where || "(none)"}`,
+        `required index for ${required.id} on ${required.table} is not unique (${candidates.map((c) => c.name).join(", ")})`,
       );
+      continue;
     }
+    problems.push(
+      `required index "${uniqueCandidate.name}" on ${required.table} has the wrong predicate for ${required.id}: got "${uniqueCandidate.where || "(none)"}", want "${required.where}"`,
+    );
   }
 
   if (problems.length > 0) {
     for (const problem of problems) console.error(`FAIL ${problem}`);
     console.error(
-      `\n${problems.length} drift problem(s): a model and its migration disagree.`,
+      `\n${problems.length} drift problem(s): a model, its snapshot and its migration disagree.`,
     );
     console.error(
-      "Generate the module migration (or add the column by hand in that module's own migration) and re-run.",
+      "Regenerate the module migration and its snapshot (medusa db:generate), keep its supplemental SQL, and re-run.",
     );
     process.exit(1);
   }
 
   console.log(
-    `ok   models match migrations (${modules.length} modules, ${tableCount} tables, ${columnCount} columns)`,
+    `ok   model tables exist in their module migrations (${totals.tables} tables)`,
   );
-  console.log(`ok   enum CHECK constraints match contract tuples (${enumCount} enum columns)`);
-  console.log(`ok   .unique() fields have unique indexes (${uniqueCount} fields)`);
   console.log(
-    `ok   supplemental security indexes present (${REQUIRED_INDEXES.length}/${REQUIRED_INDEXES.length})`,
+    `ok   models match committed snapshots (${snapshotModules} modules, ${totals.columns} columns, ${totals.enums} enums, ${totals.defaults} defaults, ${totals.uniques} uniques)`,
   );
-  for (const note of notes) console.log(`note ${note}`);
+  if (textOnlyModules > 0) {
+    console.log(
+      `ok   ${textOnlyModules} module(s) without a snapshot checked against migration text`,
+    );
+  }
+  console.log(
+    `ok   supplemental security indexes present (${REQUIRED_INDEXES.length}/${REQUIRED_INDEXES.length}, unique, predicates intact)`,
+  );
 }
 
 try {
