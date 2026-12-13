@@ -39,6 +39,26 @@ export default buildConfig({
     pool: {
       connectionString: env.DATABASE_URL,
     },
+    /**
+     * Payload's tables live in their own Postgres schema, not in `public`
+     * beside Medusa's 151. Two reasons, and the alternative was weighed:
+     *
+     * 1. The editorial content is the owner's and must be in the nightly dump.
+     *    A separate *database* (the shape `umami` uses) would leave the CMS out
+     *    of `deploy/bin/backup.sh`, which dumps `POSTGRES_DB` only — so the
+     *    isolation would trade a collision risk for a backup hole. One database
+     *    with two schemas is dumped and restored in one consistent snapshot.
+     * 2. Payload owns the whole schema, so an editor-added field can never touch
+     *    a commerce table, and `\dt payload.*` vs `\dt public.*` is a proof a
+     *    reviewer can read.
+     *
+     * `push` is pinned to the non-production branch because a deployment must
+     * apply committed migrations (`payload migrate`, run by `forma deploy`), not
+     * diff the live schema on boot; a dev server keeps the push behaviour the
+     * migration files are generated from.
+     */
+    schemaName: "payload",
+    push: process.env.NODE_ENV !== "production",
   }),
   localization: {
     locales: [

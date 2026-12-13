@@ -34,6 +34,12 @@ ARG NEXT_PUBLIC_TURNSTILE_SITE_KEY
 ARG MEDUSA_BACKEND_URL
 ARG MEDUSA_PUBLISHABLE_KEY
 ARG MEDUSA_SALES_CHANNEL_ID
+# The CMS origin. It is not a NEXT_PUBLIC value (the browser never talks to the
+# CMS) but it *is* a build input: next.config compiles it into next/image's
+# remotePatterns, and an undeclared arg is silently dropped by Docker — which
+# would leave every project cover answering 400 from the optimizer while the
+# build stayed green.
+ARG CMS_BASE_URL
 # Crawl policy. robots.txt is prerendered by this build and next.config's
 # header rules are written into routes-manifest at the same moment, so both
 # halves are decided here — an undeclared arg is silently dropped by Docker and
@@ -54,6 +60,7 @@ ENV NEXT_PUBLIC_MEDUSA_URL=$NEXT_PUBLIC_MEDUSA_URL \
     MEDUSA_BACKEND_URL=$MEDUSA_BACKEND_URL \
     MEDUSA_PUBLISHABLE_KEY=$MEDUSA_PUBLISHABLE_KEY \
     MEDUSA_SALES_CHANNEL_ID=$MEDUSA_SALES_CHANNEL_ID \
+    CMS_BASE_URL=$CMS_BASE_URL \
     SITE_INDEXABLE=$SITE_INDEXABLE \
     R2_PRIVATE_ENDPOINT=$R2_PRIVATE_ENDPOINT \
     NEXT_TELEMETRY_DISABLED=1

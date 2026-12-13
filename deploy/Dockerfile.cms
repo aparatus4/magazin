@@ -1,0 +1,61 @@
+# FORMA CMS image (Payload 3).
+#
+# Build context is the repository root:
+#   docker build -f deploy/Dockerfile.cms -t forma/cms .
+#
+# The build is not a deployment (D-88): every Payload route is dynamic, so
+# `next build` holds no deployment configuration and the values below only have
+# to be structurally valid. The real secret and database URL arrive at runtime
+# from deploy/.env — they are deliberately NOT build args, because a build arg
+# lands in the image history and this image ships no secret.
+
+FROM node:24.22-alpine AS builder
+WORKDIR /repo
+RUN corepack enable
+
+COPY pnpm-workspace.yaml pnpm-lock.yaml package.json tsconfig.base.json ./
+COPY packages/contracts/package.json ./packages/contracts/package.json
+COPY apps/cms/package.json ./apps/cms/package.json
+RUN pnpm install --frozen-lockfile --filter @forma/cms... --filter @forma/contracts...
+
+COPY packages ./packages
+COPY apps/cms ./apps/cms
+# `seed:projects` uploads the six legacy covers from the storefront's public
+# folder (its `cover` paths are repository-relative), so the CMS image carries
+# that one directory and nothing else of the storefront.
+COPY apps/storefront/public/renders ./apps/storefront/public/renders
+
+# Structural only, and shaped so the build can load payload.config without a
+# deployment: `next build` never connects to the database and nothing it reads is
+# baked into the output (D-88), so the real secret and DATABASE_URL arrive at
+# runtime from deploy/.env. They are scoped to this one RUN rather than set as
+# ENV so no credential-shaped string lands in a layer's metadata (hadolint
+# DL3064), even a fake one.
+RUN CMS_PUBLIC_URL=https://cms.invalid \
+    PAYLOAD_SECRET=build-only-structural-value-not-a-deployment-secret \
+    DATABASE_URL=postgresql://build:build@127.0.0.1:5432/build \
+    NODE_OPTIONS="--no-deprecation --max-old-space-size=3072" \
+    sh -c 'pnpm --filter @forma/contracts build && pnpm --filter @forma/cms exec next build'
+
+FROM node:24.22-alpine AS runtime
+WORKDIR /repo
+RUN corepack enable \
+ && addgroup -g 10001 -S cms \
+ && adduser -u 10001 -S cms -G cms
+
+COPY --from=builder --chown=10001:10001 /repo /repo
+
+# Payload writes public editorial uploads to <cwd>/media. Creating it owned by
+# the runtime user is what makes the named volume (docker-compose.yml) writable
+# on first boot instead of a 500 on the first admin upload.
+RUN mkdir -p /repo/apps/cms/media && chown -R 10001:10001 /repo/apps/cms/media
+
+ENV NODE_ENV=production \
+    PORT=3001 \
+    HOSTNAME=0.0.0.0 \
+    NEXT_TELEMETRY_DISABLED=1
+
+USER 10001:10001
+EXPOSE 3001
+
+CMD ["pnpm", "--filter", "@forma/cms", "start"]

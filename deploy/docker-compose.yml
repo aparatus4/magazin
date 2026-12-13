@@ -94,6 +94,27 @@ x-medusa-env: &medusa-env
   R2_PUBLIC_SECRET_ACCESS_KEY: ${R2_PUBLIC_SECRET_ACCESS_KEY:-}
   QUOTE_ANALYSIS_FAILURE_KEYS: ${QUOTE_ANALYSIS_FAILURE_KEYS:-}
   QUOTE_ANALYSIS_RESULT_KEYS: ${QUOTE_ANALYSIS_RESULT_KEYS:-}
+# The CMS (Payload). Its own schema (`payload`) inside the shop database — see
+# the header of apps/cms/src/payload.config.ts for why that is not a second
+# database. No secret is a build arg: the image ships none.
+x-cms-env: &cms-env
+  NODE_ENV: production
+  # Same reasoning as the other Next app: let the collector act before the
+  # cgroup ceiling does.
+  NODE_OPTIONS: "--max-old-space-size=384"
+  CMS_PUBLIC_URL: ${CMS_PUBLIC_URL:?set CMS_PUBLIC_URL in deploy/.env}
+  PAYLOAD_SECRET: ${PAYLOAD_SECRET:?set PAYLOAD_SECRET in deploy/.env}
+  # Plaintext over the compose network, like Medusa's. node-postgres does not
+  # ask for TLS unless told to, so no `sslmode` parameter is needed here — and
+  # adding one would be a second, contradictory transport policy.
+  DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}@postgres:5432/${POSTGRES_DB}
+  # The storefront origin that accepts the signed content-revalidation webhook.
+  # Both halves must be present or the CMS logs CONTENT_REVALIDATE_NOT_CONFIGURED
+  # and publishing simply does not clear the storefront's cache tag.
+  STOREFRONT_REVALIDATE_URL: ${NEXT_PUBLIC_SITE_URL}
+  REVALIDATE_SECRET: ${REVALIDATE_SECRET:-}
+  PORT: "3001"
+  HOSTNAME: 0.0.0.0
 
 services:
   caddy:
@@ -107,6 +128,7 @@ services:
       SITE_HOST: ${SITE_HOST:?set SITE_HOST in deploy/.env}
       API_HOST: ${API_HOST:?set API_HOST in deploy/.env}
       ANALYTICS_HOST: ${ANALYTICS_HOST:?set ANALYTICS_HOST in deploy/.env}
+      CMS_HOST: ${CMS_HOST:?set CMS_HOST in deploy/.env}
       ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in deploy/.env}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
@@ -120,6 +142,8 @@ services:
       storefront:
         condition: service_healthy
       medusa:
+        condition: service_started
+      cms:
         condition: service_started
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2019/config/"]
@@ -362,6 +386,12 @@ services:
         MEDUSA_BACKEND_URL: ${MEDUSA_BUILD_BACKEND_URL:-http://127.0.0.1:9000}
         MEDUSA_PUBLISHABLE_KEY: ${MEDUSA_PUBLISHABLE_KEY:-}
         MEDUSA_SALES_CHANNEL_ID: ${MEDUSA_SALES_CHANNEL_ID:-}
+        # The CMS origin, at build time for one specific reason: next.config
+        # compiles it into next/image's remotePatterns, and an image fetched from
+        # an origin that is not in that list answers 400. It is derived from
+        # CMS_PUBLIC_URL so the CMS and the storefront can never disagree about
+        # what its origin is.
+        CMS_BASE_URL: ${CMS_PUBLIC_URL:-}
         # Crawl policy. An arg because robots.txt is prerendered by this build;
         # an unset value keeps the site closed (see lib/seo/robots.ts).
         SITE_INDEXABLE: ${SITE_INDEXABLE:-false}
@@ -407,6 +437,11 @@ services:
       # next.config's header rules are frozen into routes-manifest at the same
       # moment. A runtime value would do nothing and read like a second switch.
       REVALIDATE_SECRET: ${REVALIDATE_SECRET:-}
+      # Editorial reads (§9.8 Phase 5). Server-only: the browser never talks to
+      # the CMS; `/projects` and the home band read it on the server through a
+      # tagged `use cache`. Empty means every CMS read fails closed to the honest
+      # empty state — the default on a box where the CMS was never deployed.
+      CMS_BASE_URL: ${CMS_PUBLIC_URL:-}
       EUR_TO_RON_DISPLAY_RATE: ${EUR_TO_RON_DISPLAY_RATE:-}
       EUR_TO_RON_DISPLAY_RATE_DATE: ${EUR_TO_RON_DISPLAY_RATE_DATE:-}
       MEILISEARCH_HOST: http://meilisearch:7700
@@ -440,6 +475,46 @@ services:
       retries: 5
       start_period: 30s
     mem_limit: 700m
+    logging: *default-logging
+
+  # Payload 3 (apps/cms). Admin + REST/GraphQL API + the editorial media files.
+  #
+  # It is on this box rather than beside the storefront on a host of its own
+  # because the arithmetic does not justify a second machine: the CMS idles
+  # around 260 MiB and its cap is containment, not a reservation. It has its own
+  # hostname and its own ACME certificate through the same Caddy, so a compromise
+  # of the admin does not mean sharing an origin with the shop.
+  #
+  # `apps/cms/media` is a volume, not a layer: public editorial uploads are the
+  # owner's content and a redeploy must not delete them. Payload's image sizes
+  # are not generated (sharp is not installed in this workspace), so the
+  # storefront's own `next/image` does the resizing — recorded in §9.8.
+  cms:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.cms
+    image: forma/cms:${RELEASE:-local}
+    restart: *default-restart
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment: *cms-env
+    volumes:
+      - cmsmedia:/repo/apps/cms/media
+    expose:
+      - "3001"
+    healthcheck:
+      # `/api/access` answers 200 for an anonymous caller (it reports what an
+      # admin session could do, and there is none). `/` would be a weaker check:
+      # it is a static shell that never loads the Payload config, so it answers
+      # 200 on a CMS where every Payload route is failing (see apps/cms/
+      # scripts/verify-env.mjs).
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3001/api/access >/dev/null || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 45s
+    mem_limit: 512m
     logging: *default-logging
 
   umami:
@@ -481,8 +556,30 @@ services:
     restart: "no"
     logging: *default-logging
 
+  # One-shot Payload schema migration. `forma deploy` runs it after Postgres is
+  # healthy and before the CMS starts; the CMS itself never pushes a schema in
+  # production (apps/cms/src/payload.config.ts pins `push` to non-production).
+  #
+  # It runs from the app directory, not from /repo: Payload resolves
+  # `src/migrations` against the working directory, and a cwd of /repo finds no
+  # migration files and cheerfully applies nothing.
+  cms-migrate:
+    profiles: ["tools"]
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.cms
+    image: forma/cms:${RELEASE:-local}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment: *cms-env
+    command: ["pnpm", "--filter", "@forma/cms", "exec", "payload", "migrate"]
+    restart: "no"
+    logging: *default-logging
+
 volumes:
   pgdata:
+  cmsmedia:
   valkeydata:
   valkeyqueuedata:
   clamdb:

@@ -1,4 +1,4 @@
-# FORMA — edge. Three hostnames, three upstreams, automatic TLS.
+# FORMA — edge. Four hostnames, four upstreams, automatic TLS.
 #
 # Cloudflare sits in front (proxied DNS). Keep SSL/TLS mode on "Full (strict)"
 # with an Origin CA certificate, or leave it on "Full" and let Caddy's
@@ -72,4 +72,26 @@
 		Referrer-Policy "no-referrer"
 	}
 	reverse_proxy umami:3000
+}
+
+# The editorial CMS (Payload admin + REST/GraphQL API). Its own hostname on
+# purpose: the admin is a session-bearing surface, and sharing the shop's origin
+# with it would put an editor's cookie and the storefront's behind one name.
+#
+# No header block here. Payload emits its own strict CSP, X-Frame-Options,
+# Referrer-Policy and Permissions-Policy on every response
+# (apps/cms/src/lib/security/headers.ts); adding them here emits each one twice,
+# the exact defect that failed the deployed-header gate on the storefront (F-10).
+# The proxy shapes transport; the app owns header policy (D-82).
+{$CMS_HOST} {
+	encode zstd gzip
+	import origin_pull
+	reverse_proxy cms:3001 {
+		header_up X-Real-IP {remote_host}
+		# Editor saves are uploads (a 10 MB public image is allowed by the Media
+		# collection) and are not worth a proxy timeout mid-write.
+		transport http {
+			read_timeout 120s
+		}
+	}
 }

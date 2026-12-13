@@ -18,6 +18,9 @@
 #   forma restore-drill restore the newest off-box dump into a throwaway database
 #                       and compare it with the live one (nothing is overwritten)
 #   forma admin [--reset] [email] [role]  create the first Admin user and grant its role
+#   forma cms [seed|verify|migrate|projects|logs|status]
+#                       the Payload CMS: seed the six projects, check its env,
+#                       apply migrations, count the API's projects
 #   forma restore FILE  restore a dump (asks before destroying anything)
 #   forma sandbox <cmd> up | down | logs | status | doctor  (the other box)
 #   forma cron install  nightly backup, Supabase keepalive, morning health check
@@ -146,7 +149,7 @@ cmd_deploy() {
   release="$(git -C "$REPO_DIR" rev-parse --short HEAD)"
   export RELEASE="$release"
   info "building images at $release (this is the slow part)"
-  "${APP[@]}" --profile tools build medusa medusa-migrate
+  "${APP[@]}" --profile tools build medusa medusa-migrate cms cms-migrate
 
   # The storefront image cannot be built in isolation: its catalogue pages
   # prerender by reading Medusa, so `next build` needs a live, migrated API.
@@ -155,8 +158,20 @@ cmd_deploy() {
   "${APP[@]}" up -d postgres valkey valkey-queue meilisearch
   info "applying database migrations"
   "${APP[@]}" --profile tools run --rm medusa-migrate
+  # Payload's schema lives in its own `payload` schema of the same database and
+  # is applied here, before the CMS starts — the CMS pins `push` off in
+  # production, so a skipped migration is a CMS whose admin answers 500.
+  info "applying CMS schema migrations"
+  "${APP[@]}" --profile tools run --rm cms-migrate
   info "starting the API so the storefront build can read the catalogue"
   "${APP[@]}" up -d --wait --wait-timeout 180 medusa
+  # The CMS comes up before the storefront build so the build can read editorial
+  # content. It is reachable at its public origin only once Caddy has the new
+  # config, which happens at the restart below — so on the very first deploy with
+  # a CMS the projects index prerenders its honest empty state and the seed's
+  # revalidation webhook fills it. Every later deploy reads the content directly.
+  info "starting the CMS so the storefront build can read editorial content"
+  "${APP[@]}" up -d --wait --wait-timeout 180 cms
   info "building the storefront image against it"
   MEDUSA_BUILD_BACKEND_URL="http://127.0.0.1:9000" "${APP[@]}" build storefront
 
@@ -173,6 +188,14 @@ cmd_deploy() {
   # this line a deploy reports success while every catalogue section is empty.
   "${APP[@]}" exec -T storefront pnpm --filter @forma/storefront verify:env \
     || die "the storefront is up but its environment is invalid (see above); the deploy is not complete"
+  info "checking the CMS's deployment environment"
+  # The same reasoning one layer over: the CMS's `/` is a static shell that never
+  # loads the Payload config, so a healthy container proves nothing about the
+  # secret, the origin or the database. Its own gate is the strict production
+  # parse. (An empty CMS is a real state — it is what the site shows before the
+  # owner publishes — so this checks configuration, not content.)
+  "${APP[@]}" exec -T cms pnpm --filter @forma/cms verify:env \
+    || die "the CMS is up but its environment is invalid (see above); the deploy is not complete"
   info "checking the shop actually sells something"
   # `verify:env` proves the configuration; it cannot prove the catalogue read
   # works. This asks the served page for product links, so a deploy that ships
@@ -188,6 +211,45 @@ cmd_deploy() {
   "$DEPLOY_DIR/bin/prune.sh" --keep-images 3 \
     || warn "prune step failed; the deploy itself is complete"
   ok "deployed $release"
+}
+
+# The Payload CMS. Everything an operator needs after a deploy, in one word —
+# the alternative is a four-line `docker compose exec … pnpm --filter …` that
+# gets mangled in a chat window (see the operator-step rule in the ops skill).
+cmd_cms() {
+  need_env; require_docker
+  local action="${1:-status}"
+  case "$action" in
+    seed)
+      info "seeding the six legacy projects (idempotent: existing slugs are skipped)"
+      "${APP[@]}" exec -T cms pnpm --filter @forma/cms seed:projects
+      ;;
+    verify)
+      "${APP[@]}" exec -T cms pnpm --filter @forma/cms verify:env
+      ;;
+    migrate)
+      info "applying CMS migrations"
+      "${APP[@]}" --profile tools run --rm cms-migrate
+      ;;
+    projects)
+      # The count the storefront's /projects page reads. Run from the host so it
+      # exercises the same hop the browser's server-side render does not — this
+      # is the API's own answer, not the cached page.
+      "${APP[@]}" exec -T cms sh -c 'wget -qO- "http://127.0.0.1:3001/api/projects?limit=100&depth=0" || true' \
+        | { grep -o '"totalDocs":[0-9]*' || printf 'no answer from the CMS API\n'; }
+      ;;
+    logs)
+      "${APP[@]}" logs -f --tail=200 cms
+      ;;
+    status|ps)
+      "${APP[@]}" ps cms
+      docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' \
+        $(docker ps --filter "name=forma-app-cms-" --format '{{.Names}}') 2>/dev/null || true
+      ;;
+    *)
+      die "unknown: forma cms $action (seed | verify | migrate | projects | logs | status)"
+      ;;
+  esac
 }
 
 cmd_status() {
@@ -780,6 +842,7 @@ main() {
     up) cmd_up "$@" ;;
     down) cmd_down "$@" ;;
     deploy) cmd_deploy "$@" ;;
+    cms) cmd_cms "${@:2}" ;;
     status) cmd_status "$@" ;;
     logs) cmd_logs "$@" ;;
     psql) cmd_psql "$@" ;;
