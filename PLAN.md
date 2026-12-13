@@ -2920,6 +2920,14 @@ Work that is known, not scheduled into a phase, and not waiting on the owner. Ea
 
 ## 13. Session log
 
+### 2026-12-13 — The doctor speaks in the room where the team already is
+
+The alert path had one transport, and a rule that made adding a second dangerous: `notify.sh` exited after the first transport that worked, so setting `ALERT_WEBHOOK_URL` would have silently stopped the email. That is now explicit — both sinks are attempted, a failing one is reported without preventing the other, and the cooldown stamp is written once (`e2e1ff7`).
+
+The sink is a Cloudflare Worker, `forma-alert-relay`, because neither a monitor nor a script can produce a role mention on its own: Hetrix sends Discord embeds with no mention, and `notify.sh` sends `{"text": …}`, which Discord renders as an empty message. The Worker takes its destination in the **path** (`/hook/<webhook_id>/<token>`) instead of a secret binding, so no Cloudflare secret can go stale — the first attempt bound one and it never appeared on the script (`bindings: []`), which is worth remembering as a dashboard failure mode. It understands three shapes: Hetrix uptime, Hetrix blacklist (a top-level array of RBL entries — the owner's first test came from a blacklist monitor and the earlier formatter dumped it as raw JSON), and the doctor's `{"text": …}`. Every shape leaves with `<@&On-call>` and `allowed_mentions.roles` set.
+
+Proven, not asserted: `deploy/bin/alert-drill clamd` stopped the scanner; the doctor exited 2 with `clamd is not running — uploads are stored unscanned`; one mail was queued; and `#infra` received `forma-doctor: <@&…> doctor: 2 problem(s) …` with `mention_roles: ["1581521551071649922"]` read back from Discord's API. clamd restored healthy, doctor `✓ all checks passed`, shop/api 200.
+
 ### 2026-12-13 — The sandbox's disk is watched, and a down runner is a fault
 
 The app box's disk was watched and the sandbox's was not. The runner never reported it, so the doctor printed `! the runner does not report its disk yet` and passed — and a full sandbox fails every mesh parse while every container on the app box stays healthy. Closed at both ends: the runner measures the filesystem its bundle lives on, per request (`fs.statfs`, no privileged tool), and the doctor fails on it.
