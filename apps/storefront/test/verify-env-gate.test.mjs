@@ -39,16 +39,36 @@ const runGate = (extra) => {
   return { ...result, out: result.stdout ?? "", err: result.stderr ?? "" };
 };
 
-test("a key the container carries reads as configured, not as missing", () => {
+test("a key the container carries names its mode, not just 'configured'", () => {
   const gate = runGate({ NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: "pk_test_0123456789abcdef" });
 
   assert.equal(gate.status, 0, gate.out + gate.err);
   const stripeLine = gate.out.split("\n").find((line) => line.startsWith("  Stripe key"));
   assert.ok(stripeLine, `no Stripe line in the summary:\n${gate.out}`);
-  assert.match(stripeLine, /: configured$/);
-  assert.doesNotMatch(stripeLine, /not configured/i);
-  // No warning: the payment surfaces will render.
-  assert.doesNotMatch(gate.err, /NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY/);
+  // The line used to read "configured", which is true of a live key and a test
+  // one alike — the operator could not tell whether the shop takes money.
+  assert.match(stripeLine, /: test — no real payments$/);
+  assert.doesNotMatch(stripeLine, /: configured$/);
+  assert.match(gate.err, /non-live Stripe key/);
+});
+
+test("a live key reads as live and warns about nothing", () => {
+  const gate = runGate({ NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: "pk_live_0123456789abcdef" });
+
+  assert.equal(gate.status, 0, gate.out + gate.err);
+  const stripeLine = gate.out.split("\n").find((line) => line.startsWith("  Stripe key"));
+  assert.match(stripeLine, /: live$/);
+  assert.doesNotMatch(gate.err, /Stripe/i);
+});
+
+test("STRIPE_REQUIRE_LIVE refuses a test key — the launch switch", () => {
+  const gate = runGate({
+    NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: "pk_test_0123456789abcdef",
+    STRIPE_REQUIRE_LIVE: "1",
+  });
+
+  assert.equal(gate.status, 1, gate.out + gate.err);
+  assert.match(gate.err, /STRIPE_REQUIRE_LIVE=1/);
 });
 
 test("an absent key names the consequence instead of the setting", () => {

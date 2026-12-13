@@ -17,6 +17,7 @@ import {
   checkoutFocusStep,
 } from "@/lib/checkout/policy";
 import { getStripePublishableKey } from "@/lib/env";
+import { paymentsClosedToPublic, stripeModeOf } from "@/lib/payments/stripe-mode";
 import { formatIndicativeEur, formatRon } from "@/lib/currency/display";
 import {
   saveCheckoutAddressAction,
@@ -80,6 +81,13 @@ async function CheckoutRoute({
 
   const view = await getCheckoutView();
   const publishableKey = getStripePublishableKey();
+  // §9.6 launch gate: a test key on a production deployment must not mount a
+  // payment element for a real customer. The copy already exists (`paymentPending`),
+  // so this is a condition, not a new surface.
+  const paymentsClosed = paymentsClosedToPublic(
+    stripeModeOf(publishableKey),
+    process.env.NODE_ENV === "production",
+  );
   const noticeCode = query[CHECKOUT_QUERY_KEY];
 
   const noticeKey =
@@ -345,6 +353,7 @@ async function CheckoutRoute({
 
                   {view.cardProviders.length > 0 &&
                   publishableKey &&
+                  !paymentsClosed &&
                   view.readiness.ready ? (
                     <StripePayment
                       locale={locale}
@@ -381,11 +390,13 @@ async function CheckoutRoute({
                     />
                   ) : (
                     <p className="checkout-step__copy">
-                      {view.cardProviders.length > 0 && view.readiness.ready
-                        ? t("paymentUnavailable")
-                        : view.cardProviders.length > 0
-                          ? t("paymentLocked")
-                          : t("paymentUnavailable")}
+                      {paymentsClosed
+                        ? t("paymentPending")
+                        : view.cardProviders.length > 0 && view.readiness.ready
+                          ? t("paymentUnavailable")
+                          : view.cardProviders.length > 0
+                            ? t("paymentLocked")
+                            : t("paymentUnavailable")}
                     </p>
                   )}
                 </section>

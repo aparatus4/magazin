@@ -64,7 +64,14 @@ try {
   );
   console.log(`  Search         : ${env.search.meilisearchHost ?? "not configured"}`);
   const stripeKey = env.publicStripeKey;
-  console.log(`  Stripe key     : ${stripeKey ? "configured" : "missing from this environment"}`);
+  const stripeMode = !stripeKey
+    ? "missing from this environment"
+    : stripeKey.startsWith("pk_test_")
+      ? "test — no real payments"
+      : stripeKey.startsWith("pk_live_")
+        ? "live"
+        : "unrecognised prefix";
+  console.log(`  Stripe key     : ${stripeMode}`);
   if (!stripeKey) {
     // Not a failure: a deployment whose payment provider is not set up yet is a
     // legitimate shape (staging before Stripe), and the image build is where a
@@ -75,6 +82,22 @@ try {
       mode === "production"
         ? "verify-env: warning: NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY is absent, so every payment surface (shop checkout, commission deposit, quote payment) renders its \"card payment not configured\" state instead of a payment form."
         : "verify-env: warning: NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY is absent; card payment is off in this environment.",
+    );
+  }
+
+  // The launch switch. Until the owner flips it, a test key on production is
+  // reported and allowed — the shop is deliberately closed to real cards. Once
+  // STRIPE_REQUIRE_LIVE=1 is set, a test or missing key fails the deploy, so
+  // "we forgot to paste the live keys" cannot become a launch-day surprise.
+  if (process.env.STRIPE_REQUIRE_LIVE === "1" && !stripeKey?.startsWith("pk_live_")) {
+    console.error(
+      `verify-env: STRIPE_REQUIRE_LIVE=1 but the publishable key is ${stripeMode}; the shop cannot take real money.`,
+    );
+    process.exit(1);
+  }
+  if (mode === "production" && stripeKey && !stripeKey.startsWith("pk_live_")) {
+    console.warn(
+      "verify-env: warning: production holds a non-live Stripe key, so the checkout renders its launch notice and no card is charged.",
     );
   }
   console.log("\nPASS: environment is deployable.");
