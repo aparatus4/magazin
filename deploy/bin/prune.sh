@@ -2,7 +2,8 @@
 # Bound the disk on either FORMA box.
 #
 #   deploy/bin/prune.sh [--keep-images N] [--cache-pressure PCT]
-#                       [--stopped-after DURATION] [--tmp-hours N] [--dry-run]
+#                       [--stopped-after DURATION] [--oneoff-after DURATION]
+#                       [--tmp-hours N] [--dry-run]
 #
 # Two boxes build images and keep state, and nothing used to prune the smaller
 # one. This is the one policy both of them run: `forma deploy` calls it on the
@@ -10,7 +11,7 @@
 # (`deploy/parser-runner/install.sh`), because a box that has to be pruned by
 # the other box stops being pruned the moment that box is down.
 #
-# Why these four steps, and not `docker system prune -a --volumes`:
+# Why these steps, and not `docker system prune -a --volumes`:
 #   * a `forma/medusa:<sha>` from earlier today is *tagged*, so plain
 #     `image prune` never removes it — releases accumulated until the app box
 #     sat at 87 % on 2026-12-12. Keeping the newest N of each forma/* repository
@@ -21,6 +22,11 @@
 #     root filesystem passes --cache-pressure and kept below that.
 #   * one-off test containers (`docker compose run …`, `docker run …`) survive
 #     their exit unless something removes them; the app box had five of them.
+#     Two more were still *running* after the session that made them ended,
+#     which is worse than untidy: a running one-off carries its service's
+#     labels, so `docker compose … exec -T <svc> …` answers from the one-off
+#     (even while the service is stopped). Hence step 5 and its own, much
+#     shorter window.
 #   * a bundle install stages a full 236 MiB copy in /tmp, so those go too.
 # Volumes are never touched: they hold the shop database and the ClamAV
 # signatures, and `--volumes` on this command would delete both.
@@ -32,6 +38,12 @@ set -euo pipefail
 KEEP_IMAGES=3
 CACHE_PRESSURE_PCT=70
 STOPPED_AFTER="168h"
+# A one-off is a command, not a service: it finishes. One still running six
+# hours later is residue from a session nobody closed, and while it lives it
+# answers `compose exec` in place of its service. Separate from STOPPED_AFTER
+# because the two risks are not alike — a stopped container is dead weight, a
+# running one-off actively lies about the topology.
+ONEOFF_AFTER="6h"
 TMP_HOURS=24
 DRY_RUN=0
 
@@ -44,9 +56,10 @@ while [[ $# -gt 0 ]]; do
     --keep-images)   KEEP_IMAGES="${2:?--keep-images needs a number}"; shift 2 ;;
     --cache-pressure) CACHE_PRESSURE_PCT="${2:?--cache-pressure needs a percent}"; shift 2 ;;
     --stopped-after) STOPPED_AFTER="${2:?--stopped-after needs a duration}"; shift 2 ;;
+    --oneoff-after)  ONEOFF_AFTER="${2:?--oneoff-after needs a duration}"; shift 2 ;;
     --tmp-hours)     TMP_HOURS="${2:?--tmp-hours needs a number}"; shift 2 ;;
     --dry-run)       DRY_RUN=1; shift ;;
-    -h|--help)       sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help)       awk 'NR>1 && /^#/ {sub(/^# ?/, ""); print; next} NR>1 {exit}' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) printf 'unknown argument: %s\n' "$1" >&2; exit 2 ;;
   esac
 done
@@ -156,7 +169,49 @@ for name in $(docker ps -a --filter status=exited --filter status=created --form
   fi
 done
 
-# 5. Staging directories a bundle install leaves in /tmp. Only paths owned by the
+# 5. One-off containers that are still *running*. Step 4 cannot see these: a
+#    `docker compose run` the operator never closed, or a probe started by hand,
+#    keeps running and keeps its `com.docker.compose.service` label — so
+#    `docker compose … exec -T <svc> …` answers from the one-off, even while the
+#    service is stopped, and a human's `forma shell <svc>` silently lands in a
+#    test container. Two such probes sat on the app box for 21 h on 2026-12-13
+#    and survived every prune. The window is ONEOFF_AFTER, not STOPPED_AFTER,
+#    because a real one-off is a command that finishes in minutes. Only
+#    containers carrying `com.docker.compose.oneoff=True` are touched — that is
+#    compose's own marker for `run`, and no service container has it, so a
+#    service is never removed here.
+info "one-off containers still running after $ONEOFF_AFTER"
+oneoff_limit_s="$(duration_seconds "$ONEOFF_AFTER")" || { warn "cannot parse --oneoff-after '$ONEOFF_AFTER'"; oneoff_limit_s=21600; }
+removed_oneoffs=0
+oneoff_seen=0
+for name in $(docker ps --filter 'label=com.docker.compose.oneoff=True' --format '{{.Names}}' 2>/dev/null || true); do
+  [[ -n "$name" ]] || continue
+  # Re-read the label on this container instead of trusting the filter: this is
+  # the one step that stops something that is running.
+  oneoff="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.oneoff"}}' "$name" 2>/dev/null || true)"
+  [[ "$oneoff" == "True" ]] || { info "keeping $name (not a one-off)"; continue; }
+  # A running container's FinishedAt is the zero time; its age is its birth.
+  created="$(docker inspect -f '{{.Created}}' "$name" 2>/dev/null || true)"
+  epoch="$(date -d "$created" +%s 2>/dev/null || echo 0)"
+  [[ "$epoch" =~ ^[0-9]+$ ]] && (( epoch > 0 )) || { info "keeping $name (cannot read its creation time)"; continue; }
+  age=$(( now - epoch ))
+  if (( age < oneoff_limit_s )); then
+    info "keeping $name (running for $(( age / 60 ))m)"
+  elif (( DRY_RUN )); then
+    printf '  would: stop and remove %s (one-off, running %dh)\n' "$name" "$(( age / 3600 ))"
+    oneoff_seen=$(( oneoff_seen + 1 ))
+  elif docker stop -t 10 "$name" >/dev/null 2>&1 && docker rm "$name" >/dev/null 2>&1; then
+    ok "removed $name (one-off, running $(( age / 3600 ))h)"
+    removed_oneoffs=$(( removed_oneoffs + 1 ))
+    oneoff_seen=$(( oneoff_seen + 1 ))
+  else
+    warn "could not stop and remove $name (one-off, running $(( age / 3600 ))h)"
+    oneoff_seen=$(( oneoff_seen + 1 ))
+  fi
+done
+(( oneoff_seen )) || info "  no running one-off older than $ONEOFF_AFTER"
+
+# 6. Staging directories a bundle install leaves in /tmp. Only paths owned by the
 #    user running this, so a root-owned staging dir is never half-removed here.
 info "staging directories in /tmp older than ${TMP_HOURS}h"
 mapfile -t stale < <(find /tmp -maxdepth 1 \
@@ -181,8 +236,13 @@ if [[ -d /var/lib/forma-parser/bundle ]]; then
 fi
 
 running_after="$(docker ps -q | wc -l | tr -d ' ')"
-if [[ "$running_before" != "$running_after" ]]; then
-  warn "running containers changed during the prune: $running_before before, $running_after after"
+# Retiring a one-off is the one sanctioned change to the running set, so account
+# for exactly those; any other difference is news.
+expected_running=$(( running_before - removed_oneoffs ))
+if [[ "$running_before" != "$running_after" && "$expected_running" != "$running_after" ]]; then
+  warn "running containers changed during the prune: $running_before before, $running_after after (expected $expected_running)"
+elif (( removed_oneoffs )); then
+  ok "$running_after running container(s), the $removed_oneoffs one-off(s) retired as intended"
 else
   ok "all $running_after running container(s) are still up"
 fi

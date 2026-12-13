@@ -10,6 +10,7 @@
 #   forma status        what is running, how much memory, is anything unhealthy
 #   forma doctor        disk, memory, containers, health endpoints, backups, TLS, ClamAV
 #   forma prune         free disk: dangling images, old releases, cache, stale test containers
+#                       (a *running* one-off older than 6h counts as stale too)
 #   forma logs [svc]    follow logs
 #   forma psql          open a psql shell on the shop database
 #   forma shell <svc>   open a shell inside a container
