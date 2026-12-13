@@ -200,16 +200,19 @@ drill_container() {
 }
 
 drill_clamd_signatures() {
-  local orig faked rc mailout mails ok=1
+  local orig faked rc mailout mails ok=1 t0e
   orig="$(docker exec forma-app-clamd-1 stat -c %Y /var/lib/clamav/daily.cld)" || {
     say "cannot read the signature mtime (is clamd running?)" >&2; exit 1; }
   faked="$(date -u -d '72 hours ago' +%Y%m%d%H%M.%S)"
   docker exec -u 0 forma-app-clamd-1 touch -t "$faked" /var/lib/clamav/daily.cld || exit 1
   say "fault=clamd-signatures faked_mtime=$faked (container UTC)"
+  # The window starts at this doctor's own start: a fixed "last 30 s" also caught
+  # the previous drill's mail when two drills ran a few seconds apart.
+  t0e="$(date +%s)"
   "$DOCTOR" doctor </dev/null >/tmp/alert-drill-sig.txt 2>&1; rc=$?
   say "doctor_rc=$rc"
   sed 's/^/  DOCTOR| /' /tmp/alert-drill-sig.txt | sed 's/\x1b\[[0-9;]*m//g' | grep -E 'DOCTOR\| (!|✗)' || true
-  mailout="$(mail_since "$(( $(date +%s) - 30 ))")"
+  mailout="$(mail_since "$t0e")"
   printf '%s\n' "$mailout"
   mails="$(mail_count "$mailout")"
   # put the original mtime back, content untouched
@@ -223,7 +226,7 @@ drill_clamd_signatures() {
 }
 
 drill_backup() {
-  local d rc real mailout mails ok=1
+  local d rc real mailout mails ok=1 t0e
   d="$(mktemp -d "$HOME/alert-drill.XXXXXX")"
   mkdir -p "$d/backups"
   rsync -a --exclude '.env' --exclude 'backups/' --exclude '.alert-state/' --exclude '*.key' "$DEPLOY_DIR/" "$d/"
@@ -232,10 +235,11 @@ drill_backup() {
   real="$(ls -t "$DEPLOY_DIR"/backups/forma-*.dump 2>/dev/null | head -1)"
   say "fault=backup-overdue fake_dump=$d/backups/forma-20000101T000000Z.dump"
   say "real_newest_before=${real:-none} mtime=$(stat -c %y "${real:-/dev/null}" 2>/dev/null || echo none)"
+  t0e="$(date +%s)"
   FORMA_ENV_FILE="$ENV_FILE" "$d/bin/forma" doctor </dev/null >"$d/doctor.out" 2>&1; rc=$?
   say "doctor_rc=$rc"
   sed 's/^/  DOCTOR| /' "$d/doctor.out" | sed 's/\x1b\[[0-9;]*m//g' | grep -E 'DOCTOR\| (!|✗)' || true
-  mailout="$(mail_since "$(( $(date +%s) - 30 ))")"
+  mailout="$(mail_since "$t0e")"
   printf '%s\n' "$mailout"
   mails="$(mail_count "$mailout")"
   say "real_newest_after=${real:-none} mtime=$(stat -c %y "${real:-/dev/null}" 2>/dev/null || echo none)"
